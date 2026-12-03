@@ -232,6 +232,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { graph.setHomeAsBackEnabled(nextValue) }
+                MirrorStateStore.wake()
             } catch (error: Exception) {
                 _state.update { it.copy(homeAsBack = !nextValue, message = error.message ?: error.toString()) }
             }
@@ -245,6 +246,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { graph.setComboHoldKillAppEnabled(nextValue) }
+                MirrorStateStore.wake()
             } catch (error: Exception) {
                 _state.update { it.copy(comboHoldKillApp = !nextValue, message = error.message ?: error.toString()) }
             }
@@ -265,6 +267,8 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                         runCatching { graph.stopMirror() }
                     }
                 }
+                // Let the supervisor act and republish now rather than at the end of its idle sleep.
+                MirrorStateStore.wake()
                 if (nextValue) startSupervisor()
                 _state.update {
                     it.copy(
@@ -286,6 +290,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { graph.setManualInternalController(guid) }
+                MirrorStateStore.wake()
                 _state.update { it.copy(manualInternalGuid = guid) }
                 refresh()
             } catch (error: Exception) {
@@ -308,6 +313,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { graph.setManualExternalController(guid, name) }
+                MirrorStateStore.wake()
                 _state.update { it.copy(manualExternalGuid = guid, manualExternalName = name) }
                 refresh()
             } catch (error: Exception) {
@@ -325,6 +331,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) { graph.setVirtualMouseEnabled(nextValue) }
+                MirrorStateStore.wake()
             } catch (error: Exception) {
                 _state.update { it.copy(virtualMouse = !nextValue, message = error.message ?: error.toString()) }
             }

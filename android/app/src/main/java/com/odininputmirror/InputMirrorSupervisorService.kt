@@ -111,6 +111,11 @@ class InputMirrorSupervisorService : Service() {
         if (!running) {
             running = true
             worker = Thread({ superviseMirror() }, "input-mirror-supervisor").also { it.start() }
+        } else {
+            // Already supervising: a start request now means the app changed something the
+            // supervisor acts on (the automatic mirror switched on, say). Run the next tick at once
+            // instead of finishing an idle sleep of up to 8s first.
+            MirrorStateStore.wake()
         }
         return START_STICKY
     }
@@ -185,7 +190,16 @@ class InputMirrorSupervisorService : Service() {
                 if (!settings.autoMirrorEnabled) {
                     if (mirrorRunning || settings.expectedRunning) {
                         runCatching { graph.stopMirror() }
+                        publishSnapshot(
+                            graph.settingsRepository.getSettings(),
+                            dockActive,
+                            allDevices,
+                            graph.processRepository.isRunning(),
+                        )
                     }
+                    // Switched off by the user: switching back on is a deliberate fresh start, not a
+                    // flapping device, so it must not inherit the previous launch's throttle.
+                    startGate.reset()
                     updateSupervisorState(SupervisorState.Disabled)
                     sleepMs = SUPERVISOR_IDLE_INTERVAL_MS
                     MirrorStateStore.awaitNextTick(sleepMs)
@@ -224,6 +238,8 @@ class InputMirrorSupervisorService : Service() {
                     }
                     AutoMirrorDecision.StopForSourceChange -> {
                         runCatching { graph.stopMirror() }
+                        // The user picked another pad; starting on it is not a retry of the old one.
+                        startGate.reset()
                         // Stopped, so the next tick sees no mirror and simply waits for the pick.
                         updateSupervisorState(SupervisorState.WaitingForExternalController)
                         sleepMs = SUPERVISOR_WAITING_FOR_DEVICE_INTERVAL_MS
@@ -278,6 +294,17 @@ class InputMirrorSupervisorService : Service() {
                         sleepMs = if (delivered) POST_LAUNCH_CHECK_MS else SUPERVISOR_INTERVAL_MS
                     }
                 }
+                if (decision.changesMirror()) {
+                    // The snapshot above was taken before this tick acted. Publish the outcome now so
+                    // the screen shows the mirror started or stopped without waiting a whole tick.
+                    // isRunning() is file-based (heartbeat, starting grace), no PServer call.
+                    publishSnapshot(
+                        graph.settingsRepository.getSettings(),
+                        dockActive,
+                        allDevices,
+                        graph.processRepository.isRunning(),
+                    )
+                }
             } catch (interrupted: InterruptedException) {
                 // onDestroy interrupted us mid-tick (e.g. during shell IO); exit without publishing
                 // a stale Error notification for a service that is already gone.
@@ -295,6 +322,14 @@ class InputMirrorSupervisorService : Service() {
                 break
             }
         }
+    }
+
+    private fun AutoMirrorDecision.changesMirror(): Boolean = when (this) {
+        is AutoMirrorDecision.Start,
+        is AutoMirrorDecision.Restart,
+        AutoMirrorDecision.StopForDock,
+        AutoMirrorDecision.StopForSourceChange -> true
+        else -> false
     }
 
     private fun publishSnapshot(
