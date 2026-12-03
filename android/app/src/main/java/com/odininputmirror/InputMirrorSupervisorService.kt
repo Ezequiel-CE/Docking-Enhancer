@@ -35,10 +35,21 @@ class InputMirrorSupervisorService : Service() {
     // Polling alone meant a dock or a freshly connected pad waited out the current sleep — up to 8s
     // for the dock and 6s more for the pad — before the supervisor even looked. These listeners wake
     // it the moment the system reports either, and the intervals below remain only as a fallback.
+    // Last dock verdict a display event produced; touched only on the main thread.
+    private var lastDockSeen: Boolean? = null
+
     private val displayListener = object : DisplayManager.DisplayListener {
         override fun onDisplayAdded(displayId: Int) = MirrorStateStore.wake()
         override fun onDisplayRemoved(displayId: Int) = MirrorStateStore.wake()
-        override fun onDisplayChanged(displayId: Int) = MirrorStateStore.wake()
+        // Changes arrive for things that are not docking at all (brightness, refresh rate), so only
+        // wake when the dock verdict itself flipped. It is read from DisplayManager alone, no PServer.
+        override fun onDisplayChanged(displayId: Int) {
+            val docked = runCatching { graph.dockStateRepository.isDockActive() }.getOrNull()
+            if (docked == null || docked != lastDockSeen) {
+                lastDockSeen = docked
+                MirrorStateStore.wake()
+            }
+        }
     }
 
     private val inputDeviceListener = object : InputManager.InputDeviceListener {
@@ -253,7 +264,7 @@ class InputMirrorSupervisorService : Service() {
                             updateSupervisorState(SupervisorState.Active)
                         }
                         startGate.onLaunch(now, delivered)
-                        sleepMs = POST_LAUNCH_CHECK_MS
+                        sleepMs = if (delivered) POST_LAUNCH_CHECK_MS else SUPERVISOR_INTERVAL_MS
                     }
                     is AutoMirrorDecision.Restart -> {
                         val request = decision.request.copy(mapping = mappingFor(devices, decision.request.source))
@@ -264,7 +275,7 @@ class InputMirrorSupervisorService : Service() {
                             updateSupervisorState(SupervisorState.Active)
                         }
                         startGate.onLaunch(now, delivered)
-                        sleepMs = POST_LAUNCH_CHECK_MS
+                        sleepMs = if (delivered) POST_LAUNCH_CHECK_MS else SUPERVISOR_INTERVAL_MS
                     }
                 }
             } catch (interrupted: InterruptedException) {
