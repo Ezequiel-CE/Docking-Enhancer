@@ -1,0 +1,69 @@
+package com.odininputmirror
+
+/**
+ * When the supervisor may launch the mirror daemon.
+ *
+ * Every launch opens a throttle window ([restartThrottleMs]) so a flapping device cannot make the
+ * supervisor spawn daemons back to back. That window used to apply to everything, including a
+ * daemon that died the moment it started — which is exactly what happens when a pad connects: the
+ * firmware republishes it under its own vendor id and deletes the original node, and a launch that
+ * lands on the node about to vanish loses its source within milliseconds. The user then waited the
+ * whole window for a second attempt.
+ *
+ * So a daemon found dead inside the window earns a quick retry, up to [maxQuickRetries]. The budget
+ * refills only once a mirror has stayed up for a full window (or on undock), so a daemon that keeps
+ * dying falls back to the plain throttle instead of re-launching every tick.
+ *
+ * A launch the PServer service never received still backs off for [deliveryFailureBackoffMs]: that
+ * is the service being unwell, and retrying quickly would not help it.
+ */
+internal class MirrorStartGate(
+    private val restartThrottleMs: Long,
+    private val deliveryFailureBackoffMs: Long,
+    private val maxQuickRetries: Int,
+) {
+    private var nextRestartAllowedAt = 0L
+    private var nextDeliveryRetryAllowedAt = 0L
+    private var lastLaunchAt: Long? = null
+    private var quickRetriesUsed = 0
+
+    /** Whether a Start (nothing running) or Restart (something running) may be issued [now]. */
+    fun isLaunchAllowed(now: Long, mirrorRunning: Boolean): Boolean {
+        if (now < nextDeliveryRetryAllowedAt) {
+            return false
+        }
+        if (now >= nextRestartAllowedAt) {
+            return true
+        }
+        // Inside the throttle window: only a launch that already died may be retried early. A
+        // running mirror being swapped for another keeps the full throttle.
+        return !mirrorRunning && lastLaunchAt != null && quickRetriesUsed < maxQuickRetries
+    }
+
+    /** Record a launch made at [now]. [delivered] is whether PServer took the command. */
+    fun onLaunch(now: Long, delivered: Boolean) {
+        if (now < nextRestartAllowedAt) {
+            quickRetriesUsed++
+        }
+        lastLaunchAt = now
+        nextRestartAllowedAt = now + restartThrottleMs
+        if (!delivered) {
+            nextDeliveryRetryAllowedAt = now + deliveryFailureBackoffMs
+        }
+    }
+
+    /** Called every tick. A mirror that survived a whole window has proved itself: refill. */
+    fun observe(now: Long, mirrorRunning: Boolean) {
+        val launchedAt = lastLaunchAt ?: return
+        if (mirrorRunning && now - launchedAt >= restartThrottleMs) {
+            quickRetriesUsed = 0
+        }
+    }
+
+    /** Undocked: whatever happens next is a fresh episode. The delivery backoff stays. */
+    fun reset() {
+        quickRetriesUsed = 0
+        lastLaunchAt = null
+        nextRestartAllowedAt = 0L
+    }
+}

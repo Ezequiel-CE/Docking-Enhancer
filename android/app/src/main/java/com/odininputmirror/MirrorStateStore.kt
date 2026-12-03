@@ -54,10 +54,28 @@ object MirrorStateStore {
             val wasVisible = uiVisible
             uiVisible = visible
             if (visible && !wasVisible) {
-                pendingWake = true
-                tickMonitor.notifyAll()
+                wakeLocked()
             }
         }
+    }
+
+    /**
+     * Cut the supervisor's current sleep short so it runs its next tick now.
+     *
+     * Called when the system tells us something the supervisor acts on has changed — a display
+     * docked or undocked, a controller connected or disconnected — so the mirror reacts in a tick
+     * instead of waiting out an idle interval of several seconds. A wake that arrives mid-tick is
+     * kept and consumed by the next wait, like the UI's.
+     */
+    fun wake() {
+        synchronized(tickMonitor) {
+            wakeLocked()
+        }
+    }
+
+    private fun wakeLocked() {
+        pendingWake = true
+        tickMonitor.notifyAll()
     }
 
     /** The supervisor sleeps here between ticks so [setUiVisible] can cut the wait short. Spurious

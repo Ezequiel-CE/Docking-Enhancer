@@ -6,8 +6,12 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
+import android.hardware.display.DisplayManager
+import android.hardware.input.InputManager
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.Log
 import com.odininputmirror.data.InputMirrorGraph
 import com.odininputmirror.domain.model.ControllerDevice
@@ -24,6 +28,26 @@ class InputMirrorSupervisorService : Service() {
     private lateinit var graph: InputMirrorGraph
     private lateinit var notificationManager: NotificationManager
     private var supervisorState = SupervisorState.WaitingForDock
+    private val eventHandler = Handler(Looper.getMainLooper())
+    private var displayManager: DisplayManager? = null
+    private var inputManager: InputManager? = null
+
+    // Polling alone meant a dock or a freshly connected pad waited out the current sleep — up to 8s
+    // for the dock and 6s more for the pad — before the supervisor even looked. These listeners wake
+    // it the moment the system reports either, and the intervals below remain only as a fallback.
+    private val displayListener = object : DisplayManager.DisplayListener {
+        override fun onDisplayAdded(displayId: Int) = MirrorStateStore.wake()
+        override fun onDisplayRemoved(displayId: Int) = MirrorStateStore.wake()
+        override fun onDisplayChanged(displayId: Int) = MirrorStateStore.wake()
+    }
+
+    private val inputDeviceListener = object : InputManager.InputDeviceListener {
+        override fun onInputDeviceAdded(deviceId: Int) = wakeAfterDeviceSettles()
+        override fun onInputDeviceRemoved(deviceId: Int) = wakeAfterDeviceSettles()
+        override fun onInputDeviceChanged(deviceId: Int) = wakeAfterDeviceSettles()
+    }
+
+    private val wakeRunnable = Runnable { MirrorStateStore.wake() }
 
     override fun onCreate() {
         super.onCreate()
@@ -37,6 +61,39 @@ class InputMirrorSupervisorService : Service() {
         // outcome of the two, since everything the supervisor does still works without it.
         runCatching { startForeground(NOTIFICATION_ID, buildNotification(supervisorState)) }
             .onFailure { Log.w(TAG, "Could not enter the foreground", it) }
+        registerSystemListeners()
+    }
+
+    private fun registerSystemListeners() {
+        displayManager = getSystemService(DisplayManager::class.java)?.also { manager ->
+            runCatching { manager.registerDisplayListener(displayListener, eventHandler) }
+                .onFailure { Log.w(TAG, "Could not listen for display changes", it) }
+        }
+        inputManager = getSystemService(InputManager::class.java)?.also { manager ->
+            runCatching { manager.registerInputDeviceListener(inputDeviceListener, eventHandler) }
+                .onFailure { Log.w(TAG, "Could not listen for controller changes", it) }
+        }
+    }
+
+    private fun unregisterSystemListeners() {
+        eventHandler.removeCallbacks(wakeRunnable)
+        displayManager?.let { runCatching { it.unregisterDisplayListener(displayListener) } }
+        inputManager?.let { runCatching { it.unregisterInputDeviceListener(inputDeviceListener) } }
+        displayManager = null
+        inputManager = null
+    }
+
+    /**
+     * Wake the supervisor once the burst of input events a connect produces has died down.
+     *
+     * A pad connecting is not one event: the firmware republishes it under its own vendor id and
+     * deletes the original node, so the framework reports an add, another add and a remove in quick
+     * succession. Deciding on the first one can launch the daemon on the node about to vanish.
+     * Every event pushes the wake back, so the tick runs [DEVICE_SETTLE_MS] after the last one.
+     */
+    private fun wakeAfterDeviceSettles() {
+        eventHandler.removeCallbacks(wakeRunnable)
+        eventHandler.postDelayed(wakeRunnable, DEVICE_SETTLE_MS)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -48,6 +105,7 @@ class InputMirrorSupervisorService : Service() {
     }
 
     override fun onDestroy() {
+        unregisterSystemListeners()
         running = false
         worker?.interrupt()
         worker = null
@@ -81,8 +139,11 @@ class InputMirrorSupervisorService : Service() {
             return
         }
 
-        var nextRestartAllowedAt = 0L
-        var nextStartRetryAllowedAt = 0L
+        val startGate = MirrorStartGate(
+            restartThrottleMs = RESTART_THROTTLE_MS,
+            deliveryFailureBackoffMs = START_RETRY_BACKOFF_MS,
+            maxQuickRetries = MAX_QUICK_START_RETRIES,
+        )
         var sleepMs = SUPERVISOR_INTERVAL_MS
 
         while (running) {
@@ -101,6 +162,7 @@ class InputMirrorSupervisorService : Service() {
                     emptyList()
                 }
                 val mirrorRunning = graph.processRepository.isRunning()
+                startGate.observe(now, mirrorRunning)
                 // While nothing is running, heal any node a crashed daemon left hidden so a stuck,
                 // invisible external controller can recover on its own (no-op unless there's a
                 // hidden-state record to restore).
@@ -124,7 +186,7 @@ class InputMirrorSupervisorService : Service() {
                     devices = devices,
                     settings = settings,
                     mirrorRunning = mirrorRunning,
-                    restartAllowed = now >= nextRestartAllowedAt && now >= nextStartRetryAllowedAt,
+                    restartAllowed = startGate.isLaunchAllowed(now, mirrorRunning),
                     appliedGeneration = if (mirrorRunning) {
                         graph.processRepository.appliedConfigGeneration()
                     } else {
@@ -137,6 +199,7 @@ class InputMirrorSupervisorService : Service() {
                         if (mirrorRunning || settings.expectedRunning) {
                             runCatching { graph.stopMirror() }
                         }
+                        startGate.reset()
                         updateSupervisorState(SupervisorState.WaitingForDock)
                         sleepMs = SUPERVISOR_IDLE_INTERVAL_MS
                     }
@@ -185,25 +248,23 @@ class InputMirrorSupervisorService : Service() {
                     is AutoMirrorDecision.Start -> {
                         val request = decision.request.copy(mapping = mappingFor(devices, decision.request.source))
                         updateSupervisorState(SupervisorState.Starting)
-                        if (startMirror(request)) {
+                        val delivered = startMirror(request)
+                        if (delivered) {
                             updateSupervisorState(SupervisorState.Active)
-                        } else {
-                            nextStartRetryAllowedAt = now + START_RETRY_BACKOFF_MS
                         }
-                        nextRestartAllowedAt = now + RESTART_THROTTLE_MS
-                        sleepMs = SUPERVISOR_INTERVAL_MS
+                        startGate.onLaunch(now, delivered)
+                        sleepMs = POST_LAUNCH_CHECK_MS
                     }
                     is AutoMirrorDecision.Restart -> {
                         val request = decision.request.copy(mapping = mappingFor(devices, decision.request.source))
                         updateSupervisorState(SupervisorState.Restarting)
                         runCatching { graph.stopMirror() }
-                        if (startMirror(request)) {
+                        val delivered = startMirror(request)
+                        if (delivered) {
                             updateSupervisorState(SupervisorState.Active)
-                        } else {
-                            nextStartRetryAllowedAt = now + START_RETRY_BACKOFF_MS
                         }
-                        nextRestartAllowedAt = now + RESTART_THROTTLE_MS
-                        sleepMs = SUPERVISOR_INTERVAL_MS
+                        startGate.onLaunch(now, delivered)
+                        sleepMs = POST_LAUNCH_CHECK_MS
                     }
                 }
             } catch (interrupted: InterruptedException) {
@@ -352,5 +413,13 @@ class InputMirrorSupervisorService : Service() {
         private const val SUPERVISOR_ERROR_INTERVAL_MS = 15000L
         private const val RESTART_THROTTLE_MS = 10000L
         private const val START_RETRY_BACKOFF_MS = 60000L
+        // Launches allowed inside the throttle window when the previous daemon died on arrival.
+        private const val MAX_QUICK_START_RETRIES = 2
+        // Look again just after the starting grace (1.5s) runs out: that is the first tick that can
+        // tell a daemon that died on arrival from one still coming up, and so the earliest a quick
+        // retry can fire.
+        private const val POST_LAUNCH_CHECK_MS = 1800L
+        // Quiet period after the last controller event before the supervisor decides.
+        private const val DEVICE_SETTLE_MS = 250L
     }
 }

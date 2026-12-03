@@ -68,6 +68,27 @@ class MirrorStateStoreTest {
         assertTrue("returned after ${elapsed}ms; a no-op flip woke the supervisor", elapsed >= SHORT_SLEEP_MS - GRACE_MS)
     }
 
+    @Test
+    fun `a system wake that lands mid-tick is not lost`() {
+        // A dock or a controller connecting, reported while the supervisor is off doing its tick.
+        MirrorStateStore.wake()
+
+        val elapsed = measureTimeMillis { MirrorStateStore.awaitNextTick(SLEEP_MS) }
+
+        assertTrue("slept ${elapsed}ms, so the system wake was dropped", elapsed < SLEEP_MS / 2)
+    }
+
+    @Test
+    fun `a system wake cuts a wait already in progress short`() {
+        val waiter = thread { MirrorStateStore.awaitNextTick(SLEEP_MS) }
+        Thread.sleep(150L)
+
+        MirrorStateStore.wake()
+        waiter.join(SLEEP_MS / 2)
+
+        assertTrue("the waiter was never woken", !waiter.isAlive)
+    }
+
     private companion object {
         const val SLEEP_MS = 4_000L
         const val SHORT_SLEEP_MS = 400L
