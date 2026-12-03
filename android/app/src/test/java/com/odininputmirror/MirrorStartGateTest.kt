@@ -69,7 +69,7 @@ class MirrorStartGateTest {
     }
 
     @Test
-    fun `undocking starts a fresh episode`() {
+    fun `a user stop starts a fresh episode`() {
         val gate = gate()
         gate.onLaunch(now = 0L, delivered = true)
         gate.onLaunch(now = 2_000L, delivered = true)
@@ -77,6 +77,27 @@ class MirrorStartGateTest {
         gate.reset()
 
         assertTrue(gate.isLaunchAllowed(now = 5_000L, mirrorRunning = true))
+    }
+
+    @Test
+    fun `the circuit breaker caps launches per window even across user resets`() {
+        val gate = MirrorStartGate(
+            restartThrottleMs = THROTTLE_MS,
+            deliveryFailureBackoffMs = BACKOFF_MS,
+            maxQuickRetries = 2,
+            maxLaunchesPerWindow = 3,
+            launchWindowMs = 60_000L,
+        )
+        gate.onLaunch(now = 0L, delivered = true)
+        gate.reset()
+        gate.onLaunch(now = 5_000L, delivered = true)
+        gate.reset()
+        gate.onLaunch(now = 10_000L, delivered = true)
+        gate.reset()
+
+        assertFalse(gate.isLaunchAllowed(now = 15_000L, mirrorRunning = false))
+        // The oldest launch leaves the window and makes room again.
+        assertTrue(gate.isLaunchAllowed(now = 60_001L, mirrorRunning = false))
     }
 
     private companion object {

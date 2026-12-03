@@ -39,15 +39,15 @@ class InputMirrorSupervisorService : Service() {
     private var lastDockSeen: Boolean? = null
 
     private val displayListener = object : DisplayManager.DisplayListener {
-        override fun onDisplayAdded(displayId: Int) = MirrorStateStore.wake()
-        override fun onDisplayRemoved(displayId: Int) = MirrorStateStore.wake()
+        override fun onDisplayAdded(displayId: Int) = wakeAfterDisplaySettles()
+        override fun onDisplayRemoved(displayId: Int) = wakeAfterDisplaySettles()
         // Changes arrive for things that are not docking at all (brightness, refresh rate), so only
         // wake when the dock verdict itself flipped. It is read from DisplayManager alone, no PServer.
         override fun onDisplayChanged(displayId: Int) {
             val docked = runCatching { graph.dockStateRepository.isDockActive() }.getOrNull()
             if (docked == null || docked != lastDockSeen) {
                 lastDockSeen = docked
-                MirrorStateStore.wake()
+                wakeAfterDisplaySettles()
             }
         }
     }
@@ -59,6 +59,7 @@ class InputMirrorSupervisorService : Service() {
     }
 
     private val wakeRunnable = Runnable { MirrorStateStore.wake() }
+    private val displayWakeRunnable = Runnable { MirrorStateStore.wake() }
 
     override fun onCreate() {
         super.onCreate()
@@ -88,10 +89,23 @@ class InputMirrorSupervisorService : Service() {
 
     private fun unregisterSystemListeners() {
         eventHandler.removeCallbacks(wakeRunnable)
+        eventHandler.removeCallbacks(displayWakeRunnable)
         displayManager?.let { runCatching { it.unregisterDisplayListener(displayListener) } }
         inputManager?.let { runCatching { it.unregisterInputDeviceListener(inputDeviceListener) } }
         displayManager = null
         inputManager = null
+    }
+
+    /**
+     * Wake the supervisor once the dock has settled. An HDMI link can drop and return within a
+     * fraction of a second (a loose cable, the TV renegotiating); acting on each edge would stop and
+     * restart the mirror — releasing the grab, showing the pad to the system — for a blink nobody
+     * noticed. The tick runs [DISPLAY_SETTLE_MS] after the last display event and sees whatever
+     * state stuck.
+     */
+    private fun wakeAfterDisplaySettles() {
+        eventHandler.removeCallbacks(displayWakeRunnable)
+        eventHandler.postDelayed(displayWakeRunnable, DISPLAY_SETTLE_MS)
     }
 
     /**
@@ -224,7 +238,9 @@ class InputMirrorSupervisorService : Service() {
                         if (mirrorRunning || settings.expectedRunning) {
                             runCatching { graph.stopMirror() }
                         }
-                        startGate.reset()
+                        // No gate reset here: a dock that flickers would otherwise earn a fresh,
+                        // unthrottled start on every blink. A real redock still starts at once —
+                        // a dead mirror is exactly what the quick retries are for.
                         updateSupervisorState(SupervisorState.WaitingForDock)
                         sleepMs = SUPERVISOR_IDLE_INTERVAL_MS
                     }
@@ -467,5 +483,8 @@ class InputMirrorSupervisorService : Service() {
         private const val POST_LAUNCH_CHECK_MS = 1800L
         // Quiet period after the last controller event before the supervisor decides.
         private const val DEVICE_SETTLE_MS = 250L
+        // Quiet period after the last display event: long enough to ride out an HDMI blink, short
+        // enough that docking still feels immediate.
+        private const val DISPLAY_SETTLE_MS = 500L
     }
 }

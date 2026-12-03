@@ -16,20 +16,33 @@ package com.odininputmirror
  *
  * A launch the PServer service never received still backs off for [deliveryFailureBackoffMs]: that
  * is the service being unwell, and retrying quickly would not help it.
+ *
+ * Above all of that sits a circuit breaker: no more than [maxLaunchesPerWindow] launches in any
+ * [launchWindowMs]. Quick retries and the resets a user action earns make each individual launch
+ * cheaper to reach, so something has to bound the total — a pad that drops and returns every few
+ * seconds, a dock that flickers, a daemon that dies for a reason no retry fixes. [reset] does not
+ * clear it: it is the one limit that holds whatever the cause.
  */
 internal class MirrorStartGate(
     private val restartThrottleMs: Long,
     private val deliveryFailureBackoffMs: Long,
     private val maxQuickRetries: Int,
+    private val maxLaunchesPerWindow: Int = 8,
+    private val launchWindowMs: Long = 60_000L,
 ) {
     private var nextRestartAllowedAt = 0L
     private var nextDeliveryRetryAllowedAt = 0L
     private var lastLaunchAt: Long? = null
     private var quickRetriesUsed = 0
+    private val recentLaunches = ArrayDeque<Long>()
 
     /** Whether a Start (nothing running) or Restart (something running) may be issued [now]. */
     fun isLaunchAllowed(now: Long, mirrorRunning: Boolean): Boolean {
         if (now < nextDeliveryRetryAllowedAt) {
+            return false
+        }
+        forgetLaunchesBefore(now - launchWindowMs)
+        if (recentLaunches.size >= maxLaunchesPerWindow) {
             return false
         }
         if (now >= nextRestartAllowedAt) {
@@ -46,6 +59,7 @@ internal class MirrorStartGate(
             quickRetriesUsed++
         }
         lastLaunchAt = now
+        recentLaunches.addLast(now)
         nextRestartAllowedAt = now + restartThrottleMs
         if (!delivered) {
             nextDeliveryRetryAllowedAt = now + deliveryFailureBackoffMs
@@ -60,10 +74,19 @@ internal class MirrorStartGate(
         }
     }
 
-    /** Undocked: whatever happens next is a fresh episode. The delivery backoff stays. */
+    /**
+     * The user deliberately stopped the mirror or picked another pad: the next start is a fresh one,
+     * not a retry. The delivery backoff and the circuit breaker both stay.
+     */
     fun reset() {
         quickRetriesUsed = 0
         lastLaunchAt = null
         nextRestartAllowedAt = 0L
+    }
+
+    private fun forgetLaunchesBefore(cutoff: Long) {
+        while (recentLaunches.isNotEmpty() && recentLaunches.first() <= cutoff) {
+            recentLaunches.removeFirst()
+        }
     }
 }
