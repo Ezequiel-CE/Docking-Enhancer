@@ -44,8 +44,10 @@ internal class AndroidInputDeviceRepository(
     // The real pad keeps its /proc entry — bitmasks included — even while its /dev node is hidden,
     // which is exactly when seeding runs.
     override fun sourceTraits(key: MappingKey): TargetTraits? {
-        val entry = readProcEntries().firstOrNull {
-            it.vendorId !in MIRRORING_QUIRK_VENDOR_IDS &&
+        val entries = readProcEntries()
+        val firmwareVendors = HandheldSnapshot(entries, pathExists).firmwareVendors
+        val entry = entries.firstOrNull {
+            it.vendorId !in firmwareVendors &&
                 it.vendorId != 0 &&
                 MappingKey.of(it.vendorId, it.productId) == key
         } ?: return null
@@ -118,7 +120,7 @@ internal class AndroidInputDeviceRepository(
     // Decides which controller is the internal one:
     //  1. The user's manual pick wins, if its controller is connected — even over a recognised
     //     signature, so the auto-detection can always be overridden just in case.
-    //  2. Otherwise a recognised handheld signature (Odin).
+    //  2. Otherwise the built-in pad of a listed (or inferred) handheld, see HandheldProfiles.kt.
     //  3. Otherwise the first detected controller, assumed to be the always-attached built-in.
     internal fun resolveInternalController(
         devices: List<ControllerDevice>,
@@ -150,12 +152,13 @@ internal class AndroidInputDeviceRepository(
     // so this distinguishes it from a mirrored external controller. Only relevant when a
     // mirroring-quirk device is actually present; otherwise there is nothing to disambiguate.
     internal fun computeMirroredNames(procEntries: List<ProcInputEntry>): Set<String> {
-        val hasQuirkDevice = procEntries.any { it.vendorId in MIRRORING_QUIRK_VENDOR_IDS }
+        val firmwareVendors = HandheldSnapshot(procEntries, pathExists).firmwareVendors
+        val hasQuirkDevice = procEntries.any { it.vendorId in firmwareVendors }
         if (!hasQuirkDevice) {
             return emptySet()
         }
         return procEntries
-            .filter { it.vendorId !in MIRRORING_QUIRK_VENDOR_IDS }
+            .filter { it.vendorId !in firmwareVendors }
             .map { it.name.lowercase() }
             .toSet()
     }
@@ -171,8 +174,9 @@ internal class AndroidInputDeviceRepository(
      * internal controller.
      */
     internal fun resolveMappingKey(name: String, entries: List<ProcInputEntry>): MappingKey? {
+        val firmwareVendors = HandheldSnapshot(entries, pathExists).firmwareVendors
         val real = entries.firstOrNull { entry ->
-            entry.vendorId !in MIRRORING_QUIRK_VENDOR_IDS &&
+            entry.vendorId !in firmwareVendors &&
                 entry.vendorId != 0 &&
                 entry.name.lowercase() == name.lowercase()
         } ?: return null
@@ -211,7 +215,7 @@ internal class AndroidInputDeviceRepository(
      *  - the model and name: says nothing two identical pads would not share.
      */
     internal fun resolveStableId(source: ProcInputEntry, entries: List<ProcInputEntry>): String {
-        val real = if (source.vendorId in MIRRORING_QUIRK_VENDOR_IDS) {
+        val real = if (HandheldSnapshot(entries, pathExists).isFirmwareVendor(source.vendorId)) {
             pairedRealEntry(source, entries) ?: source
         } else {
             source
@@ -233,16 +237,17 @@ internal class AndroidInputDeviceRepository(
      */
     internal fun pairedRealEntry(twin: ProcInputEntry, entries: List<ProcInputEntry>): ProcInputEntry? {
         val name = twin.name.lowercase()
+        val handheld = HandheldSnapshot(entries, pathExists)
         val reals = entries.filter {
-            it.vendorId !in MIRRORING_QUIRK_VENDOR_IDS && it.vendorId != 0 && it.name.lowercase() == name
+            !handheld.isFirmwareVendor(it.vendorId) && it.vendorId != 0 && it.name.lowercase() == name
         }
         if (reals.size <= 1) {
             return reals.firstOrNull()
         }
         val twins = entries
             .filter {
-                it.vendorId in MIRRORING_QUIRK_VENDOR_IDS &&
-                    it.internalSignature?.hasDistinctProductId != true &&
+                handheld.isFirmwareVendor(it.vendorId) &&
+                    handheld.builtInProfile(it.vendorId, it.productId)?.builtInIdIsReserved != true &&
                     it.name.lowercase() == name
             }
             .sortedBy { it.inputNumber }
@@ -266,8 +271,14 @@ internal class AndroidInputDeviceRepository(
         taken: Set<String> = emptySet(),
     ): ControllerDevice? {
         val normalizedName = candidate.name.lowercase()
-        val candidateHasDistinctInternalId = matchedInternalSignature(candidate.vendorId, candidate.productId)
-            ?.hasDistinctProductId == true
+        val handheld = HandheldSnapshot(entries, pathExists)
+        val firmwareVendors = handheld.firmwareVendors
+        fun ProcInputEntry.builtInProfile() = handheld.builtInProfile(vendorId, productId)
+        // A reserved built-in id is never given to a twin by any listed handheld, so the candidate
+        // carrying one is that built-in pad even if this /proc read raced its entry.
+        val candidateHasDistinctInternalId = HANDHELD_PROFILES.any {
+            it.builtInIdIsReserved && it.matchesBuiltInPad(candidate.vendorId, candidate.productId)
+        }
         val candidates = entries.filter { entry ->
             if (entry.path in taken || !pathExists(entry.path)) {
                 return@filter false
@@ -275,7 +286,7 @@ internal class AndroidInputDeviceRepository(
 
             val sameIds = entry.vendorId == candidate.vendorId && entry.productId == candidate.productId
             // A reserved built-in ID identifies its node even when an external pad shares its name.
-            if (candidateHasDistinctInternalId || entry.internalSignature?.hasDistinctProductId == true) {
+            if (candidateHasDistinctInternalId || entry.builtInProfile()?.builtInIdIsReserved == true) {
                 return@filter sameIds
             }
 
@@ -283,8 +294,8 @@ internal class AndroidInputDeviceRepository(
                 sameIds &&
                     candidate.vendorId != 0 &&
                     candidate.productId != 0 &&
-                    candidate.vendorId !in MIRRORING_QUIRK_VENDOR_IDS &&
-                    entry.vendorId !in MIRRORING_QUIRK_VENDOR_IDS
+                    candidate.vendorId !in firmwareVendors &&
+                    entry.vendorId !in firmwareVendors
             val sameName = entry.name.lowercase() == normalizedName
             sameVendorProduct || sameName
         }
@@ -292,20 +303,20 @@ internal class AndroidInputDeviceRepository(
         return candidates
             .sortedWith(
                 compareByDescending<ProcInputEntry> {
-                    candidate.vendorId !in MIRRORING_QUIRK_VENDOR_IDS &&
+                    candidate.vendorId !in firmwareVendors &&
                         it.vendorId == candidate.vendorId &&
                         it.productId == candidate.productId
                 }
                     .thenByDescending { it.bus == BUS_BLUETOOTH }
-                    .thenByDescending { it.bus == BUS_USB && it.vendorId !in MIRRORING_QUIRK_VENDOR_IDS }
-                    .thenBy { it.internalSignature != null }
+                    .thenByDescending { it.bus == BUS_USB && it.vendorId !in firmwareVendors }
+                    .thenBy { it.builtInProfile() != null }
                     .thenBy { it.eventNumber }
             )
             .firstOrNull()
             ?.let { entry ->
-                val signature = entry.internalSignature
-                val isInternal = signature != null &&
-                    (signature.hasDistinctProductId || entry.name.lowercase() !in mirroredNames)
+                val profile = entry.builtInProfile()
+                val isInternal = profile != null &&
+                    (profile.builtInIdIsReserved || entry.name.lowercase() !in mirroredNames)
                 ControllerDevice(
                     name = entry.name,
                     path = entry.path,
@@ -314,7 +325,7 @@ internal class AndroidInputDeviceRepository(
                     handlers = entry.handlers,
                     isInternal = isInternal,
                     isKnownInternal = isInternal,
-                    hideNodePath = if (isInternal) null else resolveHideNodePath(entry, normalizedName, entries),
+                    hideNodePath = if (isInternal) null else resolveHideNodePath(entry, normalizedName, entries, handheld),
                     // Only an external controller gets one: the internal pad IS the quirk vendor, so
                     // it has no separate real entry to point at, and it is never the one remapped.
                     mappingKey = if (isInternal) null else resolveMappingKey(entry.name, entries),
@@ -328,13 +339,14 @@ internal class AndroidInputDeviceRepository(
         source: ProcInputEntry,
         normalizedName: String,
         entries: List<ProcInputEntry>,
+        handheld: HandheldSnapshot,
     ): String? {
-        if (source.vendorId in MIRRORING_QUIRK_VENDOR_IDS) {
+        if (handheld.isFirmwareVendor(source.vendorId)) {
             return source.path
         }
         val twins = entries.filter { entry ->
-            entry.vendorId in MIRRORING_QUIRK_VENDOR_IDS &&
-                entry.internalSignature?.hasDistinctProductId != true &&
+            handheld.isFirmwareVendor(entry.vendorId) &&
+                handheld.builtInProfile(entry.vendorId, entry.productId)?.builtInIdIsReserved != true &&
                 entry.name.lowercase() == normalizedName
         }
         twins.firstOrNull { pathExists(it.path) }?.let { return it.path }
@@ -419,9 +431,6 @@ internal class AndroidInputDeviceRepository(
     ) {
         val eventNumber: Int
             get() = eventName.removePrefix("event").toIntOrNull() ?: Int.MAX_VALUE
-
-        val internalSignature: InternalControllerSignature?
-            get() = matchedInternalSignature(vendorId, productId)
     }
 }
 

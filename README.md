@@ -58,8 +58,11 @@ That's the whole setup, and you only do it once.
 | --- | --- |
 | **AYN Odin 2 / Portal** | Tested, primary target |
 | **Retroid Pocket 5** | Supported since v0.1.3, tested with a Nintendo Switch Pro Controller |
+| **Retroid Pocket 6** | Built-in pad recognised; see PR #4 for the mapping fix |
 | **AYN Odin 2 Mini** | Not supported — [ships the service but it doesn't respond](docs/TECHNICAL.md#the-odin-2-mini) |
 | Other handhelds with `PServerBinder` | Likely work, untested |
+
+To add a handheld, add one line to [`HandheldProfiles.kt`](android/data/src/main/java/com/odininputmirror/data/HandheldProfiles.kt) with the vendor and product ids `/proc/bus/input/devices` shows for its built-in pad and for a republished external pad. An unlisted handheld that republishes pads the same way is detected without an entry while an external pad is connected.
 
 Support is decided at runtime by whether the firmware's service actually answers — not by a model
 list — so any handheld with a working one has a good chance. Devices without it are told so instead
