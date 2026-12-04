@@ -100,8 +100,8 @@
   A, B, X, Y, LB, RB, LT, RT, Select, Start, L3, R3, d-pad up/down/left/right, each stick fully right,
   in that order, and compare each code with what the internal pad sends for the same physical button.
   Same codes as the internal pad's layout: the rule holds. The pad's raw codes: the twin passes
-  through and the rule must change. A worked capture of the 8BitDo case lives in the author's
-  untracked `.agents/8bitdo-twin-capture.txt`.
+  through and the rule must change. A worked capture of the 8BitDo case is in
+  `docs/evdev/odin-8bitdo-2c-twin.txt`.
 - The alternative considered was "skip when the twin's bits DIFFER from the real pad's". It agrees on
   the Odin, but it describes the pad rather than the firmware: it misfires when a firmware clones the
   real pad's bits and still translates its codes, and when a pad's own bits happen to equal the
