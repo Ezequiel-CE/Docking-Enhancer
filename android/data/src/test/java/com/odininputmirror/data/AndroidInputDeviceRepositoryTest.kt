@@ -737,6 +737,134 @@ class AndroidInputDeviceRepositoryTest {
         ControllerCandidate(rp5XboxName, vendorId, productId, controllerNumber, guidOf(vendorId, productId))
 
 
+    // -- Retroid Pocket 6 ------------------------------------------------------
+    // /proc/bus/input/devices captured on a real RP6 (eng.RP6.20260616) with an Xbox pad over
+    // Bluetooth. The built-in pad is "Retroid Pocket Controller" on 2022:3001, the SAME id as the
+    // virtual mouse and the republished twin of the external pad (the event9 original is deleted).
+
+    private val rp6Entries = listOf(
+        procEntry("Retroid Pocket Virtual Mouse", BUS_USB, 0x2022, 0x3001, eventName = "event8"),
+        procEntry("Retroid Pocket Controller", BUS_USB, 0x2022, 0x3001, eventName = "event7"),
+        procEntry("Xbox Wireless Controller", BUS_BLUETOOTH, 0x045e, 0x02e0, eventName = "event9"),
+        procEntry("Xbox Wireless Controller", BUS_USB, 0x2022, 0x3001, eventName = "event10"),
+    )
+    private val rp6Repository = AndroidInputDeviceRepository(pathExists = { it != "/dev/input/event9" })
+
+    private fun rp6Resolve(name: String, vendorId: Int, productId: Int, controllerNumber: Int) =
+        rp6Repository.resolveControllerDevice(
+            ControllerCandidate(name, vendorId, productId, controllerNumber, guidOf(vendorId, productId)),
+            rp6Entries,
+            rp6Repository.computeMirroredNames(rp6Entries),
+        )
+
+    @Test
+    fun rp6BuiltInPadIsRecognisedAsInternalDespiteSharingItsIdWithTheTwin() {
+        val result = rp6Resolve("Retroid Pocket Controller", 0x2022, 0x3001, controllerNumber = 2)
+
+        assertEquals("/dev/input/event7", result?.path)
+        assertTrue(result!!.isKnownInternal)
+        assertNull(result.hideNodePath)
+    }
+
+    @Test
+    fun rp6ExternalTwinIsNotInternalAndHidesItself() {
+        val result = rp6Resolve("Xbox Wireless Controller", 0x2022, 0x3001, controllerNumber = 1)
+
+        assertEquals("/dev/input/event10", result?.path)
+        assertFalse(result!!.isInternal)
+        assertEquals("/dev/input/event10", result.hideNodePath)
+        assertEquals(MappingKey("045e:02e0"), result.mappingKey)
+    }
+
+    @Test
+    fun rp6InternalPadStaysInternalWhenAndroidNumbersTheExternalPadFirst() {
+        val internal = rp6Resolve("Retroid Pocket Controller", 0x2022, 0x3001, controllerNumber = 2)!!
+        val external = rp6Resolve("Xbox Wireless Controller", 0x2022, 0x3001, controllerNumber = 1)!!
+
+        val resolved = rp6Repository.resolveInternalController(listOf(external, internal), null)
+
+        assertEquals("/dev/input/event7", resolved.single { it.isInternal }.path)
+    }
+
+    // -- Profiles from one table ----------------------------------------------
+
+    @Test
+    fun rp5TwinIsNotTakenForAnRp6BuiltInPadEvenWithoutARealNamesake() {
+        // 2022:3001 is the RP6's built-in id but an RP5 twin. Should the real entry's name differ
+        // from the twin's, the RP6 name rule alone would call the twin built-in. The RP5's reserved
+        // 3002 being present says which handheld this is, so the twin is not.
+        val entries = listOf(
+            procEntry("Xbox Wireless Controller", BUS_USB, 0x2022, 0x3002, eventName = "event8"),
+            procEntry("Pro Controller", BUS_BLUETOOTH, 0x057e, 0x2009, eventName = "event10"),
+            procEntry("Nintendo Switch Pro Controller", BUS_USB, 0x2022, 0x3001, eventName = "event11"),
+        )
+        val result = rp5Repository.resolveControllerDevice(
+            ControllerCandidate("Nintendo Switch Pro Controller", 0x2022, 0x3001, 2, guidOf(0x2022, 0x3001)),
+            entries,
+            rp5Repository.computeMirroredNames(entries),
+        )
+
+        assertEquals("/dev/input/event11", result?.path)
+        assertFalse(result!!.isInternal)
+    }
+
+    @Test
+    fun everyProfileDescribesTheBuiltInPadOfOneVendor() {
+        HANDHELD_PROFILES.forEach { profile ->
+            assertTrue(profile.name, profile.vendorId != 0)
+            assertTrue(profile.name, profile.builtInPadProductIds.isNotEmpty())
+        }
+        assertTrue(HANDHELD_PROFILES.single { it.name == "Retroid Pocket 5" }.builtInIdIsReserved)
+        assertFalse(HANDHELD_PROFILES.single { it.name == "Retroid Pocket 6" }.builtInIdIsReserved)
+        assertFalse(HANDHELD_PROFILES.single { it.name.startsWith("AYN Odin") }.builtInIdIsReserved)
+    }
+
+    // -- Unlisted handheld ----------------------------------------------------
+    // A handheld with no profile that behaves like the others: it republishes the external pad under
+    // its own vendor (0x1234 here) and deletes the original node.
+
+    private val unlistedEntries = listOf(
+        procEntry("Anbernic Gamepad", BUS_USB, 0x1234, 0x0001, eventName = "event5"),
+        procEntry("8BitDo Ultimate 2C Wireless", BUS_BLUETOOTH, 0x2dc8, 0x301b, eventName = "event6"),
+        procEntry("8BitDo Ultimate 2C Wireless", BUS_USB, 0x1234, 0x0001, eventName = "event7"),
+    )
+    private val unlistedRepository = AndroidInputDeviceRepository(pathExists = { it != "/dev/input/event6" })
+
+    @Test
+    fun unlistedHandheldRepublishingAPadIsInferred() {
+        assertEquals(setOf(0x1234), inferredFirmwareVendors(unlistedEntries) { it != "/dev/input/event6" })
+    }
+
+    @Test
+    fun aPhoneWithABluetoothPadIsNotTakenForAHandheld() {
+        // Same names, but the pad's own node is still there: nothing was republished.
+        assertTrue(inferredFirmwareVendors(unlistedEntries) { true }.isEmpty())
+    }
+
+    @Test
+    fun unlistedHandheldBuiltInPadIsDetectedWhenAPadIsRepublished() {
+        val mirrored = unlistedRepository.computeMirroredNames(unlistedEntries)
+        val internal = unlistedRepository.resolveControllerDevice(
+            ControllerCandidate("Anbernic Gamepad", 0x1234, 0x0001, 2, guidOf(0x1234, 0x0001)),
+            unlistedEntries,
+            mirrored,
+        )!!
+        val external = unlistedRepository.resolveControllerDevice(
+            ControllerCandidate("8BitDo Ultimate 2C Wireless", 0x1234, 0x0001, 1, guidOf(0x1234, 0x0001)),
+            unlistedEntries,
+            mirrored,
+        )!!
+
+        assertTrue(internal.isKnownInternal)
+        assertFalse(external.isInternal)
+        assertEquals("/dev/input/event7", external.path)
+        assertEquals(MappingKey("2dc8:301b"), external.mappingKey)
+        // Android numbered the external pad first; the built-in pad is still the internal one.
+        val resolved = unlistedRepository.resolveInternalController(listOf(external, internal), null)
+        assertEquals("/dev/input/event5", resolved.single { it.isInternal }.path)
+    }
+
+
     private fun procEntry(
         name: String,
         bus: Int,
