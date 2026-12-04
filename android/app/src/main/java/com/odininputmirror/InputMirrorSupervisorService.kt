@@ -183,6 +183,8 @@ class InputMirrorSupervisorService : Service() {
             maxQuickRetries = MAX_QUICK_START_RETRIES,
         )
         val announcer = MirrorStartAnnouncer()
+        val liveSettingsWatch = LiveSettingsWatch()
+        var heldGeneration: Long? = null
         var sleepMs = SUPERVISOR_INTERVAL_MS
         AppLog.i(TAG, "Supervisor started")
 
@@ -294,19 +296,42 @@ class InputMirrorSupervisorService : Service() {
                         sleepMs = SUPERVISOR_INTERVAL_MS
                     }
                     AutoMirrorDecision.ApplyLiveSettings -> {
-                        val delivered = runCatching {
-                            graph.processRepository.applyLiveSettings(
-                                settings,
-                                mappingFor(devices, settings.source),
-                            )
-                        }.getOrDefault(false)
-                        if (!delivered) {
-                            // The daemon is alive but deaf on its control channel. Stopping it hands
-                            // the next tick a clean start carrying the new options — the restart
-                            // path is still here, it is just the fallback now rather than the
-                            // mechanism.
-                            AppLog.w(TAG, "Could not deliver settings to the daemon; restarting it")
-                            runCatching { graph.stopMirror() }
+                        when (liveSettingsWatch.next(settings.configGeneration)) {
+                            LiveSettingsWatch.Action.Push -> {
+                                val delivered = runCatching {
+                                    graph.processRepository.applyLiveSettings(
+                                        settings,
+                                        mappingFor(devices, settings.source),
+                                    )
+                                }.getOrDefault(false)
+                                if (!delivered) {
+                                    // The daemon is alive but deaf on its control channel. Stopping it
+                                    // hands the next tick a clean start carrying the new options — the
+                                    // restart path is still here, it is just the fallback now rather
+                                    // than the mechanism.
+                                    AppLog.w(TAG, "Could not deliver settings to the daemon; restarting it")
+                                    runCatching { graph.stopMirror() }
+                                }
+                            }
+                            LiveSettingsWatch.Action.Restart -> {
+                                // Delivered, but never adopted: the daemon is rejecting the document.
+                                // A fresh one also gets the options as flags, so the change still lands.
+                                AppLog.w(
+                                    TAG,
+                                    "The daemon never adopted config generation ${settings.configGeneration}; restarting it",
+                                )
+                                runCatching { graph.stopMirror() }
+                            }
+                            LiveSettingsWatch.Action.Hold -> {
+                                // Said once per generation: this branch runs every tick while held.
+                                if (heldGeneration != settings.configGeneration) {
+                                    heldGeneration = settings.configGeneration
+                                    AppLog.w(
+                                        TAG,
+                                        "Config generation ${settings.configGeneration} still not adopted after a restart; no more pushes",
+                                    )
+                                }
+                            }
                         }
                         updateSupervisorState(SupervisorState.Active)
                         sleepMs = SUPERVISOR_INTERVAL_MS
