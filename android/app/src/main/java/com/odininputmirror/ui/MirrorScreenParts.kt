@@ -116,7 +116,7 @@ internal fun DeviceCard(
             .clip(shape)
             .background(
                 when {
-                    focused && favorite -> Palette.favoriteFocusBg
+                    // Only the border turns gold on a focused favourite; a gold fill read as too much.
                     focused -> Palette.focusBg
                     selected -> Palette.surfaceRaised
                     else -> Palette.surface
