@@ -11,6 +11,9 @@ import com.odininputmirror.domain.model.MirrorStartRequest
 import com.odininputmirror.domain.repository.MirrorProcessRepository
 import com.odininputmirror.domain.repository.MirrorSettingsRepository
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 internal class RootMirrorProcessRepository(
     private val mirrorSettingsRepository: MirrorSettingsRepository,
@@ -56,8 +59,20 @@ internal class RootMirrorProcessRepository(
         // binary writes (and chmods) its own pid/heartbeat files via --pid-file/--heartbeat-file,
         // so no `echo $! > pidfile` bookkeeping is needed here.
         //
-        val launch =
+        //
+        // Its output is appended to the daemon log. The braces are what make that stick: the launcher
+        // sends the whole line to /dev/null afterwards, and a redirect INSIDE the group is applied
+        // after the group's own, so it wins for the daemon alone.
+        val invocation =
             "nice -n -20 ${binary.absolutePath.shellQuote()} ${request.source.shellQuote()} ${request.target.shellQuote()}$homeAsBackArg$comboHoldKillAppArg$virtualMouseArg$nintendoLayoutArg$hideNodeArgs$hiddenStateArg$configArg$controlFifoArg$captureArg$pidFileArg$heartbeatFileArg"
+        val launch = "{ $invocation >>${files.daemonLogFile.absolutePath.shellQuote()} 2>&1; }"
+        files.prepareDaemonLog(
+            "=== ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(nowMillis()))} " +
+                "start ${request.source} -> ${request.target}" +
+                (if (request.hideNodes.isEmpty()) "" else " hide=${request.hideNodes.joinToString(",")}") +
+                (if (request.nintendoLayout) " nintendo-layout" else "") +
+                " ===",
+        )
 
         // Only skip the launch for a daemon already mirroring THESE nodes.
         //

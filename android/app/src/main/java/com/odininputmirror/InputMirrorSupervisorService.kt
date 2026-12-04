@@ -12,8 +12,8 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
-import android.util.Log
 import android.widget.Toast
+import com.odininputmirror.data.AppLog
 import com.odininputmirror.data.InputMirrorGraph
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.ControllerMapping
@@ -34,6 +34,11 @@ class InputMirrorSupervisorService : Service() {
     private var inputManager: InputManager? = null
     // The mirror notice currently on screen; touched only on the main thread.
     private var shownToast: Toast? = null
+
+    // What the log last said, so it records changes rather than every tick. Worker thread only.
+    private var loggedDock: Boolean? = null
+    private var loggedDevices: String? = null
+    private var loggedDecision: String? = null
 
     // Polling alone meant a dock or a freshly connected pad waited out the current sleep — up to 8s
     // for the dock and 6s more for the pad — before the supervisor even looked. These listeners wake
@@ -75,18 +80,18 @@ class InputMirrorSupervisorService : Service() {
         // sees this. Taking the process down over a notification we could not post is the worse
         // outcome of the two, since everything the supervisor does still works without it.
         runCatching { startForeground(NOTIFICATION_ID, buildNotification(supervisorState)) }
-            .onFailure { Log.w(TAG, "Could not enter the foreground", it) }
+            .onFailure { AppLog.w(TAG, "Could not enter the foreground", it) }
         registerSystemListeners()
     }
 
     private fun registerSystemListeners() {
         displayManager = getSystemService(DisplayManager::class.java)?.also { manager ->
             runCatching { manager.registerDisplayListener(displayListener, eventHandler) }
-                .onFailure { Log.w(TAG, "Could not listen for display changes", it) }
+                .onFailure { AppLog.w(TAG, "Could not listen for display changes", it) }
         }
         inputManager = getSystemService(InputManager::class.java)?.also { manager ->
             runCatching { manager.registerInputDeviceListener(inputDeviceListener, eventHandler) }
-                .onFailure { Log.w(TAG, "Could not listen for controller changes", it) }
+                .onFailure { AppLog.w(TAG, "Could not listen for controller changes", it) }
         }
     }
 
@@ -167,7 +172,7 @@ class InputMirrorSupervisorService : Service() {
             // Stand down completely rather than idling. A stopped worker behind a live foreground
             // service would pin an ongoing notification the user cannot swipe away, saying only that
             // their device will never work. The screen surfaces that verdict on its own.
-            Log.i(TAG, "PServerBinder is unavailable; the supervisor has nothing to drive")
+            AppLog.i(TAG, "PServerBinder is unavailable; the supervisor has nothing to drive")
             stopSelf()
             return
         }
@@ -179,6 +184,7 @@ class InputMirrorSupervisorService : Service() {
         )
         val announcer = MirrorStartAnnouncer()
         var sleepMs = SUPERVISOR_INTERVAL_MS
+        AppLog.i(TAG, "Supervisor started")
 
         while (running) {
             try {
@@ -204,8 +210,10 @@ class InputMirrorSupervisorService : Service() {
                     runCatching { graph.processRepository.healOrphanedHideNodes() }
                 }
                 publishSnapshot(settings, dockActive, allDevices, mirrorRunning)
+                logChanges(dockActive, allDevices, dockActive || MirrorStateStore.uiVisible)
 
                 if (!settings.autoMirrorEnabled) {
+                    logDecision("AutoMirrorDisabled")
                     var runningNow = mirrorRunning
                     if (mirrorRunning || settings.expectedRunning) {
                         runCatching { graph.stopMirror() }
@@ -237,6 +245,14 @@ class InputMirrorSupervisorService : Service() {
                         graph.processRepository.appliedConfigGeneration()
                     } else {
                         null
+                    },
+                )
+
+                logDecision(
+                    when (decision) {
+                        // Only these carry anything; the rest are objects whose toString is a hash.
+                        is AutoMirrorDecision.Start, is AutoMirrorDecision.Restart -> decision.toString()
+                        else -> decision.javaClass.simpleName
                     },
                 )
 
@@ -289,7 +305,7 @@ class InputMirrorSupervisorService : Service() {
                             // the next tick a clean start carrying the new options — the restart
                             // path is still here, it is just the fallback now rather than the
                             // mechanism.
-                            Log.w(TAG, "Could not deliver settings to the daemon; restarting it")
+                            AppLog.w(TAG, "Could not deliver settings to the daemon; restarting it")
                             runCatching { graph.stopMirror() }
                         }
                         updateSupervisorState(SupervisorState.Active)
@@ -339,7 +355,7 @@ class InputMirrorSupervisorService : Service() {
                 break
             } catch (failure: Exception) {
                 // Keep the supervisor alive; transient root/device failures are expected during reconnects.
-                Log.w(TAG, "Supervisor tick failed", failure)
+                AppLog.w(TAG, "Supervisor tick failed", failure)
                 updateSupervisorState(SupervisorState.Error)
                 sleepMs = SUPERVISOR_ERROR_INTERVAL_MS
             }
@@ -349,6 +365,44 @@ class InputMirrorSupervisorService : Service() {
             } catch (_: InterruptedException) {
                 break
             }
+        }
+    }
+
+    /**
+     * Record what the supervisor saw, only when it changed.
+     *
+     * The device list is the line a "my controller is not detected" report turns on: it says what the
+     * app kept, what it called internal and which node it would mirror. Skipped when this tick did not
+     * enumerate (undocked, screen hidden), where an empty list means "did not look", not "none".
+     */
+    private fun logChanges(dockActive: Boolean, devices: List<ControllerDevice>, enumerated: Boolean) {
+        if (dockActive != loggedDock) {
+            loggedDock = dockActive
+            AppLog.i(TAG, if (dockActive) "Dock: active" else "Dock: inactive")
+        }
+        if (!enumerated) return
+        val summary = if (devices.isEmpty()) {
+            "  (none)"
+        } else {
+            devices.joinToString("\n") { device ->
+                "  ${if (device.isInternal) "internal" else "external"} \"${device.name}\" ${device.path} " +
+                    "guid=${device.guid}" +
+                    (if (device.isKnownInternal) " known" else "") +
+                    (device.hideNodePath?.let { " hide=$it" } ?: "") +
+                    (device.mappingKey?.let { " key=$it" } ?: "") +
+                    (device.stableId?.let { " id=$it" } ?: "")
+            }
+        }
+        if (summary != loggedDevices) {
+            loggedDevices = summary
+            AppLog.i(TAG, "Controllers:\n$summary")
+        }
+    }
+
+    private fun logDecision(decision: String) {
+        if (decision != loggedDecision) {
+            loggedDecision = decision
+            AppLog.i(TAG, "Decision: $decision")
         }
     }
 
@@ -410,7 +464,7 @@ class InputMirrorSupervisorService : Service() {
             graph.startMirror(request)
             true
         }.getOrElse { failure ->
-            Log.w(TAG, "Mirror start failed for ${request.source} -> ${request.target}", failure)
+            AppLog.w(TAG, "Mirror start failed for ${request.source} -> ${request.target}", failure)
             updateSupervisorState(SupervisorState.MirrorStartFailed)
             false
         }
@@ -432,14 +486,14 @@ class InputMirrorSupervisorService : Service() {
             MirrorStartAnnouncer.Notice.Off -> R.string.mirror_off_notice
             null -> return
         }
-        Log.i(TAG, "Mirror notice: $notice")
+        AppLog.i(TAG, "Mirror notice: $notice")
         eventHandler.post {
             if (running) {
                 runCatching {
                     shownToast?.cancel()
                     shownToast = Toast.makeText(applicationContext, getString(text), Toast.LENGTH_SHORT)
                         .also { it.show() }
-                }.onFailure { Log.w(TAG, "Could not show the mirror notice", it) }
+                }.onFailure { AppLog.w(TAG, "Could not show the mirror notice", it) }
             }
         }
     }
@@ -510,7 +564,7 @@ class InputMirrorSupervisorService : Service() {
     companion object {
         private const val TAG = "InputMirrorSupervisor"
         private const val NOTIFICATION_ID = 1001
-        private const val NOTIFICATION_CHANNEL_ID = "input_mirror_supervisor"
+        const val NOTIFICATION_CHANNEL_ID = "input_mirror_supervisor"
         private const val SUPERVISOR_INTERVAL_MS = 2500L
         private const val SUPERVISOR_IDLE_INTERVAL_MS = 8000L
         private const val SUPERVISOR_WAITING_FOR_DEVICE_INTERVAL_MS = 6000L

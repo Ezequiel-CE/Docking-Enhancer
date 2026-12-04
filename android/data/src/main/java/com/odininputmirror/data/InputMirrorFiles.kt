@@ -136,8 +136,36 @@ internal class InputMirrorFiles(
         heartbeatFile.delete()
     }
 
+    // Everything the daemon prints. It only ever writes to stderr on something worth knowing — a
+    // node it could not open or grab, a source that went away — and that used to go to /dev/null,
+    // which left a failed mirror on someone else's hardware with no explanation at all.
+    val daemonLogFile: File
+        get() = File(filesDir, "input_mirror.log")
+
+    val previousDaemonLogFile: File
+        get() = File(filesDir, "input_mirror.log.1")
+
+    /**
+     * Make the daemon log ready for a launch and mark where this launch begins.
+     *
+     * Created HERE, by the app, so the app owns it: the daemon runs as root and only appends, and an
+     * appended file keeps its owner and mode, so the app can always read and rotate it. One previous
+     * file is kept, so the launch that failed is still there after the retry that followed it.
+     */
+    fun prepareDaemonLog(header: String) {
+        runCatching {
+            val log = daemonLogFile
+            if (log.length() > MAX_DAEMON_LOG_BYTES) {
+                previousDaemonLogFile.delete()
+                log.renameTo(previousDaemonLogFile)
+            }
+            log.appendText("$header\n")
+        }
+    }
+
     private companion object {
         const val BINARY_ASSET_PATH = "input_mirror/input_mirror"
+        const val MAX_DAEMON_LOG_BYTES = 64 * 1024L
     }
 }
 
