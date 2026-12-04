@@ -47,6 +47,7 @@ internal class RootMirrorProcessRepository(
         val homeAsBackArg = if (request.homeAsBack) " --home-as-back" else ""
         val comboHoldKillAppArg = if (request.comboHoldKillApp) " --combo-hold-kill-app" else ""
         val virtualMouseArg = if (request.virtualMouse) " --virtual-mouse" else ""
+        val nintendoLayoutArg = if (request.nintendoLayout) " --nintendo-layout" else ""
         val hideNodeArgs = request.hideNodes.joinToString("") { " --hide-node ${it.shellQuote()}" }
         val hiddenStateArg = " --hidden-state-file ${files.hiddenStateFile.absolutePath.shellQuote()}"
         val pidFileArg = " --pid-file ${files.pidFile.absolutePath.shellQuote()}"
@@ -56,7 +57,7 @@ internal class RootMirrorProcessRepository(
         // so no `echo $! > pidfile` bookkeeping is needed here.
         //
         val launch =
-            "nice -n -20 ${binary.absolutePath.shellQuote()} ${request.source.shellQuote()} ${request.target.shellQuote()}$homeAsBackArg$comboHoldKillAppArg$virtualMouseArg$hideNodeArgs$hiddenStateArg$configArg$controlFifoArg$captureArg$pidFileArg$heartbeatFileArg"
+            "nice -n -20 ${binary.absolutePath.shellQuote()} ${request.source.shellQuote()} ${request.target.shellQuote()}$homeAsBackArg$comboHoldKillAppArg$virtualMouseArg$nintendoLayoutArg$hideNodeArgs$hiddenStateArg$configArg$controlFifoArg$captureArg$pidFileArg$heartbeatFileArg"
 
         // Only skip the launch for a daemon already mirroring THESE nodes.
         //

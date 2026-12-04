@@ -616,6 +616,61 @@ class AndroidInputDeviceRepositoryTest {
         assertNull(result?.hideNodePath)
     }
 
+    // -- Nintendo layout -----------------------------------------------------------
+
+    private fun odinBuiltIn(productId: Int) = repository.resolveControllerDevice(
+        ControllerCandidate("Xbox Wireless Controller", ODIN_VENDOR, productId, 1, guidOf(ODIN_VENDOR, productId)),
+        listOf(procEntry("Xbox Wireless Controller", BUS_USB, ODIN_VENDOR, productId, eventName = "event7")),
+        emptySet(),
+    )
+
+    @Test
+    fun odinBuiltInPadInNintendoModeAsksForTheSwap() {
+        val result = odinBuiltIn(0x0111)
+
+        assertTrue(result!!.isInternal)
+        assertTrue(result.nintendoLayout)
+    }
+
+    @Test
+    fun odinBuiltInPadInXboxModeDoesNotSwap() {
+        val result = odinBuiltIn(0x0112)
+
+        assertTrue(result!!.isInternal)
+        assertFalse(result.nintendoLayout)
+    }
+
+    @Test
+    fun rp5BuiltInPadHasNoNintendoLayout() {
+        val result = rp5Repository.resolveControllerDevice(
+            rp5XboxCandidate(0x2022, 0x3002, controllerNumber = 1),
+            rp5XboxEntries,
+            rp5Repository.computeMirroredNames(rp5XboxEntries),
+        )
+
+        assertTrue(result!!.isInternal)
+        assertFalse(result.nintendoLayout)
+    }
+
+    @Test
+    fun anOdinTwinWithTheNintendoIdIsNotMarkedNintendoLayout() {
+        // The twin carries 0x0111 too, but it is never the target: only the built-in pad asks.
+        val entries = listOf(
+            procEntry("Xbox Wireless Controller", BUS_USB, ODIN_VENDOR, 0x0112, eventName = "event7"),
+            procEntry("8BitDo Ultimate 2C Wireless", BUS_BLUETOOTH, 0x2dc8, 0x301b, eventName = "event9"),
+            procEntry("8BitDo Ultimate 2C Wireless", BUS_USB, ODIN_VENDOR, 0x0111, eventName = "event10"),
+        )
+        val repo = AndroidInputDeviceRepository(pathExists = { it != "/dev/input/event9" })
+        val result = repo.resolveControllerDevice(
+            ControllerCandidate("8BitDo Ultimate 2C Wireless", ODIN_VENDOR, 0x0111, 2, guidOf(ODIN_VENDOR, 0x0111)),
+            entries,
+            repo.computeMirroredNames(entries),
+        )
+
+        assertFalse(result!!.isInternal)
+        assertFalse(result.nintendoLayout)
+    }
+
     @Test
     fun rp5BuiltInPadDoesNotFallBackToTheSameNameXboxPad() {
         val entries = rp5XboxEntries.drop(1)

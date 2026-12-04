@@ -15,6 +15,9 @@ struct hidden_node {
     char path[256];
     dev_t rdev;  // device number captured before unlink, used to recreate the node on exit
     int active;  // 1 once we successfully unlinked it (so restore should recreate it)
+    // The handheld's twin vendor (the target's) when this node was hidden; 0 when unknown, e.g. a
+    // state file from an older daemon. Lets restore tell whether the firmware twinned the pad since.
+    unsigned short twin_vendor;
 };
 
 // How many nodes are still hidden, i.e. still owed a restore. Drives whether the hidden-state file
@@ -31,7 +34,12 @@ int count_active_hidden(const struct hidden_node *nodes, int count);
 // with that exact device number passes regardless of vendor: identity is proven by the device number,
 // which is stronger than a vendor match. That is how an external pad the firmware did NOT republish
 // (so it keeps its real vendor) still gets hidden while it is the one being mirrored.
-void hide_node(const char *path, struct hidden_node *slot, unsigned short expected_vendor, dev_t own_rdev);
+//
+// `target_rdev`, when non-zero, is the device the daemon writes to. It is always refused: it carries
+// the expected vendor by definition, and hiding it would take the built-in pad away from the games.
+// An `expected_vendor` of 0 means "unknown" and lets only the own source through.
+void hide_node(const char *path, struct hidden_node *slot, unsigned short expected_vendor, dev_t own_rdev,
+               dev_t target_rdev);
 
 // Recreate the nodes hidden by hide_node so the framework re-enumerates them when the mirror stops.
 void restore_hidden_nodes(struct hidden_node *nodes, int count);

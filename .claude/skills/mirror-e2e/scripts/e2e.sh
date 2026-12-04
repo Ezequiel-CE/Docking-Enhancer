@@ -730,6 +730,78 @@ fi
 exec 6>&-
 rm -f $TMP/late.path $TMP/twin.path $LATEFIFO $TWINFIFO
 
+# --- T15: the Nintendo face-button swap obeys the app, not the target's id ---------------------
+
+echo ""
+echo "=== T15: --nintendo-layout cruza A/B y X/Y aunque el target sea modo Xbox ==="
+
+# Which ids mean "Nintendo layout" is handheld data the app owns now. The target here is 0x0112
+# (Xbox mode), so a swap can only come from the flag.
+start_mirror "$SRC" "$DST" --nintendo-layout --heartbeat-file $HEART
+if [ -z "$(mirror_pid)" ]; then
+    bad "el daemon arranco con --nintendo-layout"
+else
+    timeout 4 getevent -lc 8 "$DST" > $TMP/t15.out 2>&1 &
+    T15GE=$!
+    sleep 0.5
+    press_source 304
+    press_source 307
+    sleep 2
+    kill $T15GE 2>/dev/null
+
+    expect_contains $TMP/t15.out "BTN_EAST" "A sale como B"
+    expect_contains $TMP/t15.out "BTN_WEST" "X sale como Y"
+    if grep -q "BTN_GAMEPAD" $TMP/t15.out 2>/dev/null; then
+        bad "llego A sin cruzar: el flag no se aplico"
+    else
+        ok "A no llega sin cruzar"
+    fi
+    stop_mirror
+fi
+rm -f $TMP/t15.out
+
+# --- T16: the hide vendor follows the target, and the target itself is never hidden -------------
+
+echo ""
+echo "=== T16: oculta gemelos del vendor del target, sea cual sea, y nunca el target ==="
+
+# No handheld list in the daemon any more: a twin is whatever carries the TARGET's vendor. A target
+# with a vendor no handheld uses (0x1234) must make a same-vendor decoy hideable — and must itself
+# be refused even when asked, since it carries that vendor by definition. Both --plain so the
+# firmware leaves their nodes alone.
+PTFIFO=$TMP/pt.fifo
+PDFIFO=$TMP/pd.fifo
+mkfifo $PTFIFO $PDFIFO
+$VPAD --plain --name "E2E Foreign Target" --vendor 0x1234 --product 0x9999 --path-file $TMP/pt.path < $PTFIFO &
+exec 8> $PTFIFO
+$VPAD --plain --name "E2E Foreign Twin" --vendor 0x1234 --product 0x5679 --path-file $TMP/pd.path < $PDFIFO &
+exec 9> $PDFIFO
+wait_for_file $TMP/pt.path
+wait_for_file $TMP/pd.path
+PT=$(cat $TMP/pt.path)
+PD=$(cat $TMP/pd.path)
+
+if [ -z "$PT" ] || [ -z "$PD" ] || [ ! -e "$PT" ] || [ ! -e "$PD" ]; then
+    bad "se crearon el target y el gemelo ajenos (sin ellos, el test no prueba nada)"
+else
+    start_mirror "$SRC" "$PT" --hide-node "$PD" --hide-node "$PT" --hidden-state-file $STATE --heartbeat-file $HEART
+    if [ -z "$(mirror_pid)" ]; then
+        bad "el daemon arranco sobre un target de vendor ajeno"
+    else
+        sleep 0.6
+        expect_missing "$PD" "oculta el nodo con el vendor del target"
+        expect_exists "$PT" "no oculta el target aunque se lo pidan"
+        expect_contains $LOG "is the mirror target" "y lo rechaza por ser el target"
+        su -c "kill -TERM $(mirror_pid)" 2>/dev/null
+        stop_mirror
+        sleep 0.5
+        expect_exists "$PD" "devuelve el gemelo al salir"
+    fi
+fi
+exec 8>&-
+exec 9>&-
+rm -f $TMP/pt.path $TMP/pd.path $PTFIFO $PDFIFO
+
 # --- teardown ------------------------------------------------------------------------------------
 
 echo ""

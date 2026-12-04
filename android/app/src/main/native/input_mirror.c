@@ -39,11 +39,11 @@ static const int HEARTBEAT_MISSING_LIMIT = 5;
 static const long long MOUSE_TOGGLE_HOLD_MS = 500;
 
 /*
- * In Odin mode we remap the four face buttons of a mirrored external controller to the
- * Nintendo layout the console uses by default: A and B (south/east) are swapped, and X and Y
- * (north/west) are swapped, so the physically-labelled button acts as its label rather than
- * its Xbox-position equivalent. This is keyed off the target device's USB id, so Xbox mode
- * (product 0x0112) passes through untouched.
+ * When the built-in pad is in a Nintendo-layout mode we remap the four face buttons of a mirrored
+ * external controller to match: A and B (south/east) are swapped, and X and Y (north/west) are
+ * swapped, so the physically-labelled button acts as its label rather than its Xbox-position
+ * equivalent. Which target ids mean "Nintendo layout" is handheld data the app owns; it tells us
+ * with --nintendo-layout, and an Xbox-layout target passes through untouched.
  */
 #ifndef BTN_SOUTH
 #define BTN_SOUTH 0x130
@@ -69,20 +69,12 @@ static const long long MOUSE_TOGGLE_HOLD_MS = 500;
 #ifndef BTN_START
 #define BTN_START 0x13b
 #endif
-#define ODIN_VENDOR_ID 0x2020
-#define ODIN_NINTENDO_PRODUCT_ID 0x0111
-#define RETROID_VENDOR_ID 0x2022
-
-// The vendor a node must carry before hide_node will unlink it. Each supported handheld republishes
-// external pads under its OWN vendor — the same one its built-in pad (the mirror target) carries —
-// so the target says which vendor marks a firmware twin on this device. Only vendors known to behave
-// that way are trusted; anything else keeps the original Odin-only rule, so an unrecognised target
-// can never widen what the daemon is willing to delete.
+// The vendor a node must carry before hide_node will unlink it. A handheld's firmware republishes
+// external pads under its OWN vendor — the one its built-in pad, the mirror target, carries — so the
+// target says which vendor marks a firmware twin on this device, with no list of handhelds to keep.
+// Zero (the target's id could not be read) lets nothing but the daemon's own source be hidden.
 static unsigned short hide_vendor_for_target(int have_target_id, unsigned short target_vendor) {
-    if (have_target_id && (target_vendor == ODIN_VENDOR_ID || target_vendor == RETROID_VENDOR_ID)) {
-        return target_vendor;
-    }
-    return ODIN_VENDOR_ID;
+    return have_target_id ? target_vendor : 0;
 }
 
 static unsigned short swap_nintendo_face_button(unsigned short code) {
@@ -661,7 +653,7 @@ int main(int argc, char **argv) {
     }
 
     if (argc < 3) {
-        fprintf(stderr, "Usage: %s /dev/input/eventSOURCE /dev/input/eventTARGET [--home-as-back] [--combo-hold-kill-app] [--virtual-mouse] [--hide-node PATH]... [--hidden-state-file PATH] [--config-file PATH] [--control-fifo PATH] [--capture-file PATH] [--pid-file PATH] [--heartbeat-file PATH]\n       %s --heal --hidden-state-file PATH\n", argv[0], argv[0]);
+        fprintf(stderr, "Usage: %s /dev/input/eventSOURCE /dev/input/eventTARGET [--home-as-back] [--combo-hold-kill-app] [--virtual-mouse] [--nintendo-layout] [--hide-node PATH]... [--hidden-state-file PATH] [--config-file PATH] [--control-fifo PATH] [--capture-file PATH] [--pid-file PATH] [--heartbeat-file PATH]\n       %s --heal --hidden-state-file PATH\n", argv[0], argv[0]);
         return EXIT_FAILURE;
     }
 
@@ -676,6 +668,7 @@ int main(int argc, char **argv) {
     int home_as_back = 0;
     int combo_hold_kill_app = 0;
     int virtual_mouse = 0;
+    int nintendo_layout = 0;
     const char *hide_paths[MAX_HIDE_NODES];
     int hide_count = 0;
 
@@ -706,6 +699,11 @@ int main(int argc, char **argv) {
 
         if (strcmp(argv[index], "--virtual-mouse") == 0) {
             virtual_mouse = 1;
+            continue;
+        }
+
+        if (strcmp(argv[index], "--nintendo-layout") == 0) {
+            nintendo_layout = 1;
             continue;
         }
 
@@ -753,6 +751,7 @@ int main(int argc, char **argv) {
     s.home_as_back = home_as_back;
     s.combo_hold_kill_app = combo_hold_kill_app;
     s.virtual_mouse = virtual_mouse;
+    s.swap_nintendo_layout = nintendo_layout;
     s.capture.first_axis = -1;
     s.capture.log_path = capture_file_path;
 
@@ -772,11 +771,6 @@ int main(int argc, char **argv) {
     struct input_id target_id;
     memset(&target_id, 0, sizeof(target_id));
     int have_target_id = ioctl(s.target_fd, EVIOCGID, &target_id) == 0;
-    if (have_target_id) {
-        s.swap_nintendo_layout =
-            target_id.vendor == ODIN_VENDOR_ID &&
-            target_id.product == ODIN_NINTENDO_PRODUCT_ID;
-    }
     const unsigned short hide_vendor = hide_vendor_for_target(have_target_id, target_id.vendor);
 
     // Virtual mouse setup: resolve which source axes drive the pointer, and capture the source's rest
@@ -864,8 +858,12 @@ int main(int argc, char **argv) {
     // may be hidden whatever its vendor (see hide_node).
     struct stat source_st;
     dev_t source_rdev = fstat(s.source_fd, &source_st) == 0 ? source_st.st_rdev : 0;
+    // The target carries the hide vendor by definition, so the vendor check alone would let it go:
+    // it is named here to be refused outright.
+    struct stat target_st;
+    dev_t target_rdev = fstat(s.target_fd, &target_st) == 0 ? target_st.st_rdev : 0;
     for (int i = 0; i < hide_count; i++) {
-        hide_node(hide_paths[i], &hidden[i], hide_vendor, source_rdev);
+        hide_node(hide_paths[i], &hidden[i], hide_vendor, source_rdev, target_rdev);
     }
     write_hidden_state(hidden_state_path, hidden, hide_count);
 

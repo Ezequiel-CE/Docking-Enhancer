@@ -11,6 +11,9 @@ package com.odininputmirror.data
  *  - [twinProductIds]: the product id the firmware gives a republished external pad. Optional: when
  *    it is left empty, or it is the same id as the built-in pad, the built-in pad is told apart by
  *    name instead (a twin always has a real entry under its own name, the built-in pad never does).
+ *  - [nintendoLayoutProductIds]: the built-in pad's product id(s) in a mode with the Nintendo face
+ *    layout (A right, B bottom). A mirrored pad then gets A/B and X/Y swapped so each button acts as
+ *    its label. Leave it empty when the handheld has no such mode, or it has not been measured.
  *
  * Nothing else is needed: whether the built-in id is reserved, which nodes are twins and which
  * vendor the mirror may hide are all derived from these facts.
@@ -22,6 +25,7 @@ internal data class HandheldProfile(
     val vendorId: Int,
     val builtInPadProductIds: Set<Int>,
     val twinProductIds: Set<Int> = emptySet(),
+    val nintendoLayoutProductIds: Set<Int> = emptySet(),
 ) {
     /**
      * True when the firmware never gives a twin the built-in pad's product id, so that id alone
@@ -37,7 +41,14 @@ internal data class HandheldProfile(
 
 /** Supported handhelds. Add one line here to support a new device. */
 internal val HANDHELD_PROFILES: List<HandheldProfile> = listOf(
-    HandheldProfile("AYN Odin 2 / Portal", vendorId = 0x2020, builtInPadProductIds = setOf(0x0111, 0x0112), twinProductIds = setOf(0x0111)),
+    HandheldProfile(
+        "AYN Odin 2 / Portal",
+        vendorId = 0x2020,
+        builtInPadProductIds = setOf(0x0111, 0x0112),
+        twinProductIds = setOf(0x0111),
+        // 0x0111 is the pad's Nintendo mode, 0x0112 its Xbox mode.
+        nintendoLayoutProductIds = setOf(0x0111),
+    ),
     HandheldProfile("Retroid Pocket 5", vendorId = 0x2022, builtInPadProductIds = setOf(0x3002), twinProductIds = setOf(0x3001)),
     HandheldProfile("Retroid Pocket 6", vendorId = 0x2022, builtInPadProductIds = setOf(0x3001), twinProductIds = setOf(0x3001)),
 )

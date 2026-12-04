@@ -30,7 +30,8 @@ int count_active_hidden(const struct hidden_node *nodes, int count) {
 // (POSIX: unlink removes the name, not the open description). The mirror never reads these nodes;
 // they are duplicate representations of the source we simply want gone while mirroring. Records the
 // device number so restore_hidden_nodes can recreate the node on exit.
-void hide_node(const char *path, struct hidden_node *slot, unsigned short expected_vendor, dev_t own_rdev) {
+void hide_node(const char *path, struct hidden_node *slot, unsigned short expected_vendor, dev_t own_rdev,
+               dev_t target_rdev) {
     memset(slot, 0, sizeof(*slot));
     // Refuse anything we could not record verbatim. unlink() below would take the FULL path while the
     // state file kept a truncated one, so the node would go away and no restore — not on exit, not on
@@ -64,8 +65,14 @@ void hide_node(const char *path, struct hidden_node *slot, unsigned short expect
         close(probe);
         return;
     }
+    if (target_rdev != 0 && st.st_rdev == target_rdev) {
+        fprintf(stderr, "hide: %s is the mirror target, refusing\n", path);
+        close(probe);
+        return;
+    }
     const int is_own_source = own_rdev != 0 && st.st_rdev == own_rdev;
-    if (!is_own_source && (ioctl(probe, EVIOCGID, &id) != 0 || id.vendor != expected_vendor)) {
+    if (!is_own_source &&
+        (expected_vendor == 0 || ioctl(probe, EVIOCGID, &id) != 0 || id.vendor != expected_vendor)) {
         fprintf(stderr, "hide: %s failed identity check (vendor is not %04x), refusing\n",
                 path, expected_vendor);
         close(probe);
@@ -74,17 +81,12 @@ void hide_node(const char *path, struct hidden_node *slot, unsigned short expect
     close(probe);
 
     slot->rdev = st.st_rdev;
+    slot->twin_vendor = expected_vendor;
     if (unlink(path) == 0) {
         slot->active = 1;
     } else {
         fprintf(stderr, "hide: unlink %s failed: %s\n", path, strerror(errno));
     }
-}
-
-// Firmware vendors that republish external pads as twins (Odin, Retroid). Kept in step with the
-// daemon's hide_vendor_for_target.
-static int is_twin_vendor(unsigned int vendor) {
-    return vendor == 0x2020 || vendor == 0x2022;
 }
 
 // Read the first line of a sysfs file into buf, newline stripped. 0 on success.
@@ -121,14 +123,18 @@ static int read_event_identity(const char *event_dir, char *name, size_t name_si
 // Whether the node for `rdev` is a REAL pad the firmware has since republished. The daemon may hide
 // a pad's real node when the firmware left it untwinned; if the firmware twinned it in the meantime
 // it deletes the real node itself, and recreating it would list the pad twice. A twin is a device
-// with the same name, a twin vendor, and its own node present in /dev/input.
-static int superseded_by_twin(dev_t rdev) {
+// with the same name, the handheld's twin vendor, and its own node present in /dev/input. Without a
+// recorded twin vendor there is nothing to compare against, and the node is simply restored.
+static int superseded_by_twin(dev_t rdev, unsigned int twin_vendor) {
+    if (twin_vendor == 0) {
+        return 0;
+    }
     char own_dir[64];
     snprintf(own_dir, sizeof(own_dir), "/sys/dev/char/%u:%u", major(rdev), minor(rdev));
     char own_name[256];
     unsigned int own_vendor = 0;
     if (read_event_identity(own_dir, own_name, sizeof(own_name), &own_vendor) != 0 ||
-        is_twin_vendor(own_vendor)) {
+        own_vendor == twin_vendor) {
         return 0;
     }
     DIR *dir = opendir("/sys/class/input");
@@ -146,7 +152,7 @@ static int superseded_by_twin(dev_t rdev) {
         char name[256];
         unsigned int vendor = 0;
         if (read_event_identity(event_dir, name, sizeof(name), &vendor) != 0 ||
-            !is_twin_vendor(vendor) || strcmp(name, own_name) != 0) {
+            vendor != twin_vendor || strcmp(name, own_name) != 0) {
             continue;
         }
         char node[300];
@@ -184,7 +190,7 @@ void restore_hidden_nodes(struct hidden_node *nodes, int count) {
             n->active = 0;  // device gone; nothing to restore
             continue;
         }
-        if (superseded_by_twin(n->rdev)) {
+        if (superseded_by_twin(n->rdev, n->twin_vendor)) {
             fprintf(stderr, "restore: %s now has a firmware twin, leaving it hidden\n", n->path);
             n->active = 0;  // the firmware owns this pad's visibility now
             continue;
@@ -216,7 +222,7 @@ void restore_hidden_nodes(struct hidden_node *nodes, int count) {
     }
 }
 
-// Persist which nodes we have hidden (path + device number, one per line) so a crashed or KILL'd
+// Persist which nodes we have hidden (path, device number and twin vendor, one per line) so a crashed or KILL'd
 // session — which never runs restore_hidden_nodes — can be healed later. Rewritten each time the
 // hidden set changes; cleared on clean exit.
 void write_hidden_state(const char *path, const struct hidden_node *nodes, int count) {
@@ -229,7 +235,8 @@ void write_hidden_state(const char *path, const struct hidden_node *nodes, int c
     }
     for (int i = 0; i < count; i++) {
         if (nodes[i].active) {
-            fprintf(f, "%s %u %u\n", nodes[i].path, major(nodes[i].rdev), minor(nodes[i].rdev));
+            fprintf(f, "%s %u %u %x\n", nodes[i].path, major(nodes[i].rdev), minor(nodes[i].rdev),
+                    (unsigned int)nodes[i].twin_vendor);
         }
     }
     fclose(f);
@@ -255,9 +262,12 @@ void restore_from_state_file(const char *path) {
         char parsed[256];
         unsigned int maj = 0;
         unsigned int min = 0;
-        if (sscanf(line, "%255s %u %u", parsed, &maj, &min) == 3) {
+        unsigned int twin_vendor = 0;
+        // The fourth field is newer than the format; a line without it reads as "vendor unknown".
+        if (sscanf(line, "%255s %u %u %x", parsed, &maj, &min, &twin_vendor) >= 3) {
             snprintf(nodes[count].path, sizeof(nodes[count].path), "%s", parsed);
             nodes[count].rdev = makedev(maj, min);
+            nodes[count].twin_vendor = (unsigned short)twin_vendor;
             nodes[count].active = 1;
             count++;
         }

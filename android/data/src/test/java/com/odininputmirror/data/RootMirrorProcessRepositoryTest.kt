@@ -265,6 +265,22 @@ class RootMirrorProcessRepositoryTest {
         )
 
         assertFalse(shell.launchedDaemons.single().contains("--hide-node"))
+        assertFalse(shell.launchedDaemons.single().contains("--nintendo-layout"))
+    }
+
+    @Test
+    fun startPassesNintendoLayoutWhenTheTargetIsInThatMode() {
+        repository.start(
+            MirrorStartRequest(
+                source = "/dev/input/event9",
+                target = "/dev/input/event2",
+                homeAsBack = false,
+                comboHoldKillApp = false,
+                nintendoLayout = true,
+            )
+        )
+
+        assertTrue(shell.launchedDaemons.single().contains(" --nintendo-layout"))
     }
 
     @Test

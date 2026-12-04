@@ -325,6 +325,7 @@ internal class AndroidInputDeviceRepository(
                     handlers = entry.handlers,
                     isInternal = isInternal,
                     isKnownInternal = isInternal,
+                    nintendoLayout = isInternal && profile?.nintendoLayoutProductIds?.contains(entry.productId) == true,
                     hideNodePath = if (isInternal) null else resolveHideNodePath(entry, normalizedName, entries, handheld),
                     // Only an external controller gets one: the internal pad IS the quirk vendor, so
                     // it has no separate real entry to point at, and it is never the one remapped.
