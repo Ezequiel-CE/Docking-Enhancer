@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -28,6 +29,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
@@ -217,22 +219,24 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
                 .verticalScroll(scrollState)
                 .padding(horizontal = 20.dp, vertical = 24.dp),
         ) {
-            Header(
-                enabled = state.enabled,
-                docked = state.docked,
-                loading = state.loading,
-                onOpenSettings = { settingsOpen = true },
-                settingsFocus = settingsFocus,
-            )
+            Header(enabled = state.enabled, docked = state.docked, loading = state.loading)
 
             Spacer(Modifier.height(24.dp))
-            Text("Automatic Dock Mirror", color = Palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(4.dp))
-            Text(
-                "Controllers are selected automatically while dock mode is active.",
-                color = Palette.textSecondary,
-                fontSize = 14.sp,
-            )
+            // The gear sits at the right end of the section heading rather than among the status
+            // pills: it is a control, and here Up from the external card lands straight on it.
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Automatic Dock Mirror", color = Palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Controllers are selected automatically while dock mode is active.",
+                        color = Palette.textSecondary,
+                        fontSize = 14.sp,
+                    )
+                }
+                Spacer(Modifier.width(16.dp))
+                SettingsGear(onClick = { settingsOpen = true }, focusRequester = settingsFocus)
+            }
 
             Spacer(Modifier.height(16.dp))
             // Equal heights: the row takes the tallest card's intrinsic height and both fill it. The

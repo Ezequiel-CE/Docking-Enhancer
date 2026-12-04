@@ -49,13 +49,7 @@ import com.odininputmirror.ui.theme.Palette
 // and the one button that starts or stops everything.
 
 @Composable
-internal fun Header(
-    enabled: Boolean,
-    docked: Boolean,
-    loading: Boolean,
-    onOpenSettings: () -> Unit,
-    settingsFocus: FocusRequester,
-) {
+internal fun Header(enabled: Boolean, docked: Boolean, loading: Boolean) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -70,14 +64,13 @@ internal fun Header(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             StatusPill(if (enabled) "ACTIVE" else "INACTIVE", enabled)
             StatusPill(if (docked) "DOCKED" else "UNDOCKED", docked)
-            SettingsGear(onClick = onOpenSettings, focusRequester = settingsFocus)
         }
     }
 }
 
 // The way into Settings. Focusable like every other control, so Up from the cards reaches it.
 @Composable
-private fun SettingsGear(onClick: () -> Unit, focusRequester: FocusRequester) {
+internal fun SettingsGear(onClick: () -> Unit, focusRequester: FocusRequester) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     Box(
