@@ -219,7 +219,10 @@ class AndroidInputDeviceRepositoryTest {
     fun aTwinTheMirrorAlreadyHidStaysTheNodeToHide() {
         // Real pad in /dev, its twin unlinked by the running mirror. Answering the real node instead
         // would read as "hide something new" every tick and restart the mirror in a loop.
-        val repo = AndroidInputDeviceRepository(pathExists = { it != "/dev/input/event10" })
+        val repo = AndroidInputDeviceRepository(
+            pathExists = { it != "/dev/input/event10" },
+            hiddenNodesProvider = { setOf("/dev/input/event10") },
+        )
         val candidate = ControllerCandidate(
             name = "8BitDo Ultimate 2C Wireless",
             vendorId = 0x2dc8,
@@ -614,6 +617,127 @@ class AndroidInputDeviceRepositoryTest {
 
         assertEquals("/dev/input/event5", result?.path)
         assertNull(result?.hideNodePath)
+    }
+
+    // -- unlisted handhelds: hidden nodes and the remembered vendor ---------------------
+
+    // A handheld no profile lists (vendor 0x3333) with an 8BitDo connected: the firmware deleted the
+    // pad's real node (event9) and published a 0x3333 twin (event10).
+    private val acmeVendor = 0x3333
+    private val acmeEntries = listOf(
+        procEntry("Acme Gamepad", BUS_USB, 0x3333, 0x0001, eventName = "event4"),
+        procEntry("8BitDo Ultimate 2C Wireless", BUS_BLUETOOTH, 0x2dc8, 0x301b, eventName = "event9"),
+        procEntry("8BitDo Ultimate 2C Wireless", BUS_USB, 0x3333, 0x0002, eventName = "event10"),
+    )
+    private val acmeBuiltIn = ControllerCandidate("Acme Gamepad", 0x3333, 0x0001, 1, guidOf(0x3333, 0x0001))
+    private val acmeTwin = ControllerCandidate("8BitDo Ultimate 2C Wireless", 0x3333, 0x0002, 2, guidOf(0x3333, 0x0002))
+
+    private fun acmeRepo(
+        dev: Set<String>,
+        hidden: Set<String> = emptySet(),
+        learned: Int? = null,
+        onLearned: (Int?) -> Unit = {},
+    ) = AndroidInputDeviceRepository(
+        pathExists = { it in dev },
+        hiddenNodesProvider = { hidden },
+        learnedVendorProvider = { learned },
+        onLearnedVendorChanged = onLearned,
+    )
+
+    @Test
+    fun anUnlistedHandheldIsInferredFromTheFirmwaresTwin() {
+        val repo = acmeRepo(dev = setOf("/dev/input/event4", "/dev/input/event10"))
+
+        val builtIn = repo.resolveControllerDevice(acmeBuiltIn, acmeEntries, repo.computeMirroredNames(acmeEntries))
+        val twin = repo.resolveControllerDevice(acmeTwin, acmeEntries, repo.computeMirroredNames(acmeEntries))
+
+        assertTrue(builtIn!!.isKnownInternal)
+        assertFalse(twin!!.isInternal)
+        assertEquals("/dev/input/event10", twin.hideNodePath)
+    }
+
+    @Test
+    fun aTwinTheMirrorHidStillCountsWhenInferring() {
+        // Mirror running: the firmware deleted the real node and the mirror hid the twin, so neither
+        // is in /dev. Knowing what the mirror hid is what keeps the twin in the picture.
+        val repo = acmeRepo(dev = setOf("/dev/input/event4"), hidden = setOf("/dev/input/event10"))
+
+        val result = repo.resolveControllerDevice(acmeBuiltIn, acmeEntries, repo.computeMirroredNames(acmeEntries))
+
+        assertTrue(result!!.isKnownInternal)
+    }
+
+    @Test
+    fun aHiddenTwinNextToALiveRealPadIsNotReadBackwards() {
+        // The firmware left the real node and the mirror hid the twin. Without knowing that, the
+        // pattern reads as the 8BitDo's vendor republishing a 0x3333 pad: the 8BitDo would become
+        // the built-in pad.
+        val dev = setOf("/dev/input/event4", "/dev/input/event9")
+        val repo = acmeRepo(dev = dev, hidden = setOf("/dev/input/event10"))
+        val real = ControllerCandidate("8BitDo Ultimate 2C Wireless", 0x2dc8, 0x301b, 2, guidOf(0x2dc8, 0x301b))
+
+        val snapshot = HandheldSnapshot(acmeEntries, { it in dev }, setOf("/dev/input/event10"))
+        val result = repo.resolveControllerDevice(real, acmeEntries, repo.computeMirroredNames(acmeEntries))
+
+        assertFalse(0x2dc8 in snapshot.firmwareVendors)
+        assertFalse(result!!.isInternal)
+    }
+
+    @Test
+    fun theInferredVendorIsRemembered() {
+        var stored: Int? = null
+        val repo = acmeRepo(dev = setOf("/dev/input/event4", "/dev/input/event10"), onLearned = { stored = it })
+
+        repo.rememberLearnedVendor(acmeEntries)
+
+        assertEquals(acmeVendor, stored)
+    }
+
+    @Test
+    fun aRememberedVendorRecognisesTheBuiltInPadWithNoExternalConnected() {
+        val alone = acmeEntries.take(1)
+        val repo = acmeRepo(dev = setOf("/dev/input/event4"), learned = acmeVendor)
+
+        val result = repo.resolveControllerDevice(acmeBuiltIn, alone, repo.computeMirroredNames(alone))
+
+        assertTrue(result!!.isKnownInternal)
+    }
+
+    @Test
+    fun withoutARememberedVendorAnUnlistedBuiltInPadIsNotRecognised() {
+        val alone = acmeEntries.take(1)
+        val repo = acmeRepo(dev = setOf("/dev/input/event4"))
+
+        val result = repo.resolveControllerDevice(acmeBuiltIn, alone, repo.computeMirroredNames(alone))
+
+        assertFalse(result!!.isKnownInternal)
+    }
+
+    @Test
+    fun aRememberedVendorSeenOnARealPadIsDropped() {
+        // A 0x3333 pad whose node was deleted next to a live same-name node of another vendor: here
+        // 0x3333 is the republished pad, so it cannot be the firmware's vendor.
+        val entries = listOf(
+            procEntry("Acme Pad", BUS_BLUETOOTH, 0x3333, 0x0009, eventName = "event9"),
+            procEntry("Acme Pad", BUS_USB, 0x4444, 0x0001, eventName = "event10"),
+        )
+        var stored: Int? = acmeVendor
+        val repo = acmeRepo(dev = setOf("/dev/input/event10"), learned = acmeVendor, onLearned = { stored = it })
+
+        repo.rememberLearnedVendor(entries)
+
+        // The clear pair now names 0x4444 instead.
+        assertEquals(0x4444, stored)
+    }
+
+    @Test
+    fun aListedVendorIsNeverRemembered() {
+        assertEquals(null, nextLearnedVendor(ODIN_VENDOR, emptySet(), emptyList(), { true }))
+    }
+
+    @Test
+    fun aRememberedVendorContradictedByOtherInferredVendorsIsDropped() {
+        assertEquals(null, nextLearnedVendor(acmeVendor, setOf(0x4444, 0x5555), emptyList(), { true }))
     }
 
     // -- Nintendo layout -----------------------------------------------------------

@@ -59,17 +59,35 @@ internal val PROFILE_FIRMWARE_VENDOR_IDS: Set<Int> = HANDHELD_PROFILES.map { it.
 /**
  * What one read of `/proc/bus/input/devices` says about the handheld it was taken on: which
  * vendors republish pads, and which profile identifies the built-in pad.
+ *
+ * [hiddenByMirror] are the nodes the app asked the running mirror to hide. They are out of /dev
+ * because of us, not because of the firmware, so for telling a twin from a real pad they still count
+ * as present: otherwise a hidden twin next to a live real pad reads exactly backwards.
+ *
+ * [learnedVendor] is a firmware vendor inferred on an earlier read and remembered, so an unlisted
+ * handheld is still recognised with no external pad connected. It is dropped as soon as a read
+ * contradicts it; see [learnedVendor].
  */
 internal class HandheldSnapshot(
     entries: List<AndroidInputDeviceRepository.ProcInputEntry>,
     pathExists: (String) -> Boolean,
+    hiddenByMirror: Set<String> = emptySet(),
+    learnedVendor: Int? = null,
 ) {
-    private val inferredVendors: Set<Int> = inferredFirmwareVendors(entries, pathExists)
+    private val present: (String) -> Boolean = { pathExists(it) || it in hiddenByMirror }
 
-    /** Every listed handheld's vendor, plus any vendor caught republishing a pad right now. */
-    val firmwareVendors: Set<Int> = PROFILE_FIRMWARE_VENDOR_IDS + inferredVendors
+    /** Vendors caught republishing a pad in this very read. */
+    val inferredVendors: Set<Int> = inferredFirmwareVendors(entries, present)
 
-    private val profiles: List<HandheldProfile> = activeProfiles(entries) + inferredVendors.map { vendor ->
+    /** The remembered vendor after this read: confirmed, replaced, or dropped. */
+    val learnedVendor: Int? = nextLearnedVendor(learnedVendor, inferredVendors, entries, present)
+
+    private val unlistedVendors: Set<Int> = inferredVendors + listOfNotNull(this.learnedVendor)
+
+    /** Every listed handheld's vendor, plus any vendor inferred now or remembered from before. */
+    val firmwareVendors: Set<Int> = PROFILE_FIRMWARE_VENDOR_IDS + unlistedVendors
+
+    private val profiles: List<HandheldProfile> = activeProfiles(entries) + unlistedVendors.map { vendor ->
         // An unlisted handheld: any of its vendor's nodes may be the built-in pad, told apart from
         // twins by name, which is the rule the listed shared-id handhelds use too.
         HandheldProfile(
@@ -102,6 +120,35 @@ private fun activeProfiles(entries: List<AndroidInputDeviceRepository.ProcInputE
 }
 
 /**
+ * The firmware vendor to remember after one read. Listed handhelds never need it, so a listed vendor
+ * is never kept. A read with exactly one inferred vendor is a clear real/twin pair and becomes the
+ * answer. Otherwise the remembered vendor survives only if nothing contradicts it: a different set
+ * of inferred vendors does, and so does seeing it on the REAL side of a pair (a pad of that vendor
+ * whose node the firmware deleted), since a firmware never republishes its own pads.
+ */
+internal fun nextLearnedVendor(
+    learned: Int?,
+    inferred: Set<Int>,
+    entries: List<AndroidInputDeviceRepository.ProcInputEntry>,
+    present: (String) -> Boolean,
+): Int? {
+    if (inferred.size == 1) {
+        return inferred.single()
+    }
+    if (learned == null || learned in PROFILE_FIRMWARE_VENDOR_IDS) {
+        return null
+    }
+    if (inferred.isNotEmpty() && learned !in inferred) {
+        return null
+    }
+    val seenAsRealPad = entries.groupBy { it.name.lowercase() }.values.any { sameName ->
+        sameName.any { it.vendorId == learned && !present(it.path) } &&
+            sameName.any { it.vendorId != learned && it.vendorId != 0 && present(it.path) }
+    }
+    return if (seenAsRealPad) null else learned
+}
+
+/**
  * Catches an unlisted handheld republishing a pad: two entries share a name, one on a real vendor
  * whose /dev node has been deleted, the other on a different vendor whose node is live. That is
  * exactly what the firmware leaves behind, and a phone with a Bluetooth pad never looks like it
@@ -110,21 +157,21 @@ private fun activeProfiles(entries: List<AndroidInputDeviceRepository.ProcInputE
  */
 internal fun inferredFirmwareVendors(
     entries: List<AndroidInputDeviceRepository.ProcInputEntry>,
-    pathExists: (String) -> Boolean,
+    present: (String) -> Boolean,
 ): Set<Int> =
     entries.groupBy { it.name.lowercase() }.values
         .filter { it.size >= 2 }
         .flatMap { sameName ->
-            // A listed vendor's node out of /dev is a twin the running mirror hid, not a real pad the
-            // firmware deleted: reading it the other way round would take the external pad for a
-            // firmware vendor, and then for the built-in pad.
+            // `present` already counts what the mirror hid. A listed vendor is also never read as a
+            // deleted real pad: a backstop for a hidden twin the app has lost track of (its settings
+            // cleared mid-session), which would otherwise make the external pad the built-in one.
             val deletedReal = sameName.filter {
-                it.vendorId != 0 && it.vendorId !in PROFILE_FIRMWARE_VENDOR_IDS && !pathExists(it.path)
+                it.vendorId != 0 && it.vendorId !in PROFILE_FIRMWARE_VENDOR_IDS && !present(it.path)
             }
             sameName.filter { twin ->
                 twin.vendorId != 0 &&
                     twin.vendorId !in PROFILE_FIRMWARE_VENDOR_IDS &&
-                    pathExists(twin.path) &&
+                    present(twin.path) &&
                     deletedReal.any { it.vendorId != twin.vendorId }
             }.map { it.vendorId }
         }

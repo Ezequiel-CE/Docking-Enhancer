@@ -19,7 +19,17 @@ internal class AndroidInputDeviceRepository(
     // when nothing is running — which would otherwise block restarting on the live node.
     private val mirrorRunningProvider: () -> Boolean = { false },
     private val keyLayouts: KeyLayoutFiles = KeyLayoutFiles(),
+    // The nodes the app asked the mirror to hide. Out of /dev because of us, so the handheld
+    // detection still counts them as present (see HandheldSnapshot).
+    private val hiddenNodesProvider: () -> Set<String> = { emptySet() },
+    // A firmware vendor inferred on an earlier read, remembered so an unlisted handheld is still
+    // recognised with no external pad connected. Written back whenever a read changes it.
+    private val learnedVendorProvider: () -> Int? = { null },
+    private val onLearnedVendorChanged: (Int?) -> Unit = {},
 ) : InputDeviceRepository {
+    private fun handheldSnapshot(entries: List<ProcInputEntry>): HandheldSnapshot =
+        HandheldSnapshot(entries, pathExists, hiddenNodesProvider(), learnedVendorProvider())
+
     /**
      * What the internal pad can actually receive, straight from the running system: its capability
      * bitmasks out of /proc, and its Android key layout for what the codes mean. Built fresh per
@@ -45,7 +55,7 @@ internal class AndroidInputDeviceRepository(
     // which is exactly when seeding runs.
     override fun sourceTraits(key: MappingKey): TargetTraits? {
         val entries = readProcEntries()
-        val firmwareVendors = HandheldSnapshot(entries, pathExists).firmwareVendors
+        val firmwareVendors = handheldSnapshot(entries).firmwareVendors
         val entry = entries.firstOrNull {
             it.vendorId !in firmwareVendors &&
                 it.vendorId != 0 &&
@@ -64,6 +74,7 @@ internal class AndroidInputDeviceRepository(
 
     override fun getConnectedControllers(): List<ControllerDevice> {
         val procEntries = readProcEntries()
+        rememberLearnedVendor(procEntries)
 
         val mirroredNames = computeMirroredNames(procEntries)
 
@@ -79,6 +90,16 @@ internal class AndroidInputDeviceRepository(
             .sortedBy { it.controllerNumber }
 
         return resolveInternalController(devices, manualInternalGuidProvider())
+    }
+
+    // Once per poll: keep what this read says about an unlisted handheld's vendor. Read before
+    // anything is resolved, so this very poll already uses it.
+    internal fun rememberLearnedVendor(procEntries: List<ProcInputEntry>) {
+        val learned = learnedVendorProvider()
+        val next = handheldSnapshot(procEntries).learnedVendor
+        if (next != learned) {
+            onLearnedVendorChanged(next)
+        }
     }
 
     // When the hide-external feature has unlinked the mirror source's /dev node, the framework drops
@@ -152,7 +173,7 @@ internal class AndroidInputDeviceRepository(
     // so this distinguishes it from a mirrored external controller. Only relevant when a
     // mirroring-quirk device is actually present; otherwise there is nothing to disambiguate.
     internal fun computeMirroredNames(procEntries: List<ProcInputEntry>): Set<String> {
-        val firmwareVendors = HandheldSnapshot(procEntries, pathExists).firmwareVendors
+        val firmwareVendors = handheldSnapshot(procEntries).firmwareVendors
         val hasQuirkDevice = procEntries.any { it.vendorId in firmwareVendors }
         if (!hasQuirkDevice) {
             return emptySet()
@@ -174,7 +195,7 @@ internal class AndroidInputDeviceRepository(
      * internal controller.
      */
     internal fun resolveMappingKey(name: String, entries: List<ProcInputEntry>): MappingKey? {
-        val firmwareVendors = HandheldSnapshot(entries, pathExists).firmwareVendors
+        val firmwareVendors = handheldSnapshot(entries).firmwareVendors
         val real = entries.firstOrNull { entry ->
             entry.vendorId !in firmwareVendors &&
                 entry.vendorId != 0 &&
@@ -215,7 +236,7 @@ internal class AndroidInputDeviceRepository(
      *  - the model and name: says nothing two identical pads would not share.
      */
     internal fun resolveStableId(source: ProcInputEntry, entries: List<ProcInputEntry>): String {
-        val real = if (HandheldSnapshot(entries, pathExists).isFirmwareVendor(source.vendorId)) {
+        val real = if (handheldSnapshot(entries).isFirmwareVendor(source.vendorId)) {
             pairedRealEntry(source, entries) ?: source
         } else {
             source
@@ -237,7 +258,7 @@ internal class AndroidInputDeviceRepository(
      */
     internal fun pairedRealEntry(twin: ProcInputEntry, entries: List<ProcInputEntry>): ProcInputEntry? {
         val name = twin.name.lowercase()
-        val handheld = HandheldSnapshot(entries, pathExists)
+        val handheld = handheldSnapshot(entries)
         val reals = entries.filter {
             !handheld.isFirmwareVendor(it.vendorId) && it.vendorId != 0 && it.name.lowercase() == name
         }
@@ -271,7 +292,7 @@ internal class AndroidInputDeviceRepository(
         taken: Set<String> = emptySet(),
     ): ControllerDevice? {
         val normalizedName = candidate.name.lowercase()
-        val handheld = HandheldSnapshot(entries, pathExists)
+        val handheld = handheldSnapshot(entries)
         val firmwareVendors = handheld.firmwareVendors
         fun ProcInputEntry.builtInProfile() = handheld.builtInProfile(vendorId, productId)
         // A reserved built-in id is never given to a twin by any listed handheld, so the candidate

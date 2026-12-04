@@ -41,11 +41,21 @@ class InputMirrorGraph private constructor(context: Context, forceDockMode: Bool
         shell = shell,
     )
     val mappingRepository: MappingRepository = AndroidMappingRepository(appContext)
+    private val learnedHandheldStore = LearnedHandheldStore(appContext)
+
     val inputDeviceRepository: InputDeviceRepository = AndroidInputDeviceRepository(
         shell = shell,
         manualInternalGuidProvider = { settingsRepository.getSettings().manualInternalGuid },
         hiddenSourcePathProvider = { settingsRepository.getSettings().source },
         mirrorRunningProvider = { processRepository.isRunning() },
+        // What the last start asked to hide, plus its source, which the daemon may hide itself.
+        // Stale after a stop, which is harmless: a node counted present that is not only keeps one
+        // pair out of the inference, it never adds a wrong vendor.
+        hiddenNodesProvider = {
+            settingsRepository.getSettings().let { it.startedHideNodes.toSet() + listOfNotNull(it.source) }
+        },
+        learnedVendorProvider = learnedHandheldStore::firmwareVendor,
+        onLearnedVendorChanged = learnedHandheldStore::setFirmwareVendor,
     )
 
     // First-time defaults from the bundled SDL_GameControllerDB (see third-party/gamecontrollerdb).
