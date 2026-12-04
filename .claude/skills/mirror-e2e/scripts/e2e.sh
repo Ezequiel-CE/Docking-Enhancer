@@ -692,6 +692,44 @@ fi
 exec 6>&-
 rm -f $TMP/own.path $OWNFIFO
 
+# --- T14: a source the firmware twinned meanwhile stays hidden ----------------------------------
+
+echo ""
+echo "=== T14: no restaura un source que el firmware gemelo mientras corria ==="
+
+# A pad mirrored while untwinned can be twinned later (its owner reconnects it). Restoring its real
+# node at stop would leave the pad listed twice — the twin AND the real node — so the daemon has to
+# notice a 0x2020 device of the same name and leave the real node to the firmware.
+LATEFIFO=$TMP/late.fifo
+TWINFIFO=$TMP/twin.fifo
+mkfifo $LATEFIFO $TWINFIFO
+$VPAD --plain --name "E2E Late Twin Pad" --vendor 0x2dc8 --product 0x301c --path-file $TMP/late.path < $LATEFIFO &
+exec 6> $LATEFIFO
+wait_for_file $TMP/late.path
+LATE=$(cat $TMP/late.path)
+
+if [ -z "$LATE" ] || [ ! -e "$LATE" ]; then
+    bad "se creo el pad sin gemelo (sin el, el test no prueba nada)"
+else
+    start_mirror "$LATE" "$DST" --hide-node "$LATE" --hidden-state-file $STATE --heartbeat-file $HEART
+    if [ -z "$(mirror_pid)" ]; then
+        bad "el daemon arranco sobre el pad sin gemelo"
+    else
+        sleep 0.5
+        expect_missing "$LATE" "el source se oculta"
+        $VPAD --name "E2E Late Twin Pad" --vendor 0x2020 --product 0x0111 --path-file $TMP/twin.path < $TWINFIFO &
+        exec 7> $TWINFIFO
+        wait_for_file $TMP/twin.path
+        su -c "kill -TERM $(mirror_pid)" 2>/dev/null
+        stop_mirror
+        sleep 0.5
+        expect_missing "$LATE" "con un gemelo presente el source sigue oculto tras parar"
+        exec 7>&-
+    fi
+fi
+exec 6>&-
+rm -f $TMP/late.path $TMP/twin.path $LATEFIFO $TWINFIFO
+
 # --- teardown ------------------------------------------------------------------------------------
 
 echo ""

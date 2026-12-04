@@ -1,9 +1,11 @@
 #include "hide_nodes.h"
 
+#include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/stat.h>
@@ -79,6 +81,82 @@ void hide_node(const char *path, struct hidden_node *slot, unsigned short expect
     }
 }
 
+// Firmware vendors that republish external pads as twins (Odin, Retroid). Kept in step with the
+// daemon's hide_vendor_for_target.
+static int is_twin_vendor(unsigned int vendor) {
+    return vendor == 0x2020 || vendor == 0x2022;
+}
+
+// Read the first line of a sysfs file into buf, newline stripped. 0 on success.
+static int read_sys_line(const char *path, char *buf, size_t size) {
+    FILE *f = fopen(path, "r");
+    if (f == NULL) {
+        return -1;
+    }
+    char *got = fgets(buf, (int)size, f);
+    fclose(f);
+    if (got == NULL) {
+        return -1;
+    }
+    buf[strcspn(buf, "\n")] = '\0';
+    return 0;
+}
+
+// Name and vendor of the input device behind an event directory (".../eventN"). 0 on success.
+static int read_event_identity(const char *event_dir, char *name, size_t name_size, unsigned int *vendor) {
+    char path[512];
+    char vendor_hex[16];
+    snprintf(path, sizeof(path), "%s/device/name", event_dir);
+    if (read_sys_line(path, name, name_size) != 0) {
+        return -1;
+    }
+    snprintf(path, sizeof(path), "%s/device/id/vendor", event_dir);
+    if (read_sys_line(path, vendor_hex, sizeof(vendor_hex)) != 0) {
+        return -1;
+    }
+    *vendor = (unsigned int)strtoul(vendor_hex, NULL, 16);
+    return 0;
+}
+
+// Whether the node for `rdev` is a REAL pad the firmware has since republished. The daemon may hide
+// a pad's real node when the firmware left it untwinned; if the firmware twinned it in the meantime
+// it deletes the real node itself, and recreating it would list the pad twice. A twin is a device
+// with the same name, a twin vendor, and its own node present in /dev/input.
+static int superseded_by_twin(dev_t rdev) {
+    char own_dir[64];
+    snprintf(own_dir, sizeof(own_dir), "/sys/dev/char/%u:%u", major(rdev), minor(rdev));
+    char own_name[256];
+    unsigned int own_vendor = 0;
+    if (read_event_identity(own_dir, own_name, sizeof(own_name), &own_vendor) != 0 ||
+        is_twin_vendor(own_vendor)) {
+        return 0;
+    }
+    DIR *dir = opendir("/sys/class/input");
+    if (dir == NULL) {
+        return 0;
+    }
+    int found = 0;
+    struct dirent *entry;
+    while (!found && (entry = readdir(dir)) != NULL) {
+        if (strncmp(entry->d_name, "event", 5) != 0) {
+            continue;
+        }
+        char event_dir[300];
+        snprintf(event_dir, sizeof(event_dir), "/sys/class/input/%s", entry->d_name);
+        char name[256];
+        unsigned int vendor = 0;
+        if (read_event_identity(event_dir, name, sizeof(name), &vendor) != 0 ||
+            !is_twin_vendor(vendor) || strcmp(name, own_name) != 0) {
+            continue;
+        }
+        char node[300];
+        snprintf(node, sizeof(node), "/dev/input/%s", entry->d_name);
+        found = access(node, F_OK) == 0;
+    }
+    closedir(dir);
+    return found;
+}
+
 // Recreate the nodes hidden by hide_node so the framework re-enumerates them when the mirror stops.
 // Only recreate when the underlying device still exists (/sys/dev/char/<maj>:<min>) — if the
 // controller disconnected, its input_dev is gone and the framework already dropped it; a mknod then
@@ -104,6 +182,11 @@ void restore_hidden_nodes(struct hidden_node *nodes, int count) {
                  major(n->rdev), minor(n->rdev));
         if (access(syschar, F_OK) != 0) {
             n->active = 0;  // device gone; nothing to restore
+            continue;
+        }
+        if (superseded_by_twin(n->rdev)) {
+            fprintf(stderr, "restore: %s now has a firmware twin, leaving it hidden\n", n->path);
+            n->active = 0;  // the firmware owns this pad's visibility now
             continue;
         }
         unlink(tmp);

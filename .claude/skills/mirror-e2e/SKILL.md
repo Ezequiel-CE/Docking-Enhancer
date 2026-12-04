@@ -55,6 +55,7 @@ path.
 | T11 capture expiry | A wizard that died mid-step leaving the pad permanently mute, with no way to revive it from the controller itself. |
 | T12 virtual mouse | The pointer failing to appear on Select+R3, the pad still driving the game while the cursor is up, or — worst — a uinput pointer outliving the daemon with nothing left to destroy it. |
 | T13 untwinned source | A pad the firmware did not republish (two pads connected) staying listed in games while it is mirrored, because the daemon refused to hide a node with its real vendor. |
+| T14 twinned meanwhile | A pad listed twice after the mirror stops: the firmware twinned it while it was hidden, and the daemon brought its real node back next to the twin. |
 
 ## Measuring what the mirror costs
 
