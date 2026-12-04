@@ -78,6 +78,29 @@ class MappingEditorControllerTest {
     }
 
     /**
+     * Without a running mirror nothing reads the control fifo, so the capture can never produce a
+     * press. Polling regardless left the overlay waiting forever with nothing on screen to say why.
+     */
+    @Test
+    fun `a capture nobody can hear says so instead of waiting forever`() {
+        val process = FakeProcessRepository(listening = false)
+        val controller = controllerWith(process = process)
+
+        controller.openAndAwait()
+        controller.bind(slots.first())
+
+        awaitUntil("the failure was never surfaced") { controller.state.value.notice != null }
+
+        assertTrue(
+            "the notice does not say why: ${controller.state.value.notice}",
+            controller.state.value.notice!!.contains("mirror isn't running"),
+        )
+        // Still open, so the user sees the notice and backs out on their own.
+        assertEquals(slots.first(), controller.state.value.capturing)
+        assertTrue("it polled a capture that was never opened (${process.calls})", "readCaptures" !in process.calls)
+    }
+
+    /**
      * A control already spoken for is refused rather than stolen, and the daemon has to be reopened
      * because it latches on its first result. That reopen must happen on the polling coroutine: as a
      * separate launch it reset the offset underneath a read that was still in flight.
@@ -258,7 +281,7 @@ class MappingEditorControllerTest {
     }
 
     /** Records the order of every call, and hands out a press only when a test says so. */
-    private class FakeProcessRepository : MirrorProcessRepository {
+    private class FakeProcessRepository(private val listening: Boolean = true) : MirrorProcessRepository {
         val calls: List<String> = Collections.synchronizedList(mutableListOf())
 
         @Volatile
@@ -283,7 +306,7 @@ class MappingEditorControllerTest {
 
         override fun beginCapture(kind: CaptureKind): Boolean {
             record("beginCapture")
-            return true
+            return listening
         }
 
         override fun endCapture(): Boolean {
