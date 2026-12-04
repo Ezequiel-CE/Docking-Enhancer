@@ -9,6 +9,25 @@
 #define PRESS_ENTER 0.55f
 #define PRESS_LEAVE 0.45f
 
+// Field by field rather than memcmp: the struct has padding, and nothing promises it is zeroed.
+static int binding_equal(const struct binding *a, const struct binding *b) {
+    return a->source_kind == b->source_kind && a->source_code == b->source_code &&
+           a->source_dir == b->source_dir && a->target_kind == b->target_kind &&
+           a->target_code == b->target_code && a->target_dir == b->target_dir;
+}
+
+int mapping_same_table(const struct mapping_table *table, const struct binding *entries, int count) {
+    if (count != table->count) {
+        return 0;
+    }
+    for (int i = 0; i < count; i++) {
+        if (!binding_equal(&table->entries[i], &entries[i])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 void mapping_load(struct mapping_table *table, const struct binding *entries, int count) {
     if (count < 0) {
         count = 0;

@@ -56,6 +56,19 @@ enum mouse_action {
     MOUSE_ACTION_TOGGLE_SHADE,
 };
 
+/**
+ * Keep the pointer's view of the sticks current. Called for EVERY source event, in every mode, so the
+ * pointer comes up knowing where the sticks are now rather than where they were when it last went
+ * down. Ignores anything that is not one of its four axes.
+ */
+void mouse_observe(struct mouse_state *m, const struct input_event *ev);
+
+/**
+ * Whether the pointer needs the frame cadence right now: a stick is outside its dead zone, or the
+ * reveal nudge is still running. When it does not, the loop can idle at the heartbeat rate.
+ */
+int mouse_wants_frames(const struct mouse_state *m, long long now_ms);
+
 /** Zero the state and mark both devices absent. Call before anything else. */
 void mouse_init(struct mouse_state *m);
 

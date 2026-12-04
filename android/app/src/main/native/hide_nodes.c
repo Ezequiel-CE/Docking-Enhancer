@@ -243,6 +243,28 @@ void write_hidden_state(const char *path, const struct hidden_node *nodes, int c
     chmod(path, 0644);
 }
 
+// Only an evdev node is ever hidden, so only one may be recreated. The state file sits in the app's
+// directory, and restoring makes a world-writable device node: a corrupt or foreign line must not
+// turn into one at an arbitrary path, or for an arbitrary device.
+#define INPUT_MAJOR 13
+static int is_restorable_input_node(const char *path, unsigned int maj) {
+    static const char prefix[] = "/dev/input/event";
+    if (maj != INPUT_MAJOR || strncmp(path, prefix, sizeof(prefix) - 1) != 0) {
+        fprintf(stderr, "heal: refusing to restore %s (major %u)\n", path, maj);
+        return 0;
+    }
+    const char *digits = path + sizeof(prefix) - 1;
+    if (*digits == '\0') {
+        return 0;
+    }
+    for (; *digits != '\0'; digits++) {
+        if (*digits < '0' || *digits > '9') {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 // Restore nodes recorded in a hidden-state file left by a previous session (orphaned by a crash),
 // then remove the file. restore_hidden_nodes skips any whose device is gone, so a controller that
 // disconnected meanwhile leaves no dead node behind.
@@ -264,7 +286,8 @@ void restore_from_state_file(const char *path) {
         unsigned int min = 0;
         unsigned int twin_vendor = 0;
         // The fourth field is newer than the format; a line without it reads as "vendor unknown".
-        if (sscanf(line, "%255s %u %u %x", parsed, &maj, &min, &twin_vendor) >= 3) {
+        if (sscanf(line, "%255s %u %u %x", parsed, &maj, &min, &twin_vendor) >= 3 &&
+            is_restorable_input_node(parsed, maj)) {
             snprintf(nodes[count].path, sizeof(nodes[count].path), "%s", parsed);
             nodes[count].rdev = makedev(maj, min);
             nodes[count].twin_vendor = (unsigned short)twin_vendor;

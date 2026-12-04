@@ -293,12 +293,29 @@ void mouse_emit_frame(struct mouse_state *m) {
 
 // In mouse mode the source drives the pointer instead of the target: track stick positions (motion
 // is emitted on the frame cadence), map A/B to clicks, and R1 to the notification shade.
+void mouse_observe(struct mouse_state *m, const struct input_event *ev) {
+    if (ev->type != EV_ABS) {
+        return;
+    }
+    if (ev->code == m->left_x.code && m->left_x.present) m->left_x.raw = ev->value;
+    else if (ev->code == m->left_y.code && m->left_y.present) m->left_y.raw = ev->value;
+    else if (ev->code == m->right_x.code && m->right_x.present) m->right_x.raw = ev->value;
+    else if (ev->code == m->right_y.code && m->right_y.present) m->right_y.raw = ev->value;
+}
+
+int mouse_wants_frames(const struct mouse_state *m, long long now_ms) {
+    if (!m->mode) {
+        return 0;
+    }
+    return now_ms < m->cursor_nudge_until_ms ||
+           axis_normalised(&m->left_x) != 0.0 ||
+           axis_normalised(&m->left_y) != 0.0 ||
+           axis_normalised(&m->right_y) != 0.0;
+}
+
 enum mouse_action mouse_handle_event(struct mouse_state *m, const struct input_event *ev) {
     if (ev->type == EV_ABS) {
-        if (ev->code == m->left_x.code && m->left_x.present) m->left_x.raw = ev->value;
-        else if (ev->code == m->left_y.code && m->left_y.present) m->left_y.raw = ev->value;
-        else if (ev->code == m->right_x.code && m->right_x.present) m->right_x.raw = ev->value;
-        else if (ev->code == m->right_y.code && m->right_y.present) m->right_y.raw = ev->value;
+        mouse_observe(m, ev);
     } else if (ev->type == EV_KEY && ev->code == BTN_SOUTH) {
         m->left_click_down = ev->value ? 1 : 0;
         emit_event(m->uinput_fd, EV_KEY, BTN_LEFT, m->left_click_down);

@@ -163,12 +163,20 @@ static int is_start_button(unsigned short code) {
     return code == 315;
 }
 
+// Where the shell commands go. A pointer only so the host tests can record them instead of forking a
+// shell; the daemon itself never changes it.
+static void (*run_command)(const char *command) = run_detached;
+
 static void force_stop_foreground_app(void) {
-    run_detached(
-        "pkg=$(dumpsys activity activities 2>/dev/null | sed -n 's/.*ResumedActivity: ActivityRecord{[^ ]* [^ ]* \\([^/ ]*\\)\\/.*/\\1/p' | head -n 1); "
-        "task=$(dumpsys activity activities 2>/dev/null | sed -n 's/.*ResumedActivity: ActivityRecord{.* t\\([0-9][0-9]*\\)}.*/\\1/p' | head -n 1); "
-        "[ -z \"$pkg\" ] && pkg=$(dumpsys window 2>/dev/null | sed -n 's/.*mFocusedApp=ActivityRecord{[^ ]* [^ ]* \\([^/ ]*\\)\\/.*/\\1/p' | head -n 1); "
-        "[ -z \"$task\" ] && task=$(dumpsys window 2>/dev/null | sed -n 's/.*mFocusedApp=ActivityRecord{.* t\\([0-9][0-9]*\\)}.*/\\1/p' | head -n 1); "
+    // Each dumpsys is read once and reused: the activity dump alone can take a few hundred ms, and
+    // the old script ran it twice (and the window dump twice more on the fallback path).
+    run_command(
+        "act=$(dumpsys activity activities 2>/dev/null); "
+        "pkg=$(printf '%s\\n' \"$act\" | sed -n 's/.*ResumedActivity: ActivityRecord{[^ ]* [^ ]* \\([^/ ]*\\)\\/.*/\\1/p' | head -n 1); "
+        "task=$(printf '%s\\n' \"$act\" | sed -n 's/.*ResumedActivity: ActivityRecord{.* t\\([0-9][0-9]*\\)}.*/\\1/p' | head -n 1); "
+        "if [ -z \"$pkg\" ] || [ -z \"$task\" ]; then win=$(dumpsys window 2>/dev/null); fi; "
+        "[ -z \"$pkg\" ] && pkg=$(printf '%s\\n' \"$win\" | sed -n 's/.*mFocusedApp=ActivityRecord{[^ ]* [^ ]* \\([^/ ]*\\)\\/.*/\\1/p' | head -n 1); "
+        "[ -z \"$task\" ] && task=$(printf '%s\\n' \"$win\" | sed -n 's/.*mFocusedApp=ActivityRecord{.* t\\([0-9][0-9]*\\)}.*/\\1/p' | head -n 1); "
         "case \"$pkg\" in ''|com.odininputmirror|com.android.systemui|com.android.launcher*|*launcher*) ;; *) [ -n \"$task\" ] && cmd activity stack remove \"$task\" 2>/dev/null; am force-stop \"$pkg\" ;; esac"
     );
 }
@@ -190,6 +198,29 @@ static int write_pid_file(const char *pid_file_path) {
     // app-owned parent directory, which needs no write bit on the file itself).
     chmod(pid_file_path, 0644);
     return 0;
+}
+
+// Whether the pid file still names this process. A replacement daemon rewrites it with its own pid.
+static int pid_file_is_ours(const char *pid_file_path) {
+    FILE *pid_file = fopen(pid_file_path, "r");
+    if (pid_file == NULL) {
+        return 0;
+    }
+    long recorded = -1;
+    int parsed = fscanf(pid_file, "%ld", &recorded);
+    fclose(pid_file);
+    return parsed == 1 && recorded == (long)getpid();
+}
+
+// Whether `path` still names the file open on `fd`. A replacement daemon's heartbeat is a new file
+// at the same path, so the inode is what tells the two apart.
+static int same_file(int fd, const char *path) {
+    struct stat held;
+    struct stat named;
+    if (fstat(fd, &held) != 0 || stat(path, &named) != 0) {
+        return 0;
+    }
+    return held.st_dev == named.st_dev && held.st_ino == named.st_ino;
 }
 
 // Open the heartbeat file once, to be rewritten in place for the life of the run. Keeping the fd
@@ -299,11 +330,14 @@ struct mirror_state {
     struct axis_range target_axes[ABS_CNT];
 
     // Everything the TARGET currently believes held/deflected, tracked as events are forwarded, so
-    // entering mouse mode can release all of it (see enter_mouse_mode).
+    // entering mouse mode can release all of it (see enter_mouse_mode). Indexed by TARGET code: with
+    // a mapping, what was forwarded is not necessarily the code that came in.
     unsigned char key_down[KEY_CNT];
-    int abs_present[ABS_CNT];
-    int abs_neutral[ABS_CNT];
     int abs_last[ABS_CNT];
+
+    // Each SOURCE axis's resting value, sampled before the grab. The capture step measures
+    // deflection from here; it is the source's own rest, never the target's.
+    int abs_neutral[ABS_CNT];
 };
 
 // Stamp the heartbeat by rewriting the held-open file in place. The watchdog on the app side only
@@ -390,10 +424,14 @@ static void release_target_holds(struct mirror_state *s) {
             s->key_down[code] = 0;
         }
     }
+    // Back to the TARGET's own rest. The source's would be the wrong number whenever the two
+    // disagree about an axis — a remapped axis, or a trigger reporting 0..255 into one expecting
+    // -32767..32767 — and an axis the mapping writes but the source lacks would never be released.
     for (int code = 0; code < ABS_CNT; code++) {
-        if (s->abs_present[code] && s->abs_last[code] != s->abs_neutral[code]) {
-            emit_event(s->target_fd, EV_ABS, (unsigned short)code, s->abs_neutral[code]);
-            s->abs_last[code] = s->abs_neutral[code];
+        const struct axis_range *axis = &s->target_axes[code];
+        if (axis->present && s->abs_last[code] != axis->rest) {
+            emit_event(s->target_fd, EV_ABS, (unsigned short)code, axis->rest);
+            s->abs_last[code] = axis->rest;
         }
     }
     emit_event(s->target_fd, EV_SYN, SYN_REPORT, 0);
@@ -418,7 +456,9 @@ static void leave_mouse_mode(struct mirror_state *s) {
 // without new events) or in mouse mode (frame cadence), otherwise idle at 1s (heartbeat rate).
 static int compute_loop_timeout(const struct mirror_state *s) {
     int timeout_ms = 1000;
-    if (s->mouse.mode) {
+    // Frame cadence only while the pointer has somewhere to go. A pointer at rest used to wake the
+    // loop 83 times a second for frames that emitted nothing.
+    if (s->mouse.mode && mouse_wants_frames(&s->mouse, now_ms())) {
         timeout_ms = (int)MOUSE_FRAME_INTERVAL_MS;
     } else if (s->combo_hold_kill_app && s->select_pressed && s->start_pressed && !s->combo_triggered) {
         timeout_ms = 50;
@@ -427,6 +467,35 @@ static int compute_loop_timeout(const struct mirror_state *s) {
         timeout_ms = 50;
     }
     return timeout_ms;
+}
+
+// Release whatever the mapping in force is currently driving on the target: buttons its analog rows
+// hold down, and axes its one-way rows push off rest. Called before that mapping is replaced.
+static void release_mapping_holds(struct mirror_state *s) {
+    int wrote = 0;
+    for (int i = 0; i < s->mapping.count; i++) {
+        const struct binding *b = &s->mapping.entries[i];
+        if (b->target_kind == BIND_KEY) {
+            if (s->mapping.pressed[i] && b->target_code < KEY_CNT) {
+                emit_event(s->target_fd, EV_KEY, b->target_code, 0);
+                s->key_down[b->target_code] = 0;
+                wrote = 1;
+            }
+            continue;
+        }
+        if (b->target_code >= ABS_CNT || s->mapping.drive[i] <= 0.0f) {
+            continue;
+        }
+        const struct axis_range *axis = &s->target_axes[b->target_code];
+        if (axis->present && s->abs_last[b->target_code] != axis->rest) {
+            emit_event(s->target_fd, EV_ABS, b->target_code, axis->rest);
+            s->abs_last[b->target_code] = axis->rest;
+            wrote = 1;
+        }
+    }
+    if (wrote) {
+        emit_event(s->target_fd, EV_SYN, SYN_REPORT, 0);
+    }
 }
 
 /*
@@ -447,11 +516,17 @@ static void apply_config(struct mirror_state *s, const struct config *next) {
         s->mouse_combo_triggered = 0;
         s->mouse_combo_pressed_at_ms = 0;
     }
-    if (s->combo_hold_kill_app && !next->combo_hold_kill_app) {
-        // Drop a hold in progress so re-enabling later doesn't inherit a stale, already-expired
-        // timer and fire the moment both buttons are next seen down.
+    if (s->combo_hold_kill_app != next->combo_hold_kill_app) {
+        // Drop a hold in progress either way. Turning it off: re-enabling later must not inherit a
+        // stale, already-expired timer. Turning it on: Select and Start are tracked even while the
+        // combo is off, so both may already read as held with no timer ever armed for them.
         s->combo_triggered = 0;
         s->combo_pressed_at_ms = 0;
+    }
+    if (!s->virtual_mouse && next->virtual_mouse) {
+        // Same reason as above, for Select+R3.
+        s->mouse_combo_triggered = 0;
+        s->mouse_combo_pressed_at_ms = 0;
     }
 
     s->home_as_back = next->home_as_back;
@@ -459,10 +534,15 @@ static void apply_config(struct mirror_state *s, const struct config *next) {
     s->virtual_mouse = next->virtual_mouse;
     s->config_generation = next->generation;
 
-    // Adopting a mapping needs no unwinding: it only decides what the NEXT event is forwarded as.
-    // A key already down was forwarded under the old table and will be released under the new one,
-    // which is the one case worth knowing about — and it costs a stuck key only if the user remaps
-    // mid-press, which the wizard makes impossible because it stops forwarding while it captures.
+    // Most reloads are a toggle and carry the very table already in force. Loading it again would
+    // still wipe the drive state, so a trigger held as a button would lose the press it is holding
+    // and the target would never be told to let go.
+    if (mapping_same_table(&s->mapping, next->bindings, next->binding_count)) {
+        return;
+    }
+    // A different table: let go of everything the old one is holding first. Its rows mean nothing
+    // to the new one, so nothing else would ever release them.
+    release_mapping_holds(s);
     mapping_load(&s->mapping, next->bindings, next->binding_count);
 }
 
@@ -507,7 +587,7 @@ static enum control_command drain_control(int fd) {
 // may complete on a poll timeout with no new event.
 static void maybe_toggle_mouse_mode(struct mirror_state *s) {
     if (!s->virtual_mouse || !s->select_pressed || !s->thumbr_pressed || s->mouse_combo_triggered ||
-        now_ms() - s->mouse_combo_pressed_at_ms < MOUSE_TOGGLE_HOLD_MS) {
+        s->mouse_combo_pressed_at_ms == 0 || now_ms() - s->mouse_combo_pressed_at_ms < MOUSE_TOGGLE_HOLD_MS) {
         return;
     }
     s->mouse_combo_triggered = 1;
@@ -518,10 +598,13 @@ static void maybe_toggle_mouse_mode(struct mirror_state *s) {
     }
 }
 
-// Fire the kill-app combo when it completes on a poll timeout (no new event to carry it over).
-static void maybe_kill_combo_on_timeout(struct mirror_state *s) {
+// Fire the kill-app combo once it has been held long enough. Checked on EVERY loop, events or not: it
+// used to run only on a poll timeout, so a pad streaming events — a jittery stick, a resting thumb, a
+// noisy Bluetooth link — never gave it a quiet moment and the combo never fired. A zero timestamp
+// means no hold was ever armed (see apply_config and reset_combos), and never counts as an old one.
+static void maybe_fire_kill_combo(struct mirror_state *s) {
     if (s->combo_hold_kill_app && s->select_pressed && s->start_pressed && !s->combo_triggered &&
-        now_ms() - s->combo_pressed_at_ms >= COMBO_HOLD_KILL_APP_MS) {
+        s->combo_pressed_at_ms != 0 && now_ms() - s->combo_pressed_at_ms >= COMBO_HOLD_KILL_APP_MS) {
         force_stop_foreground_app();
         s->combo_triggered = 1;
     }
@@ -554,6 +637,20 @@ static void update_combo_tracking(struct mirror_state *s, const struct input_eve
     }
 }
 
+// Forget every combo key and hold. Used around a capture step: the step swallows events before the
+// combo tracking sees them, so a key released inside it would otherwise stay "held" forever — and a
+// later Start alone would complete Select+Start. Failing closed is the safe side: a key still held
+// when the step ends simply has to be pressed again to count.
+static void reset_combos(struct mirror_state *s) {
+    s->select_pressed = 0;
+    s->start_pressed = 0;
+    s->thumbr_pressed = 0;
+    s->combo_triggered = 0;
+    s->combo_pressed_at_ms = 0;
+    s->mouse_combo_triggered = 0;
+    s->mouse_combo_pressed_at_ms = 0;
+}
+
 // Home-as-Back: swallow the Home button entirely (press, repeat and release) so the target never
 // sees a Home-down without its up, and inject Back once, on release. Returns 1 if the event was
 // consumed (must not be forwarded).
@@ -571,7 +668,7 @@ static int handle_home_as_back(struct mirror_state *s, const struct input_event 
         s->home_swallowed = 1;
     } else if (ev->value == 0) {
         s->home_swallowed = 0;
-        run_detached("input keyevent 4");
+        run_command("input keyevent 4");
     }
     return 1;
 }
@@ -582,14 +679,10 @@ static void handle_kill_combo_event(struct mirror_state *s, const struct input_e
         !(is_select_button(ev->code) || is_start_button(ev->code))) {
         return;
     }
+    // Only arms the hold; maybe_fire_kill_combo decides when it has lasted long enough.
     if (ev->value == 1 && s->select_pressed && s->start_pressed) {
         s->combo_pressed_at_ms = now_ms();
         s->combo_triggered = 0;
-    }
-    if ((ev->value == 2 || ev->value == 0) && s->select_pressed && s->start_pressed &&
-        !s->combo_triggered && now_ms() - s->combo_pressed_at_ms >= COMBO_HOLD_KILL_APP_MS) {
-        force_stop_foreground_app();
-        s->combo_triggered = 1;
     }
     if (ev->value == 0 && !s->select_pressed && !s->start_pressed) {
         s->combo_triggered = 0;
@@ -647,6 +740,12 @@ int main(int argc, char **argv) {
             }
         }
         if (heal) {
+            // A heal takes milliseconds, but its middle — a node staged outside /dev/input and not yet
+            // linked in — must not be cut short: the app stops every input_mirror by name, a heal
+            // included. Ignoring the polite signals lets it finish; SIGKILL still ends it.
+            signal(SIGTERM, SIG_IGN);
+            signal(SIGINT, SIG_IGN);
+            signal(SIGHUP, SIG_IGN);
             restore_from_state_file(state);
             return EXIT_SUCCESS;
         }
@@ -773,39 +872,22 @@ int main(int argc, char **argv) {
     int have_target_id = ioctl(s.target_fd, EVIOCGID, &target_id) == 0;
     const unsigned short hide_vendor = hide_vendor_for_target(have_target_id, target_id.vendor);
 
-    // Virtual mouse setup: resolve which source axes drive the pointer, and capture the source's rest
-    // state so release_target_holds can neutralise a held trigger/stick — a trigger's rest value is
-    // its minimum, so a sampled-at-startup neutral avoids half-pressing it.
+    // Read both devices while the source is still ungrabbed: which source axes drive the pointer, and
+    // each side's axis travel and resting value. Done unconditionally, even with the virtual mouse
+    // off: the setting can be turned ON at runtime through a config reload, and by then this is the
+    // only chance we had — the pad is grabbed and its rest values long since moved.
     //
-    // Done unconditionally, even with the virtual mouse off. The setting can now be turned ON at
-    // runtime through a config reload, and by then this is the only chance we had to read the
-    // source's axis map — the pad is grabbed and its rest values long since moved.
-    {
-        mouse_bind_source_axes(&s.mouse, s.source_fd);
-
-        unsigned long abs_bits[(ABS_CNT + 8 * sizeof(unsigned long) - 1) / (8 * sizeof(unsigned long))];
-        memset(abs_bits, 0, sizeof(abs_bits));
-        if (ioctl(s.source_fd, EVIOCGBIT(EV_ABS, sizeof(abs_bits)), abs_bits) >= 0) {
-            for (int code = 0; code < ABS_CNT; code++) {
-                size_t word = (size_t)code / (8 * sizeof(unsigned long));
-                unsigned long bit = 1UL << ((size_t)code % (8 * sizeof(unsigned long)));
-                if (!(abs_bits[word] & bit)) {
-                    continue;
-                }
-                struct input_absinfo info;
-                if (ioctl(s.source_fd, EVIOCGABS(code), &info) == 0) {
-                    s.abs_present[code] = 1;
-                    s.abs_neutral[code] = info.value;
-                    s.abs_last[code] = info.value;
-                }
-            }
-        }
-    }
-
-    // Both sides' axis travel, for rescaling a remapped axis between controllers that disagree about
+    // The travel is what lets a remapped axis be rescaled between controllers that disagree about
     // their ranges (a trigger reporting 0..255 into one expecting -32767..32767, say).
+    mouse_bind_source_axes(&s.mouse, s.source_fd);
     query_axis_ranges(s.source_fd, s.source_axes);
     query_axis_ranges(s.target_fd, s.target_axes);
+    for (int code = 0; code < ABS_CNT; code++) {
+        // The capture step measures deflection from the SOURCE's rest; the target side starts out
+        // believing its own rest, which is what release_target_holds puts it back to.
+        s.abs_neutral[code] = s.source_axes[code].rest;
+        s.abs_last[code] = s.target_axes[code].rest;
+    }
 
     // A config file, when present, is the authority; the command-line flags are only what to start
     // from if it is missing or unreadable. Reading it here also means a daemon restarted for an
@@ -876,6 +958,7 @@ int main(int argc, char **argv) {
         if (capture_expired(&s.capture, heartbeat_now_ms)) {
             fprintf(stderr, "capture: no command in 30s; resuming forwarding\n");
             capture_end(&s.capture);
+            reset_combos(&s);
         }
         if (heartbeat_now_ms - s.last_heartbeat_ms >= HEARTBEAT_INTERVAL_MS) {
             write_heartbeat(&s);
@@ -911,8 +994,9 @@ int main(int argc, char **argv) {
             break;
         }
 
-        // The mouse toggle may complete on a poll timeout with no new event, so check it every loop.
+        // Both holds may complete with or without a new event, so check them on every loop.
         maybe_toggle_mouse_mode(&s);
+        maybe_fire_kill_combo(&s);
 
         // Settings first: applying them before this batch of events means the events are handled
         // under the config the user has already asked for, never under the one they just replaced.
@@ -922,10 +1006,13 @@ int main(int argc, char **argv) {
         }
         if (command == CONTROL_CAPTURE_BUTTON) {
             capture_begin(&s.capture, CAPTURE_BUTTON, now_ms());
+            reset_combos(&s);
         } else if (command == CONTROL_CAPTURE_STICK) {
             capture_begin(&s.capture, CAPTURE_STICK, now_ms());
+            reset_combos(&s);
         } else if (command == CONTROL_CAPTURE_OFF) {
             capture_end(&s.capture);
+            reset_combos(&s);
         }
         if (command == CONTROL_RELOAD) {
             struct config running = {
@@ -960,7 +1047,6 @@ int main(int argc, char **argv) {
         }
 
         if (!(fds[0].revents & POLLIN)) {
-            maybe_kill_combo_on_timeout(&s);
             continue;
         }
 
@@ -989,6 +1075,12 @@ int main(int argc, char **argv) {
         for (size_t i = 0; i < event_count; i++) {
             struct input_event *event = &events[i];
 
+            // The pointer keeps its own view of the sticks current in every mode. Tracked only while
+            // it was up, a stick still deflected when it went down (R3 is half of the toggle combo,
+            // and pressing it moves the stick) was remembered that way, and the next time the pointer
+            // came up it scrolled or drifted on its own until that stick was touched.
+            mouse_observe(&s.mouse, event);
+
             // Capture first and alone: while the wizard has a step open the controller drives the
             // wizard and nothing else — not the combos, not the mouse, and above all not the target.
             if (capture_feed(&s.capture, event, s.source_axes, s.abs_neutral, now_ms())) {
@@ -1011,7 +1103,7 @@ int main(int argc, char **argv) {
                 // shade because a mouse has no way to drag it down; the commands are idempotent
                 // enough that a stale view of it just costs the user one extra press.
                 if (mouse_handle_event(&s.mouse, event) == MOUSE_ACTION_TOGGLE_SHADE) {
-                    run_detached(s.shade_open ? "cmd statusbar collapse"
+                    run_command(s.shade_open ? "cmd statusbar collapse"
                                               : "cmd statusbar expand-notifications");
                     s.shade_open = !s.shade_open;
                 }
@@ -1062,14 +1154,18 @@ int main(int argc, char **argv) {
     }
     close(s.target_fd);
     close(s.source_fd);
-    if (pid_file_path != NULL) {
+    // Remove only files that are still ours. The app starts a replacement after waiting a bounded
+    // time for us to go; if we outlived that wait, these paths may already belong to the new daemon,
+    // and deleting its heartbeat would have its own watchdog shut it down five seconds later.
+    if (pid_file_path != NULL && pid_file_is_ours(pid_file_path)) {
         unlink(pid_file_path);
+    }
+    if (heartbeat_file_path != NULL && s.heartbeat_fd >= 0 &&
+        same_file(s.heartbeat_fd, heartbeat_file_path)) {
+        unlink(heartbeat_file_path);
     }
     if (s.heartbeat_fd >= 0) {
         close(s.heartbeat_fd);
-    }
-    if (heartbeat_file_path != NULL) {
-        unlink(heartbeat_file_path);
     }
     return EXIT_SUCCESS;
 }

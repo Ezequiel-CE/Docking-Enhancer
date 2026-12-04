@@ -1,0 +1,261 @@
+/*
+ * Host tests for the mirror daemon's pure logic.
+ *
+ * Everything that needs a real handheld — grabs, node lifetimes, SELinux labels — belongs to the
+ * on-device e2e suite (.claude/skills/mirror-e2e). What is here is the decision logic in between,
+ * which a desktop compiler can check in a second: the combos, what is released on the way into mouse
+ * mode, when a reload may keep the mapping state, and which files a daemon may delete on exit.
+ *
+ * Built as ONE translation unit that includes the daemon's sources, so the tests can reach its static
+ * helpers without the daemon exporting anything for them. Run it with ./run.sh (Linux/macOS clang
+ * or gcc); it needs no device and no NDK.
+ */
+#define main input_mirror_main
+#include "../../main/native/input_mirror.c"
+#undef main
+#include "../../main/native/capture.c"
+#include "../../main/native/config.c"
+#include "../../main/native/evdev.c"
+#include "../../main/native/hide_nodes.c"
+#include "../../main/native/mapping.c"
+#include "../../main/native/mouse.c"
+
+static int failures = 0;
+#define CHECK(cond)                                                              \
+    do {                                                                         \
+        if (!(cond)) {                                                           \
+            fprintf(stderr, "  FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);    \
+            failures++;                                                          \
+        }                                                                        \
+    } while (0)
+
+static int commands_run = 0;
+static void record_command(const char *command) {
+    (void)command;
+    commands_run++;
+}
+
+static void key(struct mirror_state *s, unsigned short code, int value) {
+    struct input_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = EV_KEY;
+    ev.code = code;
+    ev.value = value;
+    update_combo_tracking(s, &ev);
+    handle_kill_combo_event(s, &ev);
+}
+
+// A fresh state whose target writes land in a pipe the test can read back.
+static int target_read_fd = -1;
+static void fresh_state(struct mirror_state *s) {
+    memset(s, 0, sizeof(*s));
+    mouse_init(&s->mouse);
+    int fds[2];
+    if (pipe(fds) != 0) {
+        perror("pipe");
+        exit(2);
+    }
+    fcntl(fds[0], F_SETFL, O_NONBLOCK);
+    if (target_read_fd >= 0) close(target_read_fd);
+    target_read_fd = fds[0];
+    s->target_fd = fds[1];
+}
+
+static int read_target(struct input_event *out, int max) {
+    ssize_t got = read(target_read_fd, out, sizeof(*out) * (size_t)max);
+    return got <= 0 ? 0 : (int)(got / (ssize_t)sizeof(*out));
+}
+
+static void kill_combo_fires_once_held_long_enough(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    s.combo_hold_kill_app = 1;
+    commands_run = 0;
+
+    key(&s, BTN_SELECT, 1);
+    key(&s, BTN_START, 1);
+    maybe_fire_kill_combo(&s);
+    CHECK(commands_run == 0);  // just pressed
+
+    // Held past the threshold. The main loop checks this on every pass, events or not.
+    s.combo_pressed_at_ms -= COMBO_HOLD_KILL_APP_MS + 1;
+    maybe_fire_kill_combo(&s);
+    CHECK(commands_run == 1);
+    maybe_fire_kill_combo(&s);
+    CHECK(commands_run == 1);  // once per hold
+}
+
+static void kill_combo_never_fires_without_an_armed_hold(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    commands_run = 0;
+
+    // Both held while the combo is OFF: tracked, but no timer armed.
+    key(&s, BTN_SELECT, 1);
+    key(&s, BTN_START, 1);
+    struct config next = {.combo_hold_kill_app = 1, .generation = 1};
+    apply_config(&s, &next);
+    maybe_fire_kill_combo(&s);
+    CHECK(commands_run == 0);
+}
+
+static void a_capture_does_not_leave_combo_keys_held(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    s.combo_hold_kill_app = 1;
+    commands_run = 0;
+
+    key(&s, BTN_SELECT, 1);
+    // The capture step opens: the app's handler resets the combos (its release is never seen).
+    reset_combos(&s);
+    // Later, Start alone, held well past the threshold.
+    key(&s, BTN_START, 1);
+    s.combo_pressed_at_ms = now_ms() - COMBO_HOLD_KILL_APP_MS - 1;
+    maybe_fire_kill_combo(&s);
+    CHECK(commands_run == 0);
+}
+
+static void mouse_entry_releases_axes_to_the_targets_rest(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    // The target's ABS_Z rests at 0 (a trigger); the mapping last drove it to 900.
+    s.target_axes[ABS_Z] = (struct axis_range){.present = 1, .minimum = 0, .maximum = 1023, .rest = 0};
+    s.abs_last[ABS_Z] = 900;
+    // A source axis the target lacks must not be "released" onto the target.
+    s.abs_neutral[ABS_RX] = 128;
+    s.abs_last[ABS_RX] = 200;
+
+    release_target_holds(&s);
+
+    struct input_event out[8];
+    int n = read_target(out, 8);
+    CHECK(n == 2);
+    CHECK(out[0].type == EV_ABS && out[0].code == ABS_Z && out[0].value == 0);
+    CHECK(out[1].type == EV_SYN);
+    CHECK(s.abs_last[ABS_Z] == 0);
+}
+
+static struct binding trigger_to_button(void) {
+    return (struct binding){.source_kind = BIND_HALF, .source_code = ABS_Z, .source_dir = 1,
+                            .target_kind = BIND_KEY, .target_code = BTN_TR, .target_dir = 0};
+}
+
+static void a_reload_with_the_same_table_keeps_a_held_trigger(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    struct binding b = trigger_to_button();
+    mapping_load(&s.mapping, &b, 1);
+    s.mapping.pressed[0] = 1;  // the trigger is holding the button down
+
+    struct config next = {.home_as_back = 1, .generation = 2, .binding_count = 1};
+    next.bindings[0] = b;
+    apply_config(&s, &next);
+
+    CHECK(s.mapping.pressed[0] == 1);
+    struct input_event out[4];
+    CHECK(read_target(out, 4) == 0);
+}
+
+static void a_new_table_releases_what_the_old_one_held(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    struct binding b = trigger_to_button();
+    mapping_load(&s.mapping, &b, 1);
+    s.mapping.pressed[0] = 1;
+    s.key_down[BTN_TR] = 1;
+
+    struct config next = {.generation = 2, .binding_count = 0};
+    apply_config(&s, &next);
+
+    struct input_event out[4];
+    int n = read_target(out, 4);
+    CHECK(n == 2);
+    CHECK(out[0].type == EV_KEY && out[0].code == BTN_TR && out[0].value == 0);
+    CHECK(s.key_down[BTN_TR] == 0);
+    CHECK(s.mapping.count == 0);
+}
+
+static void the_pointer_tracks_sticks_while_it_is_down(void) {
+    struct mouse_state m;
+    mouse_init(&m);
+    m.right_y = (struct axis){.code = ABS_RY, .present = 1, .center = 0, .half_range = 32767, .raw = 0};
+
+    struct input_event ev = {.type = EV_ABS, .code = ABS_RY, .value = 30000};
+    mouse_observe(&m, &ev);  // deflected while mouse mode is off
+    ev.value = 0;
+    mouse_observe(&m, &ev);  // and back to centre, still off
+
+    m.mode = 1;
+    m.cursor_nudge_until_ms = 0;
+    CHECK(m.right_y.raw == 0);
+    CHECK(!mouse_wants_frames(&m, now_ms()));  // at rest: the loop may idle
+
+    ev.value = 30000;
+    mouse_observe(&m, &ev);
+    CHECK(mouse_wants_frames(&m, now_ms()));
+}
+
+static void exit_removes_only_its_own_files(void) {
+    char dir[] = "/tmp/daemon_test.XXXXXX";
+    if (mkdtemp(dir) == NULL) {
+        perror("mkdtemp");
+        exit(2);
+    }
+    char pid_path[64];
+    char beat_path[64];
+    snprintf(pid_path, sizeof(pid_path), "%s/pid", dir);
+    snprintf(beat_path, sizeof(beat_path), "%s/beat", dir);
+
+    write_pid_file(pid_path);
+    CHECK(pid_file_is_ours(pid_path));
+    FILE *f = fopen(pid_path, "w");
+    fprintf(f, "%ld\n", (long)getpid() + 1);  // a replacement daemon wrote its own
+    fclose(f);
+    CHECK(!pid_file_is_ours(pid_path));
+
+    int fd = open(beat_path, O_WRONLY | O_CREAT, 0644);
+    CHECK(same_file(fd, beat_path));
+    unlink(beat_path);
+    int replacement = open(beat_path, O_WRONLY | O_CREAT, 0644);  // same path, new file
+    CHECK(!same_file(fd, beat_path));
+
+    close(fd);
+    close(replacement);
+    unlink(beat_path);
+    unlink(pid_path);
+    rmdir(dir);
+}
+
+static void heal_restores_only_evdev_nodes(void) {
+    CHECK(is_restorable_input_node("/dev/input/event12", 13));
+    CHECK(!is_restorable_input_node("/dev/input/event12", 1));
+    CHECK(!is_restorable_input_node("/dev/mem", 13));
+    CHECK(!is_restorable_input_node("/dev/input/event", 13));
+    CHECK(!is_restorable_input_node("/dev/input/event1/../../x", 13));
+}
+
+int main(void) {
+    run_command = record_command;
+    struct {
+        const char *name;
+        void (*run)(void);
+    } tests[] = {
+        {"kill combo fires once held long enough", kill_combo_fires_once_held_long_enough},
+        {"kill combo never fires without an armed hold", kill_combo_never_fires_without_an_armed_hold},
+        {"a capture does not leave combo keys held", a_capture_does_not_leave_combo_keys_held},
+        {"mouse entry releases axes to the target's rest", mouse_entry_releases_axes_to_the_targets_rest},
+        {"a reload with the same table keeps a held trigger", a_reload_with_the_same_table_keeps_a_held_trigger},
+        {"a new table releases what the old one held", a_new_table_releases_what_the_old_one_held},
+        {"the pointer tracks sticks while it is down", the_pointer_tracks_sticks_while_it_is_down},
+        {"exit removes only its own files", exit_removes_only_its_own_files},
+        {"heal restores only evdev nodes", heal_restores_only_evdev_nodes},
+    };
+    size_t count = sizeof(tests) / sizeof(tests[0]);
+    for (size_t i = 0; i < count; i++) {
+        int before = failures;
+        tests[i].run();
+        printf("%s %s\n", failures == before ? "ok  " : "FAIL", tests[i].name);
+    }
+    printf("%zu tests, %d failed checks\n", count, failures);
+    return failures == 0 ? 0 : 1;
+}

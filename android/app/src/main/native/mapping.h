@@ -38,6 +38,12 @@ struct mapping_table {
     unsigned char pressed[MAX_BINDINGS]; // for button targets: the edge detector's last answer
 };
 
+/**
+ * Whether `entries` is exactly the table already in force. A reload that only toggles an option
+ * carries the same table again, and loading it would wipe the drive state for nothing.
+ */
+int mapping_same_table(const struct mapping_table *table, const struct binding *entries, int count);
+
 /** Adopt a binding table, clearing the drive state so nothing carries over from the old mapping. */
 void mapping_load(struct mapping_table *table, const struct binding *entries, int count);
 
