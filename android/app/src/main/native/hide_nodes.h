@@ -26,7 +26,12 @@ int count_active_hidden(const struct hidden_node *nodes, int count);
 // are recycled across reconnects, so a path resolved a moment ago may point at a different device by
 // the time we act on it. The caller owns that policy — this module does not know one vendor from
 // another.
-void hide_node(const char *path, struct hidden_node *slot, unsigned short expected_vendor);
+//
+// `own_rdev`, when non-zero, is the device the daemon itself has open and grabbed (its source). A node
+// with that exact device number passes regardless of vendor: identity is proven by the device number,
+// which is stronger than a vendor match. That is how an external pad the firmware did NOT republish
+// (so it keeps its real vendor) still gets hidden while it is the one being mirrored.
+void hide_node(const char *path, struct hidden_node *slot, unsigned short expected_vendor, dev_t own_rdev);
 
 // Recreate the nodes hidden by hide_node so the framework re-enumerates them when the mirror stops.
 void restore_hidden_nodes(struct hidden_node *nodes, int count);

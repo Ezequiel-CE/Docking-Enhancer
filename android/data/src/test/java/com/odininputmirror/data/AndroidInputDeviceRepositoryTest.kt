@@ -672,6 +672,23 @@ class AndroidInputDeviceRepositoryTest {
         assertEquals(listOf("057e:2009/uniq/aa:aa", "057e:2009/uniq/bb:bb"), devices.map { it.stableId })
     }
 
+    // Measured with an 8BitDo and a GameSir connected: the firmware twinned only the GameSir and left
+    // the 8BitDo on its real node, which games then listed despite the mirror reading it.
+    @Test
+    fun anUntwinnedPadOnTheOdinHidesItsOwnRealNode() {
+        val entries = listOf(
+            stableEntry("Xbox Wireless Controller", ODIN_VENDOR, 0x0112, input = 7, event = "event7"),
+            stableEntry("GameSir-Tegenaria Lite", ODIN_VENDOR, 0x0111, input = 287, event = "event9"),
+            stableEntry("8BitDo Ultimate 2C", 0x2dc8, 0x301c, input = 292, uniq = "e4aa8fa3ba", event = "event13"),
+        )
+        val candidate = ControllerCandidate("8BitDo Ultimate 2C", 0x2dc8, 0x301c, 2, guidOf(0x2dc8, 0x301c))
+
+        val result = repository.resolveControllerDevice(candidate, entries, repository.computeMirroredNames(entries))
+
+        assertEquals("/dev/input/event13", result?.path)
+        assertEquals("/dev/input/event13", result?.hideNodePath)
+    }
+
     private fun stableEntry(
         name: String,
         vendorId: Int,

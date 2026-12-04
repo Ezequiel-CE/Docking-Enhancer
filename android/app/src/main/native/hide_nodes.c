@@ -28,7 +28,7 @@ int count_active_hidden(const struct hidden_node *nodes, int count) {
 // (POSIX: unlink removes the name, not the open description). The mirror never reads these nodes;
 // they are duplicate representations of the source we simply want gone while mirroring. Records the
 // device number so restore_hidden_nodes can recreate the node on exit.
-void hide_node(const char *path, struct hidden_node *slot, unsigned short expected_vendor) {
+void hide_node(const char *path, struct hidden_node *slot, unsigned short expected_vendor, dev_t own_rdev) {
     memset(slot, 0, sizeof(*slot));
     // Refuse anything we could not record verbatim. unlink() below would take the FULL path while the
     // state file kept a truncated one, so the node would go away and no restore — not on exit, not on
@@ -48,8 +48,8 @@ void hide_node(const char *path, struct hidden_node *slot, unsigned short expect
 
     // Verify identity before unlinking. Event numbers renumber across reconnects, so between the app
     // resolving this path and us acting on it the node could point to a DIFFERENT device. Open it,
-    // confirm it is the vendor the caller expects, and capture the device number from the SAME fd —
-    // refuse to unlink anything else.
+    // confirm it is the vendor the caller expects — or exactly the device we are reading from — and
+    // capture the device number from the SAME fd; refuse to unlink anything else.
     int probe = open(path, O_RDONLY | O_CLOEXEC);
     if (probe < 0) {
         fprintf(stderr, "hide: cannot open %s to verify: %s\n", path, strerror(errno));
@@ -57,8 +57,13 @@ void hide_node(const char *path, struct hidden_node *slot, unsigned short expect
     }
     struct stat st;
     struct input_id id;
-    if (fstat(probe, &st) != 0 || !S_ISCHR(st.st_mode) ||
-        ioctl(probe, EVIOCGID, &id) != 0 || id.vendor != expected_vendor) {
+    if (fstat(probe, &st) != 0 || !S_ISCHR(st.st_mode)) {
+        fprintf(stderr, "hide: %s is not a character device, refusing\n", path);
+        close(probe);
+        return;
+    }
+    const int is_own_source = own_rdev != 0 && st.st_rdev == own_rdev;
+    if (!is_own_source && (ioctl(probe, EVIOCGID, &id) != 0 || id.vendor != expected_vendor)) {
         fprintf(stderr, "hide: %s failed identity check (vendor is not %04x), refusing\n",
                 path, expected_vendor);
         close(probe);

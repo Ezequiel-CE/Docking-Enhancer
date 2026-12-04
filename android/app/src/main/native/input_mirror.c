@@ -860,8 +860,12 @@ int main(int argc, char **argv) {
     // so a crash before clean exit can be healed.
     struct hidden_node hidden[MAX_HIDE_NODES];
     memset(hidden, 0, sizeof(hidden));
+    // The grabbed source's device number: a node carrying it is our own source by construction, so it
+    // may be hidden whatever its vendor (see hide_node).
+    struct stat source_st;
+    dev_t source_rdev = fstat(s.source_fd, &source_st) == 0 ? source_st.st_rdev : 0;
     for (int i = 0; i < hide_count; i++) {
-        hide_node(hide_paths[i], &hidden[i], hide_vendor);
+        hide_node(hide_paths[i], &hidden[i], hide_vendor, source_rdev);
     }
     write_hidden_state(hidden_state_path, hidden, hide_count);
 

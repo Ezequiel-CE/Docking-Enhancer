@@ -659,6 +659,39 @@ else
 fi
 rm -f $TMP/t12.mouse $TMP/t12.dst $TMP/t12.back
 
+# --- T13: hides its own source even with a foreign vendor ---------------------------------------
+
+echo ""
+echo "=== T13: oculta su propio source aunque no sea vendor 0x2020 ==="
+
+# With two pads connected the firmware republishes only one; the other keeps its real node and real
+# vendor, and games list it while it is being mirrored. The daemon may hide that node because it is
+# provably its own grabbed source (same device number) — and must still refuse any OTHER foreign node.
+OWNFIFO=$TMP/own.fifo
+mkfifo $OWNFIFO
+$VPAD --plain --name "E2E Untwinned Pad" --vendor 0x2dc8 --product 0x301c --path-file $TMP/own.path < $OWNFIFO &
+exec 6> $OWNFIFO
+wait_for_file $TMP/own.path
+OWN=$(cat $TMP/own.path)
+
+if [ -z "$OWN" ] || [ ! -e "$OWN" ]; then
+    bad "se creo el pad sin gemelo y conserva su nodo (sin el, el test no prueba nada)"
+else
+    start_mirror "$OWN" "$DST" --hide-node "$OWN" --hidden-state-file $STATE --heartbeat-file $HEART
+    if [ -z "$(mirror_pid)" ]; then
+        bad "el daemon arranco sobre el pad sin gemelo"
+    else
+        sleep 0.5
+        expect_missing "$OWN" "su propio source desaparece aunque el vendor sea ajeno"
+        su -c "kill -TERM $(mirror_pid)" 2>/dev/null
+        stop_mirror
+        sleep 0.5
+        expect_exists "$OWN" "y vuelve tras una parada limpia"
+    fi
+fi
+exec 6>&-
+rm -f $TMP/own.path $OWNFIFO
+
 # --- teardown ------------------------------------------------------------------------------------
 
 echo ""
