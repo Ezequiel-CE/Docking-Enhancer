@@ -137,13 +137,14 @@ internal fun DeviceCard(
             )
             .focusRequester(cardFocus)
             .focusProperties { if (hasActions) down = firstActionFocus }
-            .let {
-                if (onClick != null) {
-                    it.clickable(interactionSource = interaction, indication = null, enabled = enabled) { onClick() }
-                } else {
-                    it
-                }
-            }
+            // Always present: adding and removing it changes the focus tree, and doing that under a
+            // focused child crashes Compose. A card with buttons inside must keep a constant onClick
+            // and [enabled] for the same reason.
+            .clickable(
+                interactionSource = interaction,
+                indication = null,
+                enabled = enabled && onClick != null,
+            ) { onClick?.invoke() }
             .padding(horizontal = 14.dp, vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -217,12 +218,14 @@ private fun CardAction(
     focusRequester: FocusRequester? = null,
     up: FocusRequester = FocusRequester.Default,
 ) {
+    val ownFocus = remember { FocusRequester() }
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val shape = RoundedCornerShape(8.dp)
     Box(
         modifier = Modifier
-            .let { if (focusRequester != null) it.focusRequester(focusRequester) else it }
+            // Same chain shape every time, for the reason the card's clickable is never removed.
+            .focusRequester(focusRequester ?: ownFocus)
             .focusProperties { this.up = up }
             .clip(shape)
             .background(
