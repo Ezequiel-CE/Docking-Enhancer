@@ -58,7 +58,11 @@ class ResolveAutoMirrorDecisionUseCase {
         val sameMirror = settings.sourceGuid == external.guid &&
             settings.targetGuid == local.guid &&
             settings.source == external.path &&
-            settings.target == local.path
+            settings.target == local.path &&
+            // Only a node that should be hidden and was not is a reason to restart. The reverse — a
+            // node hidden at start that is no longer asked for — is usually that very node, now out
+            // of /dev because we hid it.
+            request.hideNodes.all { it in settings.startedHideNodes }
         if (mirrorRunning && sameMirror) {
             // The daemon re-reads its options on demand now, so a changed toggle needs a push, not a
             // restart — which is what spares the user the second of visible controller that

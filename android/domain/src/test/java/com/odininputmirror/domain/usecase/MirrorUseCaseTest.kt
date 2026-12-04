@@ -676,6 +676,73 @@ class MirrorUseCaseTest {
         assertEquals(AutoMirrorDecision.Start(mirrorRequest()), decision)
     }
 
+    @Test
+    fun aFavoriteSavedWithItsModelSurvivesTheModeSwitch() {
+        // Saved before ids dropped the model, while the pad was in Switch mode; it now reports X-input.
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(
+                localController(),
+                externalController(path = "/dev/input/event8", stableId = "uniq/other"),
+                externalController(stableId = "uniq/e4aa8fa3ba"),
+            ),
+            settings = MirrorSettings(favoriteExternalId = "2dc8:301b/uniq/e4aa8fa3ba"),
+            mirrorRunning = false,
+        )
+
+        assertEquals(AutoMirrorDecision.Start(mirrorRequest()), decision)
+    }
+
+    @Test
+    fun aFavoriteByUsbPortIsNotMatchedByASerialAlone() {
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(localController(), externalController(stableId = "1234:5678/phys/usb-1")),
+            settings = MirrorSettings(favoriteExternalId = "abcd:ef01/phys/usb-1"),
+            mirrorRunning = false,
+        )
+
+        assertEquals(AutoMirrorDecision.WaitingForExternalController, decision)
+    }
+
+    @Test
+    fun aNodeToHideThatTheRunningMirrorWasNotGivenRestartsIt() {
+        // The firmware twinned the pad after the mirror started: the new twin must be hidden too.
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(localController(), externalController(hideNodePath = "/dev/input/event12")),
+            settings = restartableSettings(),
+            mirrorRunning = true,
+        )
+
+        assertTrue(decision is AutoMirrorDecision.Restart)
+        assertEquals(listOf("/dev/input/event12"), (decision as AutoMirrorDecision.Restart).request.hideNodes)
+    }
+
+    @Test
+    fun theSameNodesToHideKeepTheMirrorRunning() {
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(localController(), externalController(hideNodePath = "/dev/input/event12")),
+            settings = restartableSettings().copy(startedHideNodes = listOf("/dev/input/event12")),
+            mirrorRunning = true,
+        )
+
+        assertEquals(AutoMirrorDecision.Running, decision)
+    }
+
+    @Test
+    fun aHiddenNodeNoLongerAskedForDoesNotRestartTheMirror() {
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(localController(), externalController()),
+            settings = restartableSettings().copy(startedHideNodes = listOf("/dev/input/event12")),
+            mirrorRunning = true,
+        )
+
+        assertEquals(AutoMirrorDecision.Running, decision)
+    }
+
     private fun restartableSettings() = MirrorSettings(
         source = "/dev/input/event9",
         target = "/dev/input/event2",

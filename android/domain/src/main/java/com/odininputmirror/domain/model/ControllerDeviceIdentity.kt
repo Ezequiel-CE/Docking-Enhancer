@@ -41,13 +41,31 @@ fun List<ControllerDevice>.selectExternalController(
             !(local != null && device.isSamePhysicalControllerAs(local))
     }
     if (!favoriteId.isNullOrBlank()) {
-        return candidates.firstOrNull { it.stableId == favoriteId }
+        return candidates.firstOrNull { it.isFavorite(favoriteId) }
     }
     if (manualGuid.isNullOrBlank()) {
         return candidates.firstOrNull()
     }
     return candidates.firstOrNull { it.matchesManualPick(manualGuid, manualName) }
 }
+
+/**
+ * Whether this is the favourite saved as [favoriteId].
+ *
+ * A MAC or serial is compared on its own, ignoring any model in front of it: favourites saved before
+ * the model was dropped from those ids read "vendor:product/uniq/…", and the model is exactly what a
+ * pad's mode switch changes.
+ */
+fun ControllerDevice.isFavorite(favoriteId: String?): Boolean {
+    val id = stableId
+    if (favoriteId.isNullOrBlank() || id.isNullOrBlank()) {
+        return false
+    }
+    return id == favoriteId || (serialOf(id) != null && serialOf(id) == serialOf(favoriteId))
+}
+
+private fun serialOf(id: String): String? =
+    id.substringAfter("uniq/", missingDelimiterValue = "").takeIf { it.isNotEmpty() }
 
 /** Whether this is the controller a manual pick of [guid] and [name] refers to. */
 fun ControllerDevice.matchesManualPick(guid: String?, name: String?): Boolean {

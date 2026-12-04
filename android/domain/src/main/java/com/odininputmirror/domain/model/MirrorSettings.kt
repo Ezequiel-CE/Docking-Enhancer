@@ -28,4 +28,7 @@ data class MirrorSettings(
     val favoriteExternalId: String? = null,
     // Its name, so the card can still say which pad it is waiting for while that pad is away.
     val favoriteExternalName: String? = null,
+    // The nodes the running mirror was told to hide. A mirror on the right pad but hiding the wrong
+    // set (the firmware twinned or untwinned it meanwhile) still has to be restarted.
+    val startedHideNodes: List<String> = emptyList(),
 )

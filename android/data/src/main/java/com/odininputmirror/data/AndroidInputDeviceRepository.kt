@@ -203,7 +203,9 @@ internal class AndroidInputDeviceRepository(
      *
      * The node we mirror is usually the firmware's twin, which carries no MAC, serial or port of its
      * own, so the identity is read off the real pad's /proc entry behind it. Strongest first:
-     *  - `uniq`: the Bluetooth MAC, or the USB serial for a pad that reports one.
+     *  - `uniq`: the Bluetooth MAC, or the USB serial for a pad that reports one. Kept WITHOUT the
+     *    model: many pads change vendor:product with their mode switch (Switch / D-input / X-input),
+     *    and a favourite must survive that. The MAC or serial alone already names the pad.
      *  - `phys`: the USB port path. What a 2.4 GHz dongle without a serial is left with — it tells two
      *    identical dongles apart, but moves with the port: plugged in elsewhere, it is a new pad.
      *  - the model and name: says nothing two identical pads would not share.
@@ -216,7 +218,7 @@ internal class AndroidInputDeviceRepository(
         }
         val model = String.format("%04x:%04x", real.vendorId, real.productId)
         return when {
-            real.uniq.isNotBlank() -> "$model/uniq/${real.uniq.lowercase()}"
+            real.uniq.isNotBlank() -> "uniq/${real.uniq.lowercase()}"
             real.phys.isNotBlank() -> "$model/phys/${real.phys}"
             else -> "$model/name/${real.name.lowercase()}"
         }
@@ -330,14 +332,16 @@ internal class AndroidInputDeviceRepository(
         if (source.vendorId in MIRRORING_QUIRK_VENDOR_IDS) {
             return source.path
         }
-        val twin = entries.firstOrNull { entry ->
+        val twins = entries.filter { entry ->
             entry.vendorId in MIRRORING_QUIRK_VENDOR_IDS &&
                 entry.internalSignature?.hasDistinctProductId != true &&
-                entry.name.lowercase() == normalizedName &&
-                pathExists(entry.path)
-        }?.path
-        if (twin != null) {
-            return twin
+                entry.name.lowercase() == normalizedName
+        }
+        twins.firstOrNull { pathExists(it.path) }?.let { return it.path }
+        // A twin still in /proc but out of /dev is one the running mirror hid: it is still the node to
+        // hide, and answering anything else would read as "hide something new" and restart the mirror.
+        if (twins.isNotEmpty()) {
+            return twins.first().path
         }
         // No twin: on the Odin that means the firmware left this pad on its real node — it seems to
         // republish only one external pad at a time, so with two connected the other keeps its own

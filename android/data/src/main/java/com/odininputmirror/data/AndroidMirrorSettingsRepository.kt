@@ -25,6 +25,10 @@ class AndroidMirrorSettingsRepository(context: Context) : MirrorSettingsReposito
             manualExternalName = prefs.getString(KEY_MANUAL_EXTERNAL_NAME, null),
             favoriteExternalId = prefs.getString(KEY_FAVORITE_EXTERNAL_ID, null),
             favoriteExternalName = prefs.getString(KEY_FAVORITE_EXTERNAL_NAME, null),
+            startedHideNodes = prefs.getString(KEY_STARTED_HIDE_NODES, null)
+                ?.split('\n')
+                ?.filter { it.isNotBlank() }
+                .orEmpty(),
             configGeneration = prefs.getLong(KEY_CONFIG_GENERATION, 0L),
         )
     }
@@ -38,6 +42,7 @@ class AndroidMirrorSettingsRepository(context: Context) : MirrorSettingsReposito
             .putBoolean(KEY_HOME_AS_BACK, request.homeAsBack)
             .putBoolean(KEY_COMBO_HOLD_KILL_APP, request.comboHoldKillApp)
             .putBoolean(KEY_VIRTUAL_MOUSE, request.virtualMouse)
+            .putString(KEY_STARTED_HIDE_NODES, request.hideNodes.joinToString("\n"))
             .putBoolean(KEY_EXPECTED_RUNNING, true)
             .putLong(KEY_STARTED_AT, startedAt)
             .apply()

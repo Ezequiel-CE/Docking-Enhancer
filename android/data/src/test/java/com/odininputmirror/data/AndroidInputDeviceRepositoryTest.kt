@@ -215,6 +215,29 @@ class AndroidInputDeviceRepositoryTest {
         assertFalse(result?.isInternal == true)
     }
 
+    @Test
+    fun aTwinTheMirrorAlreadyHidStaysTheNodeToHide() {
+        // Real pad in /dev, its twin unlinked by the running mirror. Answering the real node instead
+        // would read as "hide something new" every tick and restart the mirror in a loop.
+        val repo = AndroidInputDeviceRepository(pathExists = { it != "/dev/input/event10" })
+        val candidate = ControllerCandidate(
+            name = "8BitDo Ultimate 2C Wireless",
+            vendorId = 0x2dc8,
+            productId = 0x301b,
+            controllerNumber = 3,
+            guid = "guid-8bitdo",
+        )
+        val entries = listOf(
+            procEntry(name = "8BitDo Ultimate 2C Wireless", bus = BUS_BLUETOOTH, vendorId = 0x2dc8, productId = 0x301b, eventName = "event9"),
+            procEntry(name = "8BitDo Ultimate 2C Wireless", bus = BUS_USB, vendorId = ODIN_VENDOR, productId = 0x0111, eventName = "event10"),
+        )
+
+        val result = repo.resolveControllerDevice(candidate, entries, repo.computeMirroredNames(entries))
+
+        assertEquals("/dev/input/event9", result?.path)
+        assertEquals("/dev/input/event10", result?.hideNodePath)
+    }
+
     // -- hiddenSourceDevice (re-materialise a hidden mirror source from /proc) -----------
 
     @Test
@@ -627,7 +650,7 @@ class AndroidInputDeviceRepositoryTest {
     fun stableIdOfATwinIsTheRealPadsSerial() {
         val entries = dongleBlocks.map { repository.parseProcInputBlock(it)!! }
 
-        assertEquals("2dc8:301c/uniq/e4aa8fa3ba", repository.resolveStableId(entries[1], entries))
+        assertEquals("uniq/e4aa8fa3ba", repository.resolveStableId(entries[1], entries))
     }
 
     @Test
@@ -648,8 +671,8 @@ class AndroidInputDeviceRepositoryTest {
             stableEntry("Pro Controller", ODIN_VENDOR, 0x0111, input = 72),
         )
 
-        assertEquals("057e:2009/uniq/aa:aa", repository.resolveStableId(entries[1], entries))
-        assertEquals("057e:2009/uniq/bb:bb", repository.resolveStableId(entries[3], entries))
+        assertEquals("uniq/aa:aa", repository.resolveStableId(entries[1], entries))
+        assertEquals("uniq/bb:bb", repository.resolveStableId(entries[3], entries))
     }
 
     @Test
@@ -669,7 +692,7 @@ class AndroidInputDeviceRepositoryTest {
         val devices = repo.resolveControllerDevices(candidates, entries, repo.computeMirroredNames(entries))
 
         assertEquals(listOf("/dev/input/event21", "/dev/input/event23"), devices.map { it.path })
-        assertEquals(listOf("057e:2009/uniq/aa:aa", "057e:2009/uniq/bb:bb"), devices.map { it.stableId })
+        assertEquals(listOf("uniq/aa:aa", "uniq/bb:bb"), devices.map { it.stableId })
     }
 
     // Measured with an 8BitDo and a GameSir connected: the firmware twinned only the GameSir and left
