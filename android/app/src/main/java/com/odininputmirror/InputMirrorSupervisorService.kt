@@ -177,7 +177,8 @@ class InputMirrorSupervisorService : Service() {
         )
         val announcer = MirrorStartAnnouncer(
             confirmAfterMs = POST_LAUNCH_CHECK_MS,
-            cooldownMs = ANNOUNCE_COOLDOWN_MS,
+            offSettleMs = ANNOUNCE_OFF_SETTLE_MS,
+            minGapMs = ANNOUNCE_MIN_GAP_MS,
         )
         var sleepMs = SUPERVISOR_INTERVAL_MS
 
@@ -207,15 +208,19 @@ class InputMirrorSupervisorService : Service() {
                 publishSnapshot(settings, dockActive, allDevices, mirrorRunning)
 
                 if (!settings.autoMirrorEnabled) {
+                    var runningNow = mirrorRunning
                     if (mirrorRunning || settings.expectedRunning) {
                         runCatching { graph.stopMirror() }
+                        runningNow = graph.processRepository.isRunning()
                         publishSnapshot(
                             graph.settingsRepository.getSettings(),
                             dockActive,
                             allDevices,
-                            graph.processRepository.isRunning(),
+                            runningNow,
                         )
                     }
+                    announcer.onDeliberateStop()
+                    announce(announcer.next(System.currentTimeMillis(), runningNow))
                     // Switched off by the user: switching back on is a deliberate fresh start, not a
                     // flapping device, so it must not inherit the previous launch's throttle.
                     startGate.reset()
@@ -321,22 +326,23 @@ class InputMirrorSupervisorService : Service() {
                         sleepMs = if (delivered) POST_LAUNCH_CHECK_MS else SUPERVISOR_INTERVAL_MS
                     }
                 }
-                val confirmedRunning = decision == AutoMirrorDecision.Running ||
-                    decision == AutoMirrorDecision.ApplyLiveSettings
-                if (confirmedRunning && announcer.shouldAnnounce(now, mirrorRunning)) {
-                    announceMirrorOn()
-                }
+                var runningNow = mirrorRunning
                 if (decision.changesMirror()) {
                     // The snapshot above was taken before this tick acted. Publish the outcome now so
                     // the screen shows the mirror started or stopped without waiting a whole tick.
                     // isRunning() is file-based (heartbeat, starting grace), no PServer call.
+                    runningNow = graph.processRepository.isRunning()
                     publishSnapshot(
                         graph.settingsRepository.getSettings(),
                         dockActive,
                         allDevices,
-                        graph.processRepository.isRunning(),
+                        runningNow,
                     )
                 }
+                if (decision == AutoMirrorDecision.StopForDock) {
+                    announcer.onDeliberateStop()
+                }
+                announce(announcer.next(System.currentTimeMillis(), runningNow))
             } catch (interrupted: InterruptedException) {
                 // onDestroy interrupted us mid-tick (e.g. during shell IO); exit without publishing
                 // a stale Error notification for a service that is already gone.
@@ -424,12 +430,17 @@ class InputMirrorSupervisorService : Service() {
      * toast is blocked from the background, and a heads-up notification is exactly what game modes
      * suppress mid-game.
      */
-    private fun announceMirrorOn() {
+    private fun announce(notice: MirrorStartAnnouncer.Notice?) {
+        val text = when (notice) {
+            MirrorStartAnnouncer.Notice.On -> R.string.mirror_on_notice
+            MirrorStartAnnouncer.Notice.Off -> R.string.mirror_off_notice
+            null -> return
+        }
         eventHandler.post {
             if (running) {
                 runCatching {
-                    Toast.makeText(applicationContext, getString(R.string.mirror_on_notice), Toast.LENGTH_SHORT).show()
-                }.onFailure { Log.w(TAG, "Could not show the mirror-on notice", it) }
+                    Toast.makeText(applicationContext, getString(text), Toast.LENGTH_SHORT).show()
+                }.onFailure { Log.w(TAG, "Could not show the mirror notice", it) }
             }
         }
     }
@@ -518,7 +529,9 @@ class InputMirrorSupervisorService : Service() {
         // Quiet period after the last display event: long enough to ride out an HDMI blink, short
         // enough that docking still feels immediate.
         private const val DISPLAY_SETTLE_MS = 500L
-        // Minimum gap between two mirror-on notices, so a flapping dock or pad cannot repeat it.
-        private const val ANNOUNCE_COOLDOWN_MS = 30000L
+        // A daemon that died on its own is usually back within this; only then is "off" announced.
+        private const val ANNOUNCE_OFF_SETTLE_MS = 4000L
+        // Minimum gap between two on/off notices, so a flapping dock or pad cannot spam them.
+        private const val ANNOUNCE_MIN_GAP_MS = 10000L
     }
 }
