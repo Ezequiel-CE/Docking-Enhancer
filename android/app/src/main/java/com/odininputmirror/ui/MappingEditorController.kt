@@ -233,7 +233,7 @@ class MappingEditorController(
             // Always the button mode, even for a stick direction: what a slot wants is one control
             // pushed one way, and that is exactly what this mode reports — a code for a button, a
             // code and a direction for an axis.
-            process.beginCapture(CaptureKind.BUTTON)
+            if (!openCapture()) return@launch
 
             while (isActive && _state.value.capturing != null) {
                 val read = process.readCaptures(offset)
@@ -251,7 +251,7 @@ class MappingEditorController(
                         CaptureVerdict.Refused -> {
                             process.clearCaptures()
                             offset = 0L
-                            process.beginCapture(CaptureKind.BUTTON)
+                            if (!openCapture()) return@launch
                         }
                         CaptureVerdict.Ignored -> Unit
                     }
@@ -259,6 +259,24 @@ class MappingEditorController(
                 delay(POLL_INTERVAL_MS)
             }
         }
+    }
+
+    /**
+     * Ask the daemon to start listening. False when nobody is there to ask.
+     *
+     * Only a running mirror can capture: it is the daemon that reads the grabbed pad, and without one
+     * the control fifo has no reader and the command goes nowhere. Polling on regardless left the
+     * overlay waiting for a press that could never arrive, with nothing on screen to say why — so
+     * the overlay says it instead, and the user can back out of it.
+     */
+    private suspend fun openCapture(): Boolean {
+        if (process.beginCapture(CaptureKind.BUTTON)) {
+            return true
+        }
+        withContext(Dispatchers.Main) {
+            _state.update { if (it.capturing != null) it.copy(notice = MIRROR_NOT_RUNNING_NOTICE) else it }
+        }
+        return false
     }
 
     private fun stopPolling() {
@@ -320,5 +338,7 @@ class MappingEditorController(
 
     private companion object {
         const val POLL_INTERVAL_MS = 80L
+        const val MIRROR_NOT_RUNNING_NOTICE =
+            "The mirror isn't running, so the controller can't be read. Dock with the controller connected and try again."
     }
 }
