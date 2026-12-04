@@ -104,7 +104,12 @@ internal fun inferredFirmwareVendors(
     entries.groupBy { it.name.lowercase() }.values
         .filter { it.size >= 2 }
         .flatMap { sameName ->
-            val deletedReal = sameName.filter { it.vendorId != 0 && !pathExists(it.path) }
+            // A listed vendor's node out of /dev is a twin the running mirror hid, not a real pad the
+            // firmware deleted: reading it the other way round would take the external pad for a
+            // firmware vendor, and then for the built-in pad.
+            val deletedReal = sameName.filter {
+                it.vendorId != 0 && it.vendorId !in PROFILE_FIRMWARE_VENDOR_IDS && !pathExists(it.path)
+            }
             sameName.filter { twin ->
                 twin.vendorId != 0 &&
                     twin.vendorId !in PROFILE_FIRMWARE_VENDOR_IDS &&
