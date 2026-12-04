@@ -2,7 +2,6 @@ package com.odininputmirror.data
 
 import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.model.mappingSlots
-import com.odininputmirror.domain.model.odinFallbackTraits
 import com.odininputmirror.domain.repository.InputDeviceRepository
 import com.odininputmirror.domain.repository.MappingRepository
 import java.util.concurrent.ConcurrentHashMap
@@ -68,7 +67,11 @@ internal class DefaultMappingSeeder(
         // The REAL pad's capabilities: the entry's indices were assigned against that device, and
         // its /proc entry survives even while its /dev node is hidden.
         val source = devices.sourceTraits(key) ?: return
-        val slots = mappingSlots(devices.targetTraits() ?: odinFallbackTraits())
+        // No stand-in for the target: a default built on another handheld's pad would be SAVED, and
+        // stay wrong until the user found and fixed it by hand. Nothing is recorded here, so the
+        // next attempt — the next mirror start, or opening the editor — simply tries again.
+        val target = devices.targetTraits() ?: return
+        val slots = mappingSlots(target)
 
         val mapping = GameControllerDb.toMapping(entry, source.keys, source.axes, slots)
         if (!mapping.isEmpty) {

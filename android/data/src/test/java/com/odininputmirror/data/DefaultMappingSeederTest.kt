@@ -54,6 +54,24 @@ class DefaultMappingSeederTest {
     }
 
     @Test
+    fun nothingIsSeededWhileTheInternalPadCannotBeRead() {
+        // A default built on a stand-in target would be saved and stay wrong on another handheld.
+        val mappings = FakeMappingRepository()
+        var targetReadable = false
+        val devices = FakeDeviceRepository(target = { if (targetReadable) odinFallbackTraits() else null }) { padTraits }
+        val seeder = DefaultMappingSeeder({ sequenceOf(eightBitDo) }, devices, mappings)
+
+        seeder.seedIfEmpty(known)
+        assertTrue("it seeded on an invented target", mappings.saved.isEmpty())
+        assertTrue("it marked something as seeded", mappings.seeded.isEmpty())
+
+        // Nothing was recorded, so the next attempt seeds once the pad can be read.
+        targetReadable = true
+        seeder.seedIfEmpty(known)
+        assertFalse("it never retried", mappings.saved.isEmpty())
+    }
+
+    @Test
     fun aPadTheDatabaseDoesNotKnowIsLookedUpOnlyOnce() {
         val mappings = FakeMappingRepository()
         var databaseReads = 0
@@ -132,9 +150,12 @@ class DefaultMappingSeederTest {
         }
     }
 
-    private class FakeDeviceRepository(private val traits: () -> TargetTraits?) : InputDeviceRepository {
+    private class FakeDeviceRepository(
+        private val target: () -> TargetTraits? = { odinFallbackTraits() },
+        private val traits: () -> TargetTraits?,
+    ) : InputDeviceRepository {
         override fun getConnectedControllers(): List<ControllerDevice> = emptyList()
-        override fun targetTraits(): TargetTraits? = odinFallbackTraits()
+        override fun targetTraits(): TargetTraits? = target()
         override fun sourceTraits(key: MappingKey): TargetTraits? = traits()
     }
 }
