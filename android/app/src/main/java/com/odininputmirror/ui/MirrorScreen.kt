@@ -202,6 +202,15 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
         anchorFocus()
     }
 
+    // Focus moving up only scrolls far enough to show the focused control, which leaves the header —
+    // the app name and the ACTIVE/DOCKED pills — just out of view above the cards. Anything in the top
+    // block taking the focus takes the page back to its very top, so the status is always seen there.
+    var headingFocused by remember { mutableStateOf(false) }
+    var cardsFocused by remember { mutableStateOf(false) }
+    LaunchedEffect(headingFocused || cardsFocused) {
+        if (headingFocused || cardsFocused) scrollState.animateScrollTo(0)
+    }
+
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -224,7 +233,10 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
             Spacer(Modifier.height(24.dp))
             // The gear sits at the right end of the section heading rather than among the status
             // pills: it is a control, and here Up from the external card lands straight on it.
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.fillMaxWidth().onFocusChanged { headingFocused = it.hasFocus },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text("Automatic Dock Mirror", color = Palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(4.dp))
@@ -244,7 +256,10 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
             // this it simply grows past its neighbour.
             Row(
                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .onFocusChanged { cardsFocused = it.hasFocus },
             ) {
                 DeviceCard(
                     modifier = Modifier.weight(1f).fillMaxHeight().focusRequester(topFocus),
