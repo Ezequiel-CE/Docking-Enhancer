@@ -220,12 +220,14 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
                     hint = when {
                         state.hasFavoriteExternal && state.externalDevice?.path.isNullOrEmpty() ->
                             "Favorite · waiting for it"
-                        state.hasFavoriteExternal -> "Favorite · only this one is mirrored"
+                        state.hasFavoriteExternal -> "Favorite · unpin to change"
                         state.manualExternalGuid == null -> "First connected · tap to change"
                         else -> "Selected manually · tap to change"
                     },
                     enabled = true,
-                    onClick = if (state.busy) null else ({ externalPickerOpen = true }),
+                    // A favourite locks the source: the picker would only offer a way around it.
+                    // Unpinning is the one way to change pads, so the lock is never a surprise.
+                    onClick = if (state.busy || state.hasFavoriteExternal) null else ({ externalPickerOpen = true }),
                     hasCustomMapping = (state.mappedControlCount ?: 0) > 0,
                     hasSeededMapping = state.hasSeededMapping,
                     // Only offered once the controller has an identity to save a mapping against.

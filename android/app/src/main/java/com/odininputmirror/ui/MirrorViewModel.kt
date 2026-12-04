@@ -328,33 +328,19 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
     // Takes the device, not just its guid: the name is saved alongside so a pad can be told apart from
     // a firmware device sharing its vendor:product. Null goes back to automatic.
     //
-    // With a favourite set, the favourite outranks this pick, so a pick alone would appear to do
-    // nothing. Picking a pad moves the favourite to it instead, and "Automatic" lets go of both.
+    // Refused while a favourite is set: the favourite is a lock, and the only way to another pad is
+    // to unpin it first. The card does not open the picker then either; this guards the rest.
     fun selectExternalController(device: ControllerDevice?) {
         val current = _state.value
-        if (current.busy) return
+        if (current.busy || current.favoriteExternalId != null) return
         val guid = device?.guid?.takeIf { it.isNotBlank() }
         val name = device?.name?.takeIf { guid != null }
-        val favoriteId = if (current.favoriteExternalId == null) null else device?.stableId
-        val favoriteName = device?.name?.takeIf { favoriteId != null }
         _state.update { it.copy(busy = true) }
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) {
-                    graph.setManualExternalController(guid, name)
-                    if (current.favoriteExternalId != null) {
-                        graph.setFavoriteExternalController(favoriteId, favoriteName)
-                    }
-                }
+                withContext(Dispatchers.IO) { graph.setManualExternalController(guid, name) }
                 MirrorStateStore.wake()
-                _state.update {
-                    it.copy(
-                        manualExternalGuid = guid,
-                        manualExternalName = name,
-                        favoriteExternalId = if (current.favoriteExternalId != null) favoriteId else null,
-                        favoriteExternalName = if (current.favoriteExternalId != null) favoriteName else null,
-                    )
-                }
+                _state.update { it.copy(manualExternalGuid = guid, manualExternalName = name) }
                 refresh()
             } catch (error: Exception) {
                 _state.update { it.copy(message = error.message ?: error.toString()) }
