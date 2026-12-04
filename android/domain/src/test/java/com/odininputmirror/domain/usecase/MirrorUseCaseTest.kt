@@ -17,10 +17,16 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class MirrorUseCaseTest {
+    /**
+     * The start records WHICH mirror runs, never the option flags: those are the user's settings,
+     * and the request carries the values from the start of the tick. Writing them back undid a
+     * toggle flipped while the launch was in flight (the request still said the old value).
+     */
     @Test
-    fun startMirrorStartsProcessThenPersistsFullRequest() {
+    fun startMirrorStartsProcessThenPersistsWhichMirrorStarted() {
         val process = FakeMirrorProcessRepository()
-        val settings = FakeMirrorSettingsRepository()
+        // The user has since turned both options off; the request still carries them on.
+        val settings = FakeMirrorSettingsRepository(MirrorSettings(homeAsBack = false, comboHoldKillApp = false))
         val request = mirrorRequest(
             source = "/dev/input/event9",
             target = "/dev/input/event2",
@@ -39,8 +45,8 @@ class MirrorUseCaseTest {
                 target = "/dev/input/event2",
                 sourceGuid = "external-guid",
                 targetGuid = "local-guid",
-                homeAsBack = true,
-                comboHoldKillApp = true,
+                homeAsBack = false,
+                comboHoldKillApp = false,
                 expectedRunning = true,
                 startedAt = 1234L,
             ),
@@ -164,15 +170,16 @@ class MirrorUseCaseTest {
     }
 
     @Test
-    fun startMirrorPropagatesVirtualMouseFlagAndPersistsIt() {
+    fun startMirrorPropagatesVirtualMouseFlagWithoutRewritingTheSetting() {
         val process = FakeMirrorProcessRepository()
+        // Stored off: the user switched it off after the tick built this request.
         val settings = FakeMirrorSettingsRepository()
         val request = mirrorRequest(virtualMouse = true)
 
         StartMirrorUseCase(process, settings, nowMillis = { 1L })(request)
 
         assertTrue(process.startRequests.single().virtualMouse)
-        assertTrue(settings.state.virtualMouse)
+        assertFalse(settings.state.virtualMouse)
     }
 
     @Test
@@ -456,6 +463,25 @@ class MirrorUseCaseTest {
             ),
             decision,
         )
+    }
+
+    /**
+     * The request carries the generation of the snapshot its flags came from, so the daemon is
+     * started on a matching pair. Pairing old flags with a newer generation would have it
+     * acknowledge a toggle it never received.
+     */
+    @Test
+    fun autoMirrorStartRequestCarriesTheSnapshotsGeneration() {
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(localController(), externalController()),
+            settings = MirrorSettings(virtualMouse = true, configGeneration = 7L),
+            mirrorRunning = false,
+        )
+
+        val start = decision as AutoMirrorDecision.Start
+        assertEquals(7L, start.request.configGeneration)
+        assertTrue(start.request.virtualMouse)
     }
 
     @Test
@@ -896,9 +922,6 @@ private class FakeMirrorSettingsRepository(
             target = request.target,
             sourceGuid = request.sourceGuid,
             targetGuid = request.targetGuid,
-            homeAsBack = request.homeAsBack,
-            comboHoldKillApp = request.comboHoldKillApp,
-            virtualMouse = request.virtualMouse,
             expectedRunning = true,
             startedAt = startedAt,
         )

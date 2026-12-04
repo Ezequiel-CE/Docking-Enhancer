@@ -16,4 +16,9 @@ data class MirrorStartRequest(
     // The controller's captured mapping, resolved from its real identity by the caller. Empty means
     // "no correction", which is what every controller gets until someone runs the wizard.
     val mapping: ControllerMapping = ControllerMapping(),
+    // Generation of the settings snapshot the options above were read from. Written into the
+    // daemon's config with them, so the generation the daemon acknowledges always describes the
+    // flags it actually got; a toggle saved while the launch was in flight then shows up as a newer
+    // generation and is pushed on the next tick instead of being silently acknowledged.
+    val configGeneration: Long = 0L,
 )

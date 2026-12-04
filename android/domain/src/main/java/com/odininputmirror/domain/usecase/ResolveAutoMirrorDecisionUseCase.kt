@@ -54,6 +54,7 @@ class ResolveAutoMirrorDecisionUseCase {
             virtualMouse = settings.virtualMouse,
             nintendoLayout = local.nintendoLayout,
             hideNodes = listOfNotNull(external.hideNodePath),
+            configGeneration = settings.configGeneration,
         )
 
         val sameMirror = settings.sourceGuid == external.guid &&
