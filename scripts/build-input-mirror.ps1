@@ -12,7 +12,13 @@ $AssetDir = Join-Path $Root "android/app/src/main/assets/input_mirror"
 $Output = Join-Path $AssetDir "input_mirror"
 
 if (-not $env:ANDROID_NDK_HOME) {
-    throw "ANDROID_NDK_HOME is not set. Example: `$env:ANDROID_NDK_HOME=`"$env:LOCALAPPDATA\Android\Sdk\ndk\26.3.11579264`""
+    $Candidate = Get-ChildItem "$env:LOCALAPPDATA\Android\Sdk\ndk" -Directory -ErrorAction SilentlyContinue |
+        Sort-Object { try { [version]$_.Name } catch { [version]"0.0" } } -Descending | Select-Object -First 1
+    if ($null -eq $Candidate) {
+        throw "ANDROID_NDK_HOME is not set and no NDK was found under $env:LOCALAPPDATA\Android\Sdk\ndk"
+    }
+    $env:ANDROID_NDK_HOME = $Candidate.FullName
+    Write-Host "Using NDK $($Candidate.Name)"
 }
 
 $Clang = Join-Path $env:ANDROID_NDK_HOME "toolchains/llvm/prebuilt/windows-x86_64/bin/aarch64-linux-android23-clang.cmd"

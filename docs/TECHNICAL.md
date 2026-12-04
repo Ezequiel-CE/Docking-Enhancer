@@ -154,8 +154,8 @@ core — a prebuilt binary is committed.
 .\android\gradlew.bat -p .\android :app:assembleDebug
 adb install -r .\android\app\build\outputs\apk\debug\app-debug.apk
 
-# Native binary (only when input_mirror.c changes)
-$env:ANDROID_NDK_HOME = "$env:LOCALAPPDATA\Android\Sdk\ndk\<version>"
+# Native binary (only when input_mirror.c changes). Uses ANDROID_NDK_HOME if set,
+# otherwise the newest NDK under %LOCALAPPDATA%\Android\Sdk\ndk.
 .\scripts\build-input-mirror.ps1
 ```
 
