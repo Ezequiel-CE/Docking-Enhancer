@@ -364,10 +364,25 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         val device = current.externalDevice
         val id = if (pin) device?.stableId?.takeIf { device.path.isNotEmpty() } ?: return else null
         val name = if (pin) device?.name else null
-        _state.update { it.copy(busy = true, favoriteExternalId = id, favoriteExternalName = name) }
+        _state.update {
+            it.copy(
+                busy = true,
+                favoriteExternalId = id,
+                favoriteExternalName = name,
+                // Unpinning returns to "first connected". A manual pick left over from before the pin
+                // would otherwise quietly take over, and the user would not know why.
+                manualExternalGuid = if (pin) it.manualExternalGuid else null,
+                manualExternalName = if (pin) it.manualExternalName else null,
+            )
+        }
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) { graph.setFavoriteExternalController(id, name) }
+                withContext(Dispatchers.IO) {
+                    if (!pin) {
+                        graph.setManualExternalController(null, null)
+                    }
+                    graph.setFavoriteExternalController(id, name)
+                }
                 MirrorStateStore.wake()
                 refresh()
             } catch (error: Exception) {
@@ -375,6 +390,8 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                     it.copy(
                         favoriteExternalId = current.favoriteExternalId,
                         favoriteExternalName = current.favoriteExternalName,
+                        manualExternalGuid = current.manualExternalGuid,
+                        manualExternalName = current.manualExternalName,
                         message = error.message ?: error.toString(),
                     )
                 }
