@@ -17,7 +17,11 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -32,6 +36,8 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -43,7 +49,13 @@ import com.odininputmirror.ui.theme.Palette
 // and the one button that starts or stops everything.
 
 @Composable
-internal fun Header(enabled: Boolean, docked: Boolean, loading: Boolean) {
+internal fun Header(
+    enabled: Boolean,
+    docked: Boolean,
+    loading: Boolean,
+    onOpenSettings: () -> Unit,
+    settingsFocus: FocusRequester,
+) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = Arrangement.SpaceBetween,
@@ -55,10 +67,40 @@ internal fun Header(enabled: Boolean, docked: Boolean, loading: Boolean) {
                 CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Palette.accent, strokeWidth = 2.dp)
             }
         }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             StatusPill(if (enabled) "ACTIVE" else "INACTIVE", enabled)
             StatusPill(if (docked) "DOCKED" else "UNDOCKED", docked)
+            SettingsGear(onClick = onOpenSettings, focusRequester = settingsFocus)
         }
+    }
+}
+
+// The way into Settings. Focusable like every other control, so Up from the cards reaches it.
+@Composable
+private fun SettingsGear(onClick: () -> Unit, focusRequester: FocusRequester) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    Box(
+        modifier = Modifier
+            .size(40.dp)
+            .focusRequester(focusRequester)
+            .clip(CircleShape)
+            .background(if (focused) Palette.focusBg else Palette.surface)
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = if (focused) Palette.focus else Palette.border,
+                shape = CircleShape,
+            )
+            .clickable(interactionSource = interaction, indication = null, onClick = onClick)
+            .semantics { contentDescription = "Settings" },
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(
+            imageVector = Icons.Filled.Settings,
+            contentDescription = null,
+            tint = if (focused) Palette.focus else Palette.textSecondary,
+            modifier = Modifier.size(22.dp),
+        )
     }
 }
 
