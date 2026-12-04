@@ -29,6 +29,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -98,6 +99,13 @@ internal fun DeviceCard(
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val shape = RoundedCornerShape(14.dp)
+    val showMapping = onEditMapping != null && selected
+    val hasActions = showMapping || onToggleFavorite != null
+    // The buttons sit INSIDE the card, and the D-pad's geometric search only looks past the focused
+    // node's edges — so from the card, Down skipped straight over them to the row below. Wire the
+    // way in and back out by hand.
+    val cardFocus = remember { FocusRequester() }
+    val firstActionFocus = remember { FocusRequester() }
     // Box only so the badge can sit over the corner; the card itself is still the Column below.
     Box(modifier = modifier) {
     Column(
@@ -127,6 +135,8 @@ internal fun DeviceCard(
                 },
                 shape = shape,
             )
+            .focusRequester(cardFocus)
+            .focusProperties { if (hasActions) down = firstActionFocus }
             .let {
                 if (onClick != null) {
                     it.clickable(interactionSource = interaction, indication = null, enabled = enabled) { onClick() }
@@ -153,8 +163,7 @@ internal fun DeviceCard(
             overflow = TextOverflow.Ellipsis,
         )
 
-        val showMapping = onEditMapping != null && selected
-        if (showMapping || onToggleFavorite != null) {
+        if (hasActions) {
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (showMapping) {
@@ -165,6 +174,9 @@ internal fun DeviceCard(
                         fill = Palette.customSoft,
                         active = hasCustomMapping,
                         onClick = { onEditMapping?.invoke() },
+                        focusRequester = firstActionFocus,
+                        // Up returns to the card only when it can take focus (a pinned card can't).
+                        up = if (onClick != null) cardFocus else FocusRequester.Default,
                     )
                 }
                 if (onToggleFavorite != null) {
@@ -174,6 +186,8 @@ internal fun DeviceCard(
                         fill = Palette.favoriteSoft,
                         active = favorite,
                         onClick = onToggleFavorite,
+                        focusRequester = if (showMapping) null else firstActionFocus,
+                        up = if (onClick != null) cardFocus else FocusRequester.Default,
                     )
                 }
             }
@@ -194,12 +208,22 @@ internal fun DeviceCard(
 // A small button inside a card, with its own focus source separate from the card's so the D-pad can
 // land on it and show that it has. [ink]/[fill] colour it while [active].
 @Composable
-private fun CardAction(text: String, ink: Color, fill: Color, active: Boolean, onClick: () -> Unit) {
+private fun CardAction(
+    text: String,
+    ink: Color,
+    fill: Color,
+    active: Boolean,
+    onClick: () -> Unit,
+    focusRequester: FocusRequester? = null,
+    up: FocusRequester = FocusRequester.Default,
+) {
     val interaction = remember { MutableInteractionSource() }
     val focused by interaction.collectIsFocusedAsState()
     val shape = RoundedCornerShape(8.dp)
     Box(
         modifier = Modifier
+            .let { if (focusRequester != null) it.focusRequester(focusRequester) else it }
+            .focusProperties { this.up = up }
             .clip(shape)
             .background(
                 when {
