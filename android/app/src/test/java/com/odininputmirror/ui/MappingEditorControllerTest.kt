@@ -10,6 +10,7 @@ import com.odininputmirror.domain.model.ControllerMapping
 import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
+import com.odininputmirror.domain.model.TargetTraits
 import com.odininputmirror.domain.model.mappingSlots
 import com.odininputmirror.domain.model.odinFallbackTraits
 import com.odininputmirror.domain.repository.InputDeviceRepository
@@ -160,6 +161,24 @@ class MappingEditorControllerTest {
         assertEquals("a look around rewrote the mapping", null, mappings.saved)
     }
 
+    @Test
+    fun `slots that could not be read from the internal pad are flagged as an estimate`() {
+        val controller = controllerWith()
+
+        controller.openAndAwait()
+
+        assertTrue(controller.state.value.estimatedSlots)
+    }
+
+    @Test
+    fun `slots read from the internal pad are not flagged`() {
+        val controller = controllerWith(devices = FakeDeviceRepository(traits = odinFallbackTraits()))
+
+        controller.openAndAwait()
+
+        assertEquals(false, controller.state.value.estimatedSlots)
+    }
+
     // ---- harness ----------------------------------------------------------------------------
 
     private val slots = mappingSlots(odinFallbackTraits())
@@ -168,9 +187,10 @@ class MappingEditorControllerTest {
         mappings: MappingRepository = FakeMappingRepository(),
         process: MirrorProcessRepository = FakeProcessRepository(),
         settings: MirrorSettingsRepository = FakeSettingsRepository(),
+        devices: InputDeviceRepository = FakeDeviceRepository(),
     ) = MappingEditorController(
         mappings = mappings,
-        devices = FakeDeviceRepository(),
+        devices = devices,
         process = process,
         settings = settings,
         seedDefaultMapping = {},
@@ -232,8 +252,9 @@ class MappingEditorControllerTest {
         }
     }
 
-    private class FakeDeviceRepository : InputDeviceRepository {
+    private class FakeDeviceRepository(private val traits: TargetTraits? = null) : InputDeviceRepository {
         override fun getConnectedControllers(): List<ControllerDevice> = emptyList()
+        override fun targetTraits(): TargetTraits? = traits
     }
 
     /** Records the order of every call, and hands out a press only when a test says so. */

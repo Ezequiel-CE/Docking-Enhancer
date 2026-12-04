@@ -38,6 +38,11 @@ data class MappingEditorUiState(
     val notice: String? = null,
     /** True when what is on screen is an untouched database default rather than the user's work. */
     val seeded: Boolean = false,
+    /**
+     * True when the internal pad could not be read, so [slots] are the measured Odin defaults rather
+     * than what this handheld's pad declares. Said on screen, so they are not taken as real.
+     */
+    val estimatedSlots: Boolean = false,
 ) {
     val boundCount: Int get() = bindings.size
 }
@@ -79,6 +84,9 @@ class MappingEditorController(
     /** Whether the mapping on screen came from the database untouched. */
     private var seededOnOpen = false
 
+    /** Whether the slots are the Odin stand-in because the internal pad could not be read. */
+    private var estimatedOnOpen = false
+
     fun open(controllerName: String, key: MappingKey) {
         if (_state.value.open) return
         mappingKey = key
@@ -95,6 +103,7 @@ class MappingEditorController(
                 val mapping = mappings.get(key)
                 seededOnOpen = runCatching { mappings.isSeeded(key) }.getOrDefault(false)
                 val traits = runCatching { devices.targetTraits() }.getOrNull()
+                estimatedOnOpen = traits == null
                 mapping to mappingSlots(traits ?: odinFallbackTraits())
             }
 
@@ -117,6 +126,7 @@ class MappingEditorController(
                 slots = slots,
                 bindings = openedWith,
                 seeded = seededOnOpen,
+                estimatedSlots = estimatedOnOpen,
             )
         }
     }

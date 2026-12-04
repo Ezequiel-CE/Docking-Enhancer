@@ -127,6 +127,15 @@ fun MappingEditorScreen(
                 color = Palette.textSecondary,
                 fontSize = 14.sp,
             )
+            if (state.estimatedSlots) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    "Couldn't read the built-in controller, so these controls are an estimate. " +
+                        "Some may not exist on this device.",
+                    color = Palette.textMuted,
+                    fontSize = 13.sp,
+                )
+            }
 
             Spacer(Modifier.height(16.dp))
             Column(
