@@ -13,6 +13,7 @@ import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
 import android.util.Log
+import android.widget.Toast
 import com.odininputmirror.data.InputMirrorGraph
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.ControllerMapping
@@ -174,6 +175,10 @@ class InputMirrorSupervisorService : Service() {
             deliveryFailureBackoffMs = START_RETRY_BACKOFF_MS,
             maxQuickRetries = MAX_QUICK_START_RETRIES,
         )
+        val announcer = MirrorStartAnnouncer(
+            confirmAfterMs = POST_LAUNCH_CHECK_MS,
+            cooldownMs = ANNOUNCE_COOLDOWN_MS,
+        )
         var sleepMs = SUPERVISOR_INTERVAL_MS
 
         while (running) {
@@ -296,6 +301,9 @@ class InputMirrorSupervisorService : Service() {
                             updateSupervisorState(SupervisorState.Active)
                         }
                         startGate.onLaunch(now, delivered)
+                        // Timed from the launch's end: the start grace runs from when the daemon
+                        // was spawned, which can be well after this tick began.
+                        announcer.onLaunch(System.currentTimeMillis(), delivered)
                         sleepMs = if (delivered) POST_LAUNCH_CHECK_MS else SUPERVISOR_INTERVAL_MS
                     }
                     is AutoMirrorDecision.Restart -> {
@@ -307,8 +315,16 @@ class InputMirrorSupervisorService : Service() {
                             updateSupervisorState(SupervisorState.Active)
                         }
                         startGate.onLaunch(now, delivered)
+                        // Timed from the launch's end: the start grace runs from when the daemon
+                        // was spawned, which can be well after this tick began.
+                        announcer.onLaunch(System.currentTimeMillis(), delivered)
                         sleepMs = if (delivered) POST_LAUNCH_CHECK_MS else SUPERVISOR_INTERVAL_MS
                     }
+                }
+                val confirmedRunning = decision == AutoMirrorDecision.Running ||
+                    decision == AutoMirrorDecision.ApplyLiveSettings
+                if (confirmedRunning && announcer.shouldAnnounce(now, mirrorRunning)) {
+                    announceMirrorOn()
                 }
                 if (decision.changesMirror()) {
                     // The snapshot above was taken before this tick acted. Publish the outcome now so
@@ -402,6 +418,22 @@ class InputMirrorSupervisorService : Service() {
         }
     }
 
+    /**
+     * A plain text toast, on purpose: it needs no permission, is allowed from a background service,
+     * and on Android 12+ the system draws it with the app's icon next to the text. A custom-view
+     * toast is blocked from the background, and a heads-up notification is exactly what game modes
+     * suppress mid-game.
+     */
+    private fun announceMirrorOn() {
+        eventHandler.post {
+            if (running) {
+                runCatching {
+                    Toast.makeText(applicationContext, getString(R.string.mirror_on_notice), Toast.LENGTH_SHORT).show()
+                }.onFailure { Log.w(TAG, "Could not show the mirror-on notice", it) }
+            }
+        }
+    }
+
     private fun updateSupervisorState(state: SupervisorState) {
         // An interrupt does not abort a binder transact already in flight, so a tick that was mid-call
         // when onDestroy ran finishes and arrives here afterwards. Posting then re-creates an ongoing
@@ -486,5 +518,7 @@ class InputMirrorSupervisorService : Service() {
         // Quiet period after the last display event: long enough to ride out an HDMI blink, short
         // enough that docking still feels immediate.
         private const val DISPLAY_SETTLE_MS = 500L
+        // Minimum gap between two mirror-on notices, so a flapping dock or pad cannot repeat it.
+        private const val ANNOUNCE_COOLDOWN_MS = 30000L
     }
 }

@@ -1,3 +1,4 @@
 <resources>
     <string name="app_name">Docking Enhancer</string>
+    <string name="mirror_on_notice">Docking Enhancer on</string>
 </resources>
