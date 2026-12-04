@@ -1,7 +1,6 @@
 package com.odininputmirror.data
 
 import android.content.Context
-import android.util.Log
 import java.io.File
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.locks.ReentrantLock
@@ -88,7 +87,7 @@ internal class PServerShell(
     // True when the transact reached the service (delivery only — PServer exposes no exit code).
     private fun transact(command: String): Boolean = lock.withLock {
         pserver.executeAsRoot(command)
-            .onFailure { Log.w(TAG, "PServer transact failed", it) }
+            .onFailure { AppLog.w(TAG, "PServer transact failed", it) }
             .isSuccess
     }
 

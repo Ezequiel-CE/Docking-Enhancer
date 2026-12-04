@@ -109,6 +109,37 @@ class RootMirrorProcessRepositoryTest {
     // -- start / stop -------------------------------------------------------------
 
     @Test
+    fun startSendsDaemonOutputToItsLogAndMarksTheLaunch() {
+        repository.start(
+            MirrorStartRequest(
+                source = "/dev/input/event9",
+                target = "/dev/input/event2",
+                homeAsBack = false,
+                comboHoldKillApp = false,
+                hideNodes = listOf("/dev/input/event11"),
+            ),
+        )
+
+        val command = shell.launchedDaemons.single()
+        // Inside a brace group, so the launcher's trailing `>/dev/null 2>&1` cannot override it.
+        val log = files.daemonLogFile.absolutePath
+        assertTrue(command.endsWith(">>'$log' 2>&1; }"))
+        assertTrue(command.contains("{ nice -n -20 "))
+        val header = files.daemonLogFile.readText()
+        assertTrue(header.contains("start /dev/input/event9 -> /dev/input/event2 hide=/dev/input/event11"))
+    }
+
+    @Test
+    fun daemonLogRotatesOnceItGrowsPastItsCap() {
+        files.daemonLogFile.writeText("x".repeat(70 * 1024))
+
+        files.prepareDaemonLog("=== next ===")
+
+        assertTrue(files.previousDaemonLogFile.length() >= 70 * 1024L)
+        assertEquals("=== next ===\n", files.daemonLogFile.readText())
+    }
+
+    @Test
     fun startExtractsBinaryAndLaunchesGuardedQuotedCommand() {
         repository.start(
             MirrorStartRequest(

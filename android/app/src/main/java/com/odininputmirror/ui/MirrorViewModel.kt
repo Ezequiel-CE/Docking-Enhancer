@@ -9,6 +9,7 @@ import androidx.lifecycle.viewModelScope
 import com.odininputmirror.BuildConfig
 import com.odininputmirror.InputMirrorSupervisorService
 import com.odininputmirror.MirrorStateStore
+import com.odininputmirror.data.AppLog
 import com.odininputmirror.data.InputMirrorGraph
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.MappingKey
@@ -253,7 +254,10 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         _state.update { it.copy(homeAsBack = nextValue) }
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) { graph.setHomeAsBackEnabled(nextValue) }
+                withContext(Dispatchers.IO) {
+                    AppLog.i(TAG, "User: Home as Back $nextValue")
+                    graph.setHomeAsBackEnabled(nextValue)
+                }
                 MirrorStateStore.wake()
             } catch (error: Exception) {
                 _state.update { it.copy(homeAsBack = !nextValue, message = error.message ?: error.toString()) }
@@ -267,7 +271,10 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         _state.update { it.copy(comboHoldKillApp = nextValue) }
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) { graph.setComboHoldKillAppEnabled(nextValue) }
+                withContext(Dispatchers.IO) {
+                    AppLog.i(TAG, "User: Select+Start closes app $nextValue")
+                    graph.setComboHoldKillAppEnabled(nextValue)
+                }
                 MirrorStateStore.wake()
             } catch (error: Exception) {
                 _state.update { it.copy(comboHoldKillApp = !nextValue, message = error.message ?: error.toString()) }
@@ -281,6 +288,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
+                    AppLog.i(TAG, "User: automatic mirror $nextValue")
                     graph.setAutoMirrorEnabled(nextValue)
                     if (!nextValue) {
                         // Best-effort: the setting is already persisted and the supervisor also
@@ -311,7 +319,10 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         _state.update { it.copy(busy = true) }
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) { graph.setManualInternalController(guid) }
+                withContext(Dispatchers.IO) {
+                    AppLog.i(TAG, "User: internal controller ${guid ?: "automatic"}")
+                    graph.setManualInternalController(guid)
+                }
                 MirrorStateStore.wake()
                 _state.update { it.copy(manualInternalGuid = guid) }
                 refresh()
@@ -338,7 +349,10 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         _state.update { it.copy(busy = true) }
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) { graph.setManualExternalController(guid, name) }
+                withContext(Dispatchers.IO) {
+                    AppLog.i(TAG, "User: external controller ${name ?: "automatic"} ${guid.orEmpty()}")
+                    graph.setManualExternalController(guid, name)
+                }
                 MirrorStateStore.wake()
                 _state.update { it.copy(manualExternalGuid = guid, manualExternalName = name) }
                 refresh()
@@ -378,6 +392,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
+                    AppLog.i(TAG, if (pin) "User: pinned favorite $name ($id)" else "User: unpinned favorite")
                     if (!pin) {
                         graph.setManualExternalController(null, null)
                     }
@@ -407,7 +422,10 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         _state.update { it.copy(virtualMouse = nextValue) }
         viewModelScope.launch {
             try {
-                withContext(Dispatchers.IO) { graph.setVirtualMouseEnabled(nextValue) }
+                withContext(Dispatchers.IO) {
+                    AppLog.i(TAG, "User: virtual mouse $nextValue")
+                    graph.setVirtualMouseEnabled(nextValue)
+                }
                 MirrorStateStore.wake()
             } catch (error: Exception) {
                 _state.update { it.copy(virtualMouse = !nextValue, message = error.message ?: error.toString()) }
@@ -461,6 +479,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
     }
 
     companion object {
+        private const val TAG = "MirrorUi"
         fun factory(context: Context): ViewModelProvider.Factory = object : ViewModelProvider.Factory {
             @Suppress("UNCHECKED_CAST")
             override fun <T : ViewModel> create(modelClass: Class<T>): T =

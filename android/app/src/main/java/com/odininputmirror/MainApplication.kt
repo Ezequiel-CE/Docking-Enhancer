@@ -3,11 +3,15 @@ package com.odininputmirror
 import android.app.Application
 import android.content.Intent
 import android.os.Build
-import android.util.Log
+import com.odininputmirror.data.AppLog
+import java.io.File
 
 class MainApplication : Application() {
     override fun onCreate() {
         super.onCreate()
+        // First, so the supervisor's start and everything after it is on record.
+        AppLog.init(File(filesDir, "logs"))
+        AppLog.i(TAG, "App started: ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE}) ${BuildConfig.BUILD_TYPE}")
         // Started unconditionally, and the service decides. Asking here whether the device ships
         // PServerBinder meant a BLOCKING binder transact on the main thread at process start — and on
         // hardware that publishes the service without answering it (the Odin 2 Mini) that is a
@@ -27,7 +31,7 @@ class MainApplication : Application() {
             } else {
                 startService(intent)
             }
-        }.onFailure { Log.w(TAG, "Could not start supervisor from Application.onCreate", it) }
+        }.onFailure { AppLog.w(TAG, "Could not start supervisor from Application.onCreate", it) }
     }
 
     private companion object {

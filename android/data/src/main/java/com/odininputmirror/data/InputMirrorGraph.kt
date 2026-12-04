@@ -35,9 +35,10 @@ class InputMirrorGraph private constructor(context: Context, forceDockMode: Bool
 
     val settingsRepository: MirrorSettingsRepository = AndroidMirrorSettingsRepository(appContext)
     val dockStateRepository: DockStateRepository = AndroidDisplayDockStateRepository(appContext, forceDockMode)
+    private val files = InputMirrorFiles(appContext)
     val processRepository: MirrorProcessRepository = RootMirrorProcessRepository(
         mirrorSettingsRepository = settingsRepository,
-        files = InputMirrorFiles(appContext),
+        files = files,
         shell = shell,
     )
     val mappingRepository: MappingRepository = AndroidMappingRepository(appContext)
@@ -71,6 +72,22 @@ class InputMirrorGraph private constructor(context: Context, forceDockMode: Bool
     /** Seed a known controller's default mapping if the user has never mapped it. Safe to repeat. */
     fun seedDefaultMapping(key: com.odininputmirror.domain.model.MappingKey) {
         runCatching { defaultMappingSeeder.seedIfEmpty(key) }
+    }
+
+    /**
+     * The shareable diagnostics text: device, status, every input device, the kernel's view, the
+     * daemon's output and the app log. BLOCKS on privileged reads, so never on the main thread.
+     */
+    fun buildDiagnosticsReport(appSummary: String): String =
+        DiagnosticsReport(this, shell, files).build(appSummary)
+
+    /** Forget the app log and the daemon output, for a clean capture of the next attempt. */
+    fun clearLogs() {
+        AppLog.clear()
+        // Truncated, not deleted: a running daemon holds it open in append mode, and would go on
+        // writing into an unlinked file nobody can read until its next launch.
+        runCatching { if (files.daemonLogFile.exists()) files.daemonLogFile.writeText("") }
+        files.previousDaemonLogFile.delete()
     }
 
     val getConnectedDevices = GetConnectedDevicesUseCase(inputDeviceRepository)
