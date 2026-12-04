@@ -116,6 +116,7 @@ internal fun DeviceCard(
             .clip(shape)
             .background(
                 when {
+                    focused && favorite -> Palette.favoriteFocusBg
                     focused -> Palette.focusBg
                     selected -> Palette.surfaceRaised
                     else -> Palette.surface
@@ -127,6 +128,7 @@ internal fun DeviceCard(
                 // mapping because it changes what gets mirrored at all; the badge still says "mapped".
                 width = if (focused || favorite || hasCustomMapping) 2.dp else 1.dp,
                 color = when {
+                    focused && favorite -> Palette.favoriteFocus
                     focused -> Palette.focus
                     favorite -> Palette.favorite
                     hasCustomMapping -> Palette.custom
@@ -187,6 +189,8 @@ internal fun DeviceCard(
                         fill = Palette.favoriteSoft,
                         active = favorite,
                         onClick = onToggleFavorite,
+                        focusInk = if (favorite) Palette.favoriteFocus else Palette.focus,
+                        focusFill = if (favorite) Palette.favoriteFocusBg else Palette.focusBg,
                         focusRequester = if (showMapping) null else firstActionFocus,
                         up = if (onClick != null) cardFocus else FocusRequester.Default,
                     )
@@ -217,6 +221,8 @@ private fun CardAction(
     onClick: () -> Unit,
     focusRequester: FocusRequester? = null,
     up: FocusRequester = FocusRequester.Default,
+    focusInk: Color = Palette.focus,
+    focusFill: Color = Palette.focusBg,
 ) {
     val ownFocus = remember { FocusRequester() }
     val interaction = remember { MutableInteractionSource() }
@@ -230,7 +236,7 @@ private fun CardAction(
             .clip(shape)
             .background(
                 when {
-                    focused -> Palette.focusBg
+                    focused -> focusFill
                     active -> fill
                     else -> Palette.surface
                 },
@@ -238,7 +244,7 @@ private fun CardAction(
             .border(
                 width = if (focused) 2.dp else 1.dp,
                 color = when {
-                    focused -> Palette.focus
+                    focused -> focusInk
                     active -> ink
                     else -> Palette.border
                 },

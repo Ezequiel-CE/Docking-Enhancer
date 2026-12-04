@@ -33,6 +33,10 @@ object Palette {
     // The favourite external controller: the one pad the mirror will take, and wait for.
     val favorite = Color(0xFFFFC83D)
     val favoriteSoft = Color(0xFF3A2E10)
+    // Focus on the favourite card and its star: a deeper gold instead of the usual blue, so the
+    // highlight still reads as "favourite" while showing where the D-pad is.
+    val favoriteFocus = Color(0xFFC9971F)
+    val favoriteFocusBg = Color(0xFF2B2412)
 }
 
 private val DarkColors = darkColorScheme(
