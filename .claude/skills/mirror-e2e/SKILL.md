@@ -56,6 +56,8 @@ path.
 | T12 virtual mouse | The pointer failing to appear on Select+R3, the pad still driving the game while the cursor is up, or — worst — a uinput pointer outliving the daemon with nothing left to destroy it. |
 | T13 untwinned source | A pad the firmware did not republish (two pads connected) staying listed in games while it is mirrored, because the daemon refused to hide a node with its real vendor. |
 | T14 twinned meanwhile | A pad listed twice after the mirror stops: the firmware twinned it while it was hidden, and the daemon brought its real node back next to the twin. |
+| T15 Nintendo layout | The face-button swap ignoring the app's `--nintendo-layout`, so a handheld whose Nintendo mode the daemon does not know by id gets A and B the wrong way round. |
+| T16 hide vendor | The daemon still trusting a fixed list of handheld vendors, so a new handheld's twins are never hidden — or hiding the built-in pad itself, which carries that same vendor. |
 
 ## Measuring what the mirror costs
 

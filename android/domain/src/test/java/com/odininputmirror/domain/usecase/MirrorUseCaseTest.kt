@@ -494,6 +494,21 @@ class MirrorUseCaseTest {
     }
 
     @Test
+    fun autoMirrorCarriesTheBuiltInPadsNintendoLayout() {
+        val external = externalController(path = "/dev/input/event9", guid = "ext")
+        val local = localController(path = "/dev/input/event2", guid = "odin").copy(nintendoLayout = true)
+
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(local, external),
+            settings = MirrorSettings(),
+            mirrorRunning = false,
+        )
+
+        assertTrue((decision as AutoMirrorDecision.Start).request.nintendoLayout)
+    }
+
+    @Test
     fun autoMirrorHideNodesEmptyWhenExternalHasNoHideNode() {
         val external = externalController(path = "/dev/input/event9", guid = "ext", hideNodePath = null)
         val local = localController(path = "/dev/input/event2", guid = "odin")

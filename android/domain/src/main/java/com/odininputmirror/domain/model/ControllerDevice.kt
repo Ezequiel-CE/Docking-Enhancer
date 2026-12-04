@@ -11,6 +11,9 @@ data class ControllerDevice(
     // True only when matched by a recognised handheld signature (e.g. Odin); such a pick is
     // locked and not user-editable. Default/manual picks set isInternal but not this.
     val isKnownInternal: Boolean = false,
+    // True for a built-in pad in a Nintendo-layout mode (its handheld profile says which ids), so a
+    // mirrored pad gets its face buttons swapped to match. Only ever set on a recognised internal pad.
+    val nintendoLayout: Boolean = false,
     // The /dev/input node the hide-external feature unlinks to remove THIS external controller from
     // the framework's device list — the Odin quirk (vendor 0x2020) node bearing this controller's
     // name. It may be a separate re-exposed twin OR the very node the mirror reads as source (when
