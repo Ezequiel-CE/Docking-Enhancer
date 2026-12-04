@@ -26,6 +26,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusDirection
@@ -43,11 +44,12 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.odininputmirror.MainActivity
 import com.odininputmirror.ui.theme.Palette
 import kotlinx.coroutines.delay
 
-private fun Context.findMainActivity(): MainActivity? {
+internal fun Context.findMainActivity(): MainActivity? {
     var current: Context? = this
     while (current is ContextWrapper) {
         if (current is MainActivity) return current
@@ -61,6 +63,24 @@ private fun Context.findMainActivity(): MainActivity? {
 fun MirrorScreen(viewModel: MirrorViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val editorState by viewModel.mappingEditor.state.collectAsStateWithLifecycle()
+    // Above the early returns: it has to survive the main screen leaving composition while Settings
+    // is up, and so does the note to give the gear its focus back on the way out.
+    var settingsOpen by rememberSaveable { mutableStateOf(false) }
+    var focusGearOnReturn by remember { mutableStateOf(false) }
+    val settingsFocus = remember { FocusRequester() }
+
+    if (settingsOpen) {
+        val settingsViewModel: SettingsViewModel =
+            viewModel(factory = SettingsViewModel.factory(LocalContext.current))
+        SettingsScreen(
+            viewModel = settingsViewModel,
+            onClose = {
+                focusGearOnReturn = true
+                settingsOpen = false
+            },
+        )
+        return
+    }
 
     // A whole screen rather than an overlay: mapping is the only thing happening while it is open,
     // and the controller is answering it instead of driving whatever would show through behind.
@@ -100,11 +120,19 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
     val focusManager = LocalFocusManager.current
     // Reports whether a target actually took the focus. The caller needs to know: a request made
     // before the node is placed fails silently, and there is no other way to tell.
-    val anchorFocus: () -> Boolean = remember(inputModeManager, topFocus, primaryFocus) {
+    //
+    // Back from Settings, the gear is the ONLY anchor until it takes: the user left from there, and any
+    // other anchor (this lambda is also run by the window-focus hook and the state effect below)
+    // would win the race and drop them at the top card instead.
+    val anchorFocus: () -> Boolean = remember(inputModeManager, topFocus, primaryFocus, settingsFocus) {
         {
             inputModeManager.requestInputMode(InputMode.Keyboard)
-            runCatching { topFocus.requestFocus() }.isSuccess ||
-                runCatching { primaryFocus.requestFocus() }.isSuccess
+            if (focusGearOnReturn) {
+                runCatching { settingsFocus.requestFocus() }.isSuccess
+            } else {
+                runCatching { topFocus.requestFocus() }.isSuccess ||
+                    runCatching { primaryFocus.requestFocus() }.isSuccess
+            }
         }
     }
 
@@ -140,21 +168,28 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
     // whole bug: on the return trip the anchor node exists immediately, so the request "succeeds" on
     // the first frame while the focus goes nowhere, the loop congratulates itself and exits, and the
     // pad is left with nothing to navigate from.
-    LaunchedEffect(editorState.open) {
-        if (editorState.open) return@LaunchedEffect
+    LaunchedEffect(editorState.open, settingsOpen) {
+        if (editorState.open || settingsOpen) return@LaunchedEffect
         // Let go of the focus before asking for it. Leaving the editor destroys the node that held it,
         // and Compose is then left pointing at something that no longer exists — in that state a fresh
         // requestFocus() is refused outright, which is why the retry loop alone was not enough.
         focusManager.clearFocus(force = true)
-        repeat(24) {
-            if (screenHasFocus) return@LaunchedEffect
+        repeat(24) { attempt ->
+            if (screenHasFocus) {
+                focusGearOnReturn = false
+                return@LaunchedEffect
+            }
+            // Give the gear half the attempts, then fall back to the usual anchors.
+            if (attempt == 12) focusGearOnReturn = false
             anchorFocus()
             // Belt and braces: if neither named anchor will take it, ask the focus system for the
             // first thing it can find. Landing somewhere unexpected still beats landing nowhere, which
-            // costs the user the whole app until they restart it.
-            if (!screenHasFocus) focusManager.moveFocus(FocusDirection.Down)
+            // costs the user the whole app until they restart it. Not while the gear is still being
+            // given its chance: moving Down from it is exactly the landing at the top card it avoids.
+            if (!screenHasFocus && !focusGearOnReturn) focusManager.moveFocus(FocusDirection.Down)
             delay(50)
         }
+        focusGearOnReturn = false
     }
 
     // When a state change disables whatever had focus — toggling the mirror briefly makes the
@@ -182,7 +217,13 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
                 .verticalScroll(scrollState)
                 .padding(horizontal = 20.dp, vertical = 24.dp),
         ) {
-            Header(enabled = state.enabled, docked = state.docked, loading = state.loading)
+            Header(
+                enabled = state.enabled,
+                docked = state.docked,
+                loading = state.loading,
+                onOpenSettings = { settingsOpen = true },
+                settingsFocus = settingsFocus,
+            )
 
             Spacer(Modifier.height(24.dp))
             Text("Automatic Dock Mirror", color = Palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)

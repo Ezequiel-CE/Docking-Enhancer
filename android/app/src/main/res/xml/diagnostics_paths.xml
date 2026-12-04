@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Only the diagnostics folder of the cache is shareable: nothing else the app keeps is exposed. -->
+<paths>
+    <cache-path name="diagnostics" path="diagnostics/" />
+</paths>

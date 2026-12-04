@@ -43,6 +43,18 @@
                 android:value="Supervises a controller input mirror daemon for docked handheld play; must run whenever the device is docked, with no user interaction." />
         </service>
 
+        <!-- Hands the diagnostics report to whatever app the user shares it with. Not exported: a
+             receiving app gets a one-off read grant on the single file it was given. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.diagnostics"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/diagnostics_paths" />
+        </provider>
+
         <receiver
             android:name=".InputMirrorBootReceiver"
             android:enabled="true"
