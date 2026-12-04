@@ -67,6 +67,29 @@ internal class AndroidInputDeviceRepository(
         return TargetTraits(keys = entry.keyBits, axes = entry.absBits)
     }
 
+    override fun twinTraits(key: MappingKey): TargetTraits? = twinTraits(key, readProcEntries())
+
+    // The twin is a firmware-vendor node under the real pad's name, and not the built-in pad. With
+    // two pads of one name, the pairing by creation order says which twin is this pad's.
+    internal fun twinTraits(key: MappingKey, entries: List<ProcInputEntry>): TargetTraits? {
+        val handheld = handheldSnapshot(entries)
+        val real = entries.firstOrNull {
+            !handheld.isFirmwareVendor(it.vendorId) &&
+                it.vendorId != 0 &&
+                MappingKey.of(it.vendorId, it.productId) == key
+        } ?: return null
+        val twin = entries.firstOrNull { entry ->
+            handheld.isFirmwareVendor(entry.vendorId) &&
+                handheld.builtInProfile(entry.vendorId, entry.productId)?.builtInIdIsReserved != true &&
+                entry.name.equals(real.name, ignoreCase = true) &&
+                pairedRealEntry(entry, entries)?.path == real.path
+        } ?: return null
+        if (twin.keyBits.isEmpty() && twin.absBits.isEmpty()) {
+            return null
+        }
+        return TargetTraits(keys = twin.keyBits, axes = twin.absBits)
+    }
+
     private fun readProcEntries(): List<ProcInputEntry> =
         shell.read("cat /proc/bus/input/devices")
             .split(Regex("\\n\\s*\\n"))

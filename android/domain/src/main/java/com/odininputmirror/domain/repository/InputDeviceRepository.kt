@@ -20,4 +20,11 @@ interface InputDeviceRepository {
      * controller database's indices only mean anything counted over exactly that set.
      */
     fun sourceTraits(key: MappingKey): TargetTraits? = null
+
+    /**
+     * The capability bitmasks of the firmware's twin of the controller behind this mapping key — the
+     * node the mirror actually reads. Null when the pad has no twin (a handheld that does not
+     * republish pads, a phone, a pad the firmware left on its own node).
+     */
+    fun twinTraits(key: MappingKey): TargetTraits? = null
 }

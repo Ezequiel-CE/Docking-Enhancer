@@ -740,6 +740,53 @@ class AndroidInputDeviceRepositoryTest {
         assertEquals(null, nextLearnedVendor(acmeVendor, setOf(0x4444, 0x5555), emptyList(), { true }))
     }
 
+    // -- twinTraits ------------------------------------------------------------------------
+
+    // Bits from the real Odin capture with an 8BitDo Ultimate 2C connected (2026-12-04).
+    private val odinPadKeys = setOf(0x66, 0x72, 0x73, 0x9e) + (0x130..0x13e) + setOf(0x220, 0x221, 0x222, 0x223, 0x244)
+    private val odinPadAxes = setOf(0x00, 0x01, 0x02, 0x05, 0x09, 0x0a, 0x10, 0x11)
+    private val eightBitDoKeys = (0x130..0x13f).toSet()
+
+    private fun AndroidInputDeviceRepository.ProcInputEntry.bits(keys: Set<Int>, axes: Set<Int> = odinPadAxes) = copy(keyBits = keys, absBits = axes)
+
+    @Test
+    fun theOdinTwinOfAn8BitDoCarriesTheInternalPadsBits() {
+        val entries = listOf(
+            procEntry("Xbox Wireless Controller", BUS_USB, ODIN_VENDOR, 0x0112, eventName = "event7").bits(odinPadKeys),
+            procEntry("8BitDo Ultimate 2C Wireless", BUS_BLUETOOTH, 0x2dc8, 0x301b, eventName = "event9").bits(eightBitDoKeys),
+            procEntry("8BitDo Ultimate 2C Wireless", BUS_USB, ODIN_VENDOR, 0x0111, eventName = "event10").bits(odinPadKeys),
+        )
+        val repo = AndroidInputDeviceRepository(pathExists = { it != "/dev/input/event9" })
+
+        val twin = repo.twinTraits(MappingKey.of(0x2dc8, 0x301b), entries)
+
+        assertEquals(odinPadKeys, twin?.keys)
+        assertEquals(odinPadAxes, twin?.axes)
+    }
+
+    @Test
+    fun theRp6TwinIsFoundAndNotConfusedWithTheBuiltInPad() {
+        // RP6: built-in pad and every twin share 2022:3001, so the twin is told apart by name.
+        val builtIn = setOf(0x130, 0x131, 0x133, 0x134, 0x136, 0x137)
+        val entries = listOf(
+            procEntry("Retroid Pocket Controller", BUS_USB, 0x2022, 0x3001, eventName = "event5").bits(builtIn),
+            procEntry("Pro Controller", BUS_BLUETOOTH, 0x057e, 0x2009, eventName = "event9").bits(eightBitDoKeys),
+            procEntry("Pro Controller", BUS_USB, 0x2022, 0x3001, eventName = "event10").bits(builtIn),
+        )
+        val repo = AndroidInputDeviceRepository(pathExists = { it != "/dev/input/event9" })
+
+        assertEquals(builtIn, repo.twinTraits(MappingKey.of(0x057e, 0x2009), entries)?.keys)
+    }
+
+    @Test
+    fun aPadWithoutATwinHasNoTwinTraits() {
+        val entries = listOf(
+            procEntry("8BitDo Ultimate 2C Wireless", BUS_BLUETOOTH, 0x2dc8, 0x301b, eventName = "event5").bits(eightBitDoKeys),
+        )
+
+        assertNull(repository.twinTraits(MappingKey.of(0x2dc8, 0x301b), entries))
+    }
+
     // -- Nintendo layout -----------------------------------------------------------
 
     private fun odinBuiltIn(productId: Int) = repository.resolveControllerDevice(
