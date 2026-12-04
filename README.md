@@ -65,11 +65,11 @@ That's the whole setup, and you only do it once.
 
 | Device | Status |
 | --- | --- |
-| **AYN Odin 2 / Portal** | Tested, primary target |
-| **Retroid Pocket 5** | Supported since v0.1.3, tested with a Nintendo Switch Pro Controller |
-| **Retroid Pocket 6** | Built-in pad recognised; see PR #4 for the mapping fix |
-| **AYN Odin 2 Mini** | Not supported — [ships the service but it doesn't respond](docs/TECHNICAL.md#the-odin-2-mini) |
-| Other handhelds with `PServerBinder` | Likely work, untested |
+| **AYN Odin 2 / Portal** | ✅ Tested |
+| **Retroid Pocket 5** | ✅ Tested |
+| **Retroid Pocket 6** | 🟡 Supported, untested |
+| **AYN Odin 2 Mini** | ❌ Not supported ([why](docs/TECHNICAL.md#the-odin-2-mini)) |
+| Other handhelds with `PServerBinder` | 🟡 Likely to work, untested |
 
 ### Adding a handheld
 
