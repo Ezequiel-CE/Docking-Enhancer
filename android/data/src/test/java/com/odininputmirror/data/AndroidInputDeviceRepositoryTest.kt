@@ -588,7 +588,9 @@ class AndroidInputDeviceRepositoryTest {
     }
 
     @Test
-    fun rp5XboxOriginalDoesNotHideTheBuiltInPadWhenTheTwinIsAbsent() {
+    fun rp5XboxOriginalHidesItsOwnNodeNotTheBuiltInPadWhenTheTwinIsAbsent() {
+        // Untwinned on a handheld that republishes pads: its own node is what games list. The
+        // built-in pad shares its name and must never be the answer.
         val entries = rp5XboxEntries.dropLast(1)
         val result = repository.resolveControllerDevice(
             rp5XboxCandidate(0x045e, 0x0b13, controllerNumber = 2),
@@ -597,6 +599,20 @@ class AndroidInputDeviceRepositoryTest {
         )
 
         assertEquals("/dev/input/event10", result?.path)
+        assertEquals("/dev/input/event10", result?.hideNodePath)
+    }
+
+    @Test
+    fun untwinnedPadOnAPlainPhoneIsNotHidden() {
+        // No handheld vendor anywhere: a pad's own node is simply how it is listed.
+        val entries = listOf(procEntry("8BitDo Ultimate 2C Wireless", BUS_BLUETOOTH, 0x2dc8, 0x301b, eventName = "event5"))
+        val result = repository.resolveControllerDevice(
+            ControllerCandidate("8BitDo Ultimate 2C Wireless", 0x2dc8, 0x301b, 1, "guid-8bitdo"),
+            entries,
+            repository.computeMirroredNames(entries),
+        )
+
+        assertEquals("/dev/input/event5", result?.path)
         assertNull(result?.hideNodePath)
     }
 

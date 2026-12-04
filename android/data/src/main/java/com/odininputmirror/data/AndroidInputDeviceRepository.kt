@@ -355,11 +355,11 @@ internal class AndroidInputDeviceRepository(
         if (twins.isNotEmpty()) {
             return twins.first().path
         }
-        // No twin: on the Odin that means the firmware left this pad on its real node — it seems to
-        // republish only one external pad at a time, so with two connected the other keeps its own
-        // node. That node IS what games list, so it is the one to hide. Limited to the Odin's vendor:
-        // elsewhere (the RP5) an untwinned pad has not been measured, and is left visible as before.
-        return if (entries.any { it.vendorId == ODIN_VENDOR_ID }) source.path else null
+        // No twin: the firmware left this pad on its real node — the Odin republishes only one
+        // external pad at a time, so with two connected the other keeps its own node. That node IS
+        // what games list, so it is the one to hide. Only on a handheld that republishes pads at all:
+        // elsewhere a pad's own node is simply how it is listed, and nothing would ever restore it.
+        return if (entries.any { handheld.isFirmwareVendor(it.vendorId) }) source.path else null
     }
 
     internal fun parseProcInputBlock(block: String): ProcInputEntry? {
@@ -433,9 +433,6 @@ internal class AndroidInputDeviceRepository(
             get() = eventName.removePrefix("event").toIntOrNull() ?: Int.MAX_VALUE
     }
 }
-
-// The Odin's own vendor id, which its firmware stamps on every external pad it republishes.
-private const val ODIN_VENDOR_ID = 0x2020
 
 internal data class ControllerCandidate(
     val name: String,
