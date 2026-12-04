@@ -30,6 +30,9 @@ object Palette {
     // as "yours", distinct from the blue that means "selected".
     val custom = Color(0xFF4ADE80)
     val customSoft = Color(0xFF14301F)
+    // The favourite external controller: the one pad the mirror will take, and wait for.
+    val favorite = Color(0xFFFFC83D)
+    val favoriteSoft = Color(0xFF3A2E10)
 }
 
 private val DarkColors = darkColorScheme(

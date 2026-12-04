@@ -362,6 +362,10 @@ private class FakeSettingsRepository(
     override fun setManualExternalController(guid: String?, name: String?) {
         state = state.copy(manualExternalGuid = guid, manualExternalName = name)
     }
+
+    override fun setFavoriteExternalController(id: String?, name: String?) {
+        state = state.copy(favoriteExternalId = id, favoriteExternalName = name)
+    }
 }
 
 private class RecordingShell : MirrorShell {

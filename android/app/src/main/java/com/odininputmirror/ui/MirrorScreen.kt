@@ -217,10 +217,12 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
                     modifier = Modifier.weight(1f).fillMaxHeight(),
                     title = "External Controller",
                     device = state.externalDevice,
-                    hint = if (state.manualExternalGuid == null) {
-                        "First connected · tap to change"
-                    } else {
-                        "Selected manually · tap to change"
+                    hint = when {
+                        state.hasFavoriteExternal && state.externalDevice?.path.isNullOrEmpty() ->
+                            "Favorite · waiting for it"
+                        state.hasFavoriteExternal -> "Favorite · only this one is mirrored"
+                        state.manualExternalGuid == null -> "First connected · tap to change"
+                        else -> "Selected manually · tap to change"
                     },
                     enabled = true,
                     onClick = if (state.busy) null else ({ externalPickerOpen = true }),
@@ -229,6 +231,16 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
                     // Only offered once the controller has an identity to save a mapping against.
                     onEditMapping = if (state.externalDevice?.mappingKey != null) {
                         { viewModel.openMappingEditor() }
+                    } else {
+                        null
+                    },
+                    favorite = state.hasFavoriteExternal,
+                    // Unpinning is always offered; pinning only a pad that is here and identifiable.
+                    onToggleFavorite = if (
+                        state.hasFavoriteExternal ||
+                        (state.externalDevice?.stableId != null && state.externalDevice?.path?.isNotEmpty() == true)
+                    ) {
+                        { viewModel.toggleFavoriteExternal() }
                     } else {
                         null
                     },

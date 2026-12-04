@@ -23,4 +23,9 @@ data class MirrorSettings(
     // actually adopted in its heartbeat, so comparing the two says whether a toggle has taken
     // effect — which is what lets a settings change reach the daemon without restarting it.
     val configGeneration: Long = 0L,
+    // The favourite external controller's [ControllerDevice.stableId]. While set, it is the only pad
+    // ever mirrored: absent, the mirror waits for it rather than taking another. Null: no favourite.
+    val favoriteExternalId: String? = null,
+    // Its name, so the card can still say which pad it is waiting for while that pad is away.
+    val favoriteExternalName: String? = null,
 )

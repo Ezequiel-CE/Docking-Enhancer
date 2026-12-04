@@ -596,6 +596,86 @@ class MirrorUseCaseTest {
         )
     }
 
+    // -- favourite ---------------------------------------------------------------
+
+    @Test
+    fun favoriteIsMirroredOverTheFirstConnectedPadOfTheSameModel() {
+        val first = externalController(path = "/dev/input/event9", stableId = "pad/uniq/aa")
+        val favorite = externalController(path = "/dev/input/event11", controllerNumber = 3, stableId = "pad/uniq/bb")
+
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(localController(), first, favorite),
+            settings = MirrorSettings(favoriteExternalId = "pad/uniq/bb"),
+            mirrorRunning = false,
+        )
+
+        assertEquals(AutoMirrorDecision.Start(mirrorRequest(source = "/dev/input/event11")), decision)
+    }
+
+    @Test
+    fun favoriteOutranksAManualPick() {
+        val picked = externalController(path = "/dev/input/event9", guid = "picked", stableId = "a")
+        val favorite = externalController(path = "/dev/input/event11", controllerNumber = 3, stableId = "b")
+
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(localController(), picked, favorite),
+            settings = MirrorSettings(manualExternalGuid = "picked", favoriteExternalId = "b"),
+            mirrorRunning = false,
+        )
+
+        assertEquals(AutoMirrorDecision.Start(mirrorRequest(source = "/dev/input/event11")), decision)
+    }
+
+    @Test
+    fun anAbsentFavoriteIsWaitedForEvenWithAnotherPadConnected() {
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(localController(), externalController(stableId = "other")),
+            settings = MirrorSettings(favoriteExternalId = "favorite"),
+            mirrorRunning = false,
+        )
+
+        assertEquals(AutoMirrorDecision.WaitingForExternalController, decision)
+    }
+
+    @Test
+    fun aMirrorOfAnotherPadIsStoppedWhileTheFavoriteIsAway() {
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(localController(), externalController(stableId = "other")),
+            settings = restartableSettings().copy(favoriteExternalId = "favorite"),
+            mirrorRunning = true,
+        )
+
+        assertEquals(AutoMirrorDecision.StopForSourceChange, decision)
+    }
+
+    @Test
+    fun theFavoriteAlreadyBeingMirroredKeepsRunning() {
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(localController(), externalController(stableId = "favorite")),
+            settings = restartableSettings().copy(source = "/dev/input/event9", favoriteExternalId = "favorite"),
+            mirrorRunning = true,
+        )
+
+        assertEquals(AutoMirrorDecision.Running, decision)
+    }
+
+    @Test
+    fun clearingTheFavoriteFallsBackToTheFirstConnectedPad() {
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(localController(), externalController(stableId = "other")),
+            settings = MirrorSettings(favoriteExternalId = null),
+            mirrorRunning = false,
+        )
+
+        assertEquals(AutoMirrorDecision.Start(mirrorRequest()), decision)
+    }
+
     private fun restartableSettings() = MirrorSettings(
         source = "/dev/input/event9",
         target = "/dev/input/event2",
@@ -635,6 +715,7 @@ class MirrorUseCaseTest {
         controllerNumber: Int = 2,
         hideNodePath: String? = null,
         name: String = "External Controller",
+        stableId: String? = null,
     ) = ControllerDevice(
         name = name,
         path = path,
@@ -642,6 +723,7 @@ class MirrorUseCaseTest {
         controllerNumber = controllerNumber,
         handlers = listOf("event${path.substringAfterLast("event")}"),
         hideNodePath = hideNodePath,
+        stableId = stableId,
     )
 
     private fun localController(
@@ -770,6 +852,10 @@ private class FakeMirrorSettingsRepository(
 
     override fun setManualExternalController(guid: String?, name: String?) {
         state = state.copy(manualExternalGuid = guid, manualExternalName = name)
+    }
+
+    override fun setFavoriteExternalController(id: String?, name: String?) {
+        state = state.copy(favoriteExternalId = id, favoriteExternalName = name)
     }
 }
 

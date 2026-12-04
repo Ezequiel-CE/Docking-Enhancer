@@ -11,6 +11,7 @@ import com.odininputmirror.domain.usecase.GetMirrorStatusUseCase
 import com.odininputmirror.domain.usecase.ResolveAutoMirrorDecisionUseCase
 import com.odininputmirror.domain.usecase.SetAutoMirrorEnabledUseCase
 import com.odininputmirror.domain.usecase.SetComboHoldKillAppEnabledUseCase
+import com.odininputmirror.domain.usecase.SetFavoriteExternalControllerUseCase
 import com.odininputmirror.domain.usecase.SetHomeAsBackEnabledUseCase
 import com.odininputmirror.domain.usecase.SetManualExternalControllerUseCase
 import com.odininputmirror.domain.usecase.SetManualInternalControllerUseCase
@@ -72,6 +73,7 @@ class InputMirrorGraph private constructor(context: Context, forceDockMode: Bool
     val setAutoMirrorEnabled = SetAutoMirrorEnabledUseCase(settingsRepository)
     val setManualInternalController = SetManualInternalControllerUseCase(settingsRepository)
     val setManualExternalController = SetManualExternalControllerUseCase(settingsRepository)
+    val setFavoriteExternalController = SetFavoriteExternalControllerUseCase(settingsRepository)
     val resolveAutoMirrorDecision = ResolveAutoMirrorDecisionUseCase()
 
     companion object {

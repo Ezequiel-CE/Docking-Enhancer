@@ -31,11 +31,17 @@ fun List<ControllerDevice>.selectExternalController(
     local: ControllerDevice?,
     manualGuid: String?,
     manualName: String? = null,
+    // A favourite outranks the manual pick, and like it never falls back: while the favourite is
+    // away nothing is mirrored, even with another pad connected — that is the point of having one.
+    favoriteId: String? = null,
 ): ControllerDevice? {
     val candidates = filter { device ->
         !device.isInternal &&
             device.path != local?.path &&
             !(local != null && device.isSamePhysicalControllerAs(local))
+    }
+    if (!favoriteId.isNullOrBlank()) {
+        return candidates.firstOrNull { it.stableId == favoriteId }
     }
     if (manualGuid.isNullOrBlank()) {
         return candidates.firstOrNull()

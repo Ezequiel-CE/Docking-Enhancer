@@ -65,14 +65,13 @@ internal class AndroidInputDeviceRepository(
 
         val mirroredNames = computeMirroredNames(procEntries)
 
-        val framework = InputDevice.getDeviceIds()
+        val candidates = InputDevice.getDeviceIds()
             .asSequence()
             .mapNotNull { id -> InputDevice.getDevice(id) }
             .filter { device -> isPhysicalGameController(device) }
             .map { it.toCandidate() }
-            .mapNotNull { candidate -> resolveControllerDevice(candidate, procEntries, mirroredNames) }
-            .distinctBy { it.path }
             .toList()
+        val framework = resolveControllerDevices(candidates, procEntries, mirroredNames)
 
         val devices = (framework + hiddenSourceDevice(framework, procEntries))
             .sortedBy { it.controllerNumber }
@@ -109,6 +108,9 @@ internal class AndroidInputDeviceRepository(
                 hideNodePath = entry.path,
                 // The mirror is running, so this is the path the wizard sees the pad through.
                 mappingKey = resolveMappingKey(entry.name, procEntries),
+                // Same answer the pad got before it was hidden: a favourite being mirrored must still
+                // be recognised as the favourite, or the supervisor would stop it on the next tick.
+                stableId = resolveStableId(entry, procEntries),
             ),
         )
     }
@@ -177,16 +179,95 @@ internal class AndroidInputDeviceRepository(
         return MappingKey.of(real.vendorId, real.productId)
     }
 
+    /**
+     * Resolve every framework candidate to its own /dev node.
+     *
+     * Two pads of the same model look identical to the framework and both match the same nodes by
+     * name, so resolving each on its own handed both the first node and one of them vanished from
+     * the list. Each node is given out once instead, in enumeration order on both sides.
+     */
+    internal fun resolveControllerDevices(
+        candidates: List<ControllerCandidate>,
+        entries: List<ProcInputEntry>,
+        mirroredNames: Set<String>,
+    ): List<ControllerDevice> {
+        val taken = mutableSetOf<String>()
+        return candidates.mapNotNull { candidate ->
+            resolveControllerDevice(candidate, entries, mirroredNames, taken)
+                ?.also { taken += it.path }
+        }
+    }
+
+    /**
+     * Which physical controller a node belongs to, for the favourite (see [ControllerDevice.stableId]).
+     *
+     * The node we mirror is usually the firmware's twin, which carries no MAC, serial or port of its
+     * own, so the identity is read off the real pad's /proc entry behind it. Strongest first:
+     *  - `uniq`: the Bluetooth MAC, or the USB serial for a pad that reports one.
+     *  - `phys`: the USB port path. What a 2.4 GHz dongle without a serial is left with — it tells two
+     *    identical dongles apart, but moves with the port: plugged in elsewhere, it is a new pad.
+     *  - the model and name: says nothing two identical pads would not share.
+     */
+    internal fun resolveStableId(source: ProcInputEntry, entries: List<ProcInputEntry>): String {
+        val real = if (source.vendorId in MIRRORING_QUIRK_VENDOR_IDS) {
+            pairedRealEntry(source, entries) ?: source
+        } else {
+            source
+        }
+        val model = String.format("%04x:%04x", real.vendorId, real.productId)
+        return when {
+            real.uniq.isNotBlank() -> "$model/uniq/${real.uniq.lowercase()}"
+            real.phys.isNotBlank() -> "$model/phys/${real.phys}"
+            else -> "$model/name/${real.name.lowercase()}"
+        }
+    }
+
+    /**
+     * The real pad behind a firmware twin.
+     *
+     * With one pad of a given name the answer is simply that pad. With several, the name cannot say
+     * which is which; what can is that the firmware publishes a twin right after the pad it copies
+     * (input69 -> input70), so each twin is paired with the latest real entry created before it.
+     */
+    internal fun pairedRealEntry(twin: ProcInputEntry, entries: List<ProcInputEntry>): ProcInputEntry? {
+        val name = twin.name.lowercase()
+        val reals = entries.filter {
+            it.vendorId !in MIRRORING_QUIRK_VENDOR_IDS && it.vendorId != 0 && it.name.lowercase() == name
+        }
+        if (reals.size <= 1) {
+            return reals.firstOrNull()
+        }
+        val twins = entries
+            .filter {
+                it.vendorId in MIRRORING_QUIRK_VENDOR_IDS &&
+                    it.internalSignature?.hasDistinctProductId != true &&
+                    it.name.lowercase() == name
+            }
+            .sortedBy { it.inputNumber }
+        val unpaired = reals.sortedBy { it.inputNumber }.toMutableList()
+        for (current in twins) {
+            val match = unpaired.lastOrNull { it.inputNumber < current.inputNumber } ?: unpaired.firstOrNull()
+            if (match != null) {
+                unpaired.remove(match)
+            }
+            if (current.path == twin.path) {
+                return match
+            }
+        }
+        return null
+    }
+
     internal fun resolveControllerDevice(
         candidate: ControllerCandidate,
         entries: List<ProcInputEntry>,
         mirroredNames: Set<String>,
+        taken: Set<String> = emptySet(),
     ): ControllerDevice? {
         val normalizedName = candidate.name.lowercase()
         val candidateHasDistinctInternalId = matchedInternalSignature(candidate.vendorId, candidate.productId)
             ?.hasDistinctProductId == true
         val candidates = entries.filter { entry ->
-            if (!pathExists(entry.path)) {
+            if (entry.path in taken || !pathExists(entry.path)) {
                 return@filter false
             }
 
@@ -235,6 +316,7 @@ internal class AndroidInputDeviceRepository(
                     // Only an external controller gets one: the internal pad IS the quirk vendor, so
                     // it has no separate real entry to point at, and it is never the one remapped.
                     mappingKey = if (isInternal) null else resolveMappingKey(entry.name, entries),
+                    stableId = if (isInternal) null else resolveStableId(entry, entries),
                 )
             }
     }
@@ -263,6 +345,12 @@ internal class AndroidInputDeviceRepository(
         val name = Regex("N: Name=\"([^\"]+)\"").find(block)?.groupValues?.getOrNull(1) ?: return null
         val handlersLine = Regex("H: Handlers=(.+)").find(block)?.groupValues?.getOrNull(1) ?: return null
         val eventName = Regex("\\bevent\\d+\\b").find(handlersLine)?.value ?: return null
+        // `[^\n]*`, not `.+`: an empty value is the normal case, and `\s*` would run on into the
+        // next line and read that as the value.
+        val phys = Regex("P: Phys=([^\\n]*)").find(block)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val uniq = Regex("U: Uniq=([^\\n]*)").find(block)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val inputNumber = Regex("S: Sysfs=\\S*/input(\\d+)\\s*$", RegexOption.MULTILINE).find(block)
+            ?.groupValues?.getOrNull(1)?.toIntOrNull()
 
         return ProcInputEntry(
             name = name,
@@ -274,6 +362,9 @@ internal class AndroidInputDeviceRepository(
             productId = identityMatch.groupValues[3].toInt(16),
             keyBits = capabilityBits(block, "KEY"),
             absBits = capabilityBits(block, "ABS"),
+            phys = phys,
+            uniq = uniq,
+            inputNumber = inputNumber ?: Int.MAX_VALUE,
         )
     }
 
@@ -309,6 +400,10 @@ internal class AndroidInputDeviceRepository(
         val productId: Int,
         val keyBits: Set<Int> = emptySet(),
         val absBits: Set<Int> = emptySet(),
+        val phys: String = "",
+        val uniq: String = "",
+        // The N of the kernel's inputN, which only grows: the order the devices were created in.
+        val inputNumber: Int = Int.MAX_VALUE,
     ) {
         val eventNumber: Int
             get() = eventName.removePrefix("event").toIntOrNull() ?: Int.MAX_VALUE

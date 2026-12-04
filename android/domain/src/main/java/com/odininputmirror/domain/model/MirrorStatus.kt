@@ -15,4 +15,6 @@ data class MirrorStatus(
     val manualInternalGuid: String?,
     val manualExternalGuid: String? = null,
     val manualExternalName: String? = null,
+    val favoriteExternalId: String? = null,
+    val favoriteExternalName: String? = null,
 )

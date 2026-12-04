@@ -23,6 +23,8 @@ class AndroidMirrorSettingsRepository(context: Context) : MirrorSettingsReposito
             manualInternalGuid = prefs.getString(KEY_MANUAL_INTERNAL_GUID, null),
             manualExternalGuid = prefs.getString(KEY_MANUAL_EXTERNAL_GUID, null),
             manualExternalName = prefs.getString(KEY_MANUAL_EXTERNAL_NAME, null),
+            favoriteExternalId = prefs.getString(KEY_FAVORITE_EXTERNAL_ID, null),
+            favoriteExternalName = prefs.getString(KEY_FAVORITE_EXTERNAL_NAME, null),
             configGeneration = prefs.getLong(KEY_CONFIG_GENERATION, 0L),
         )
     }
@@ -95,6 +97,18 @@ class AndroidMirrorSettingsRepository(context: Context) : MirrorSettingsReposito
             } else {
                 putString(KEY_MANUAL_EXTERNAL_GUID, guid)
                 if (name.isNullOrBlank()) remove(KEY_MANUAL_EXTERNAL_NAME) else putString(KEY_MANUAL_EXTERNAL_NAME, name)
+            }
+        }.apply()
+    }
+
+    override fun setFavoriteExternalController(id: String?, name: String?) {
+        prefs.edit().apply {
+            if (id.isNullOrBlank()) {
+                remove(KEY_FAVORITE_EXTERNAL_ID)
+                remove(KEY_FAVORITE_EXTERNAL_NAME)
+            } else {
+                putString(KEY_FAVORITE_EXTERNAL_ID, id)
+                if (name.isNullOrBlank()) remove(KEY_FAVORITE_EXTERNAL_NAME) else putString(KEY_FAVORITE_EXTERNAL_NAME, name)
             }
         }.apply()
     }

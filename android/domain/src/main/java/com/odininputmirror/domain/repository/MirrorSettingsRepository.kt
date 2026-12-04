@@ -15,6 +15,9 @@ interface MirrorSettingsRepository {
     /** Saves the picked external controller, or clears the pick when [guid] is null or blank. */
     fun setManualExternalController(guid: String?, name: String?)
 
+    /** Saves the favourite external controller, or clears it when [id] is null or blank. */
+    fun setFavoriteExternalController(id: String?, name: String?)
+
     /**
      * Advance the config generation without changing a setting.
      *

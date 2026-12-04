@@ -589,6 +589,110 @@ class AndroidInputDeviceRepositoryTest {
         assertNull(result)
     }
 
+    // -- stable identity (favourite) -------------------------------------------
+
+    // Captured from an Odin 2 Portal with an 8BitDo Ultimate 2C on its 2.4 GHz dongle, through a hub.
+    private val dongleBlocks = listOf(
+        """
+            I: Bus=0003 Vendor=2dc8 Product=301c Version=0111
+            N: Name="8BitDo 8BitDo Ultimate 2C Wireless Controller"
+            P: Phys=usb-xhci-hcd.2.auto-1.2.1/input0
+            S: Sysfs=/devices/platform/soc/a600000.ssusb/xhci-hcd.2.auto/usb1/1-1/1-1.2/1-1.2.1/1-1.2.1:1.0/0003:2DC8:301C.002B/input/input240
+            U: Uniq=E4AA8FA3BA
+            H: Handlers=event9 cpufreq
+        """.trimIndent(),
+        """
+            I: Bus=0003 Vendor=2020 Product=0111 Version=0000
+            N: Name="8BitDo 8BitDo Ultimate 2C Wireless Controller"
+            P: Phys=
+            S: Sysfs=/devices/virtual/input/input241
+            U: Uniq=
+            H: Handlers=event10 cpufreq
+        """.trimIndent(),
+    )
+
+    @Test
+    fun parseProcInputBlockReadsUniqPhysAndInputNumber() {
+        val (real, twin) = dongleBlocks.map { repository.parseProcInputBlock(it)!! }
+
+        assertEquals("E4AA8FA3BA", real.uniq)
+        assertEquals("usb-xhci-hcd.2.auto-1.2.1/input0", real.phys)
+        assertEquals(240, real.inputNumber)
+        assertEquals("", twin.uniq)
+        assertEquals("", twin.phys)
+        assertEquals(241, twin.inputNumber)
+    }
+
+    @Test
+    fun stableIdOfATwinIsTheRealPadsSerial() {
+        val entries = dongleBlocks.map { repository.parseProcInputBlock(it)!! }
+
+        assertEquals("2dc8:301c/uniq/e4aa8fa3ba", repository.resolveStableId(entries[1], entries))
+    }
+
+    @Test
+    fun stableIdFallsBackToThePortThenToTheModel() {
+        val noSerial = stableEntry("Pad", 0x1234, 0x0001, input = 10, phys = "usb-1.2/input0")
+        val nothing = stableEntry("Pad", 0x1234, 0x0001, input = 12)
+
+        assertEquals("1234:0001/phys/usb-1.2/input0", repository.resolveStableId(noSerial, listOf(noSerial)))
+        assertEquals("1234:0001/name/pad", repository.resolveStableId(nothing, listOf(nothing)))
+    }
+
+    @Test
+    fun twoIdenticalPadsEachGetTheirOwnRealPadsIdentity() {
+        val entries = listOf(
+            stableEntry("Pro Controller", 0x057e, 0x2009, input = 69, uniq = "aa:aa"),
+            stableEntry("Pro Controller", ODIN_VENDOR, 0x0111, input = 70),
+            stableEntry("Pro Controller", 0x057e, 0x2009, input = 71, uniq = "bb:bb"),
+            stableEntry("Pro Controller", ODIN_VENDOR, 0x0111, input = 72),
+        )
+
+        assertEquals("057e:2009/uniq/aa:aa", repository.resolveStableId(entries[1], entries))
+        assertEquals("057e:2009/uniq/bb:bb", repository.resolveStableId(entries[3], entries))
+    }
+
+    @Test
+    fun twoIdenticalPadsResolveToTwoDevicesInsteadOfOne() {
+        val entries = listOf(
+            stableEntry("Pro Controller", 0x057e, 0x2009, input = 69, uniq = "aa:aa", event = "event20"),
+            stableEntry("Pro Controller", ODIN_VENDOR, 0x0111, input = 70, event = "event21"),
+            stableEntry("Pro Controller", 0x057e, 0x2009, input = 71, uniq = "bb:bb", event = "event22"),
+            stableEntry("Pro Controller", ODIN_VENDOR, 0x0111, input = 72, event = "event23"),
+        )
+        // As on the Odin: the real pads' nodes are gone, only the twins are in /dev.
+        val repo = AndroidInputDeviceRepository(pathExists = { it.endsWith("event21") || it.endsWith("event23") })
+        val candidates = listOf(2, 3).map {
+            ControllerCandidate("Pro Controller", ODIN_VENDOR, 0x0111, it, guidOf(ODIN_VENDOR, 0x0111))
+        }
+
+        val devices = repo.resolveControllerDevices(candidates, entries, repo.computeMirroredNames(entries))
+
+        assertEquals(listOf("/dev/input/event21", "/dev/input/event23"), devices.map { it.path })
+        assertEquals(listOf("057e:2009/uniq/aa:aa", "057e:2009/uniq/bb:bb"), devices.map { it.stableId })
+    }
+
+    private fun stableEntry(
+        name: String,
+        vendorId: Int,
+        productId: Int,
+        input: Int,
+        uniq: String = "",
+        phys: String = "",
+        event: String = "event$input",
+    ) = AndroidInputDeviceRepository.ProcInputEntry(
+        name = name,
+        handlers = listOf(event),
+        path = "/dev/input/$event",
+        eventName = event,
+        bus = BUS_USB,
+        vendorId = vendorId,
+        productId = productId,
+        phys = phys,
+        uniq = uniq,
+        inputNumber = input,
+    )
+
     private fun rp5XboxCandidate(vendorId: Int, productId: Int, controllerNumber: Int) =
         ControllerCandidate(rp5XboxName, vendorId, productId, controllerNumber, guidOf(vendorId, productId))
 

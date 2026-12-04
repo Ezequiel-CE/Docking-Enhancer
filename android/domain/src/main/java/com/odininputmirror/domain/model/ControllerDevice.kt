@@ -22,4 +22,9 @@ data class ControllerDevice(
     // vendor:product, so they all share a guid. Null when no distinct real device was found — an
     // internal controller, or a pad the firmware did not republish.
     val mappingKey: MappingKey? = null,
+    // Which physical controller this is, as precisely as the kernel lets us say: the real pad's
+    // Bluetooth MAC or USB serial when it reports one, else the USB port it is plugged into, else
+    // only its model and name. [guid] cannot tell two pads of the same model apart; this can, as long
+    // as they report a MAC or serial, or sit in different ports. Null for the internal controller.
+    val stableId: String? = null,
 )

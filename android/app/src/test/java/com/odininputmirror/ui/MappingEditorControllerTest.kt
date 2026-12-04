@@ -226,6 +226,7 @@ class MappingEditorControllerTest {
         override fun setAutoMirrorEnabled(enabled: Boolean) = Unit
         override fun setManualInternalController(guid: String?) = Unit
         override fun setManualExternalController(guid: String?, name: String?) = Unit
+        override fun setFavoriteExternalController(id: String?, name: String?) = Unit
         override fun bumpConfigGeneration() {
             bumps++
         }

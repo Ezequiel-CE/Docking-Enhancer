@@ -22,8 +22,16 @@ class ResolveAutoMirrorDecisionUseCase {
 
         val local = devices.firstOrNull { it.isInternal }
             ?: return AutoMirrorDecision.WaitingForInternalController
-        val external = devices.selectExternalController(local, settings.manualExternalGuid, settings.manualExternalName)
-            ?: return if (mirrorRunning && !settings.manualExternalGuid.isNullOrBlank()) {
+        val external = devices.selectExternalController(
+            local,
+            settings.manualExternalGuid,
+            settings.manualExternalName,
+            settings.favoriteExternalId,
+        )
+            ?: return if (
+                mirrorRunning &&
+                (!settings.manualExternalGuid.isNullOrBlank() || !settings.favoriteExternalId.isNullOrBlank())
+            ) {
                 // The picked pad is absent, so whatever the daemon is reading is not it: a pad being
                 // mirrored is hidden but re-materialised from /proc, and stays listed until it really
                 // disconnects. Waiting with it still running would keep mirroring the device the

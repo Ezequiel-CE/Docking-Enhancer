@@ -89,6 +89,10 @@ internal fun DeviceCard(
     // True when the controller carries an untouched database default instead: badge only, no green.
     hasSeededMapping: Boolean = false,
     onEditMapping: (() -> Unit)? = null,
+    // This card's controller is the pinned favourite: gold outline, and the star filled in.
+    favorite: Boolean = false,
+    // Null hides the star (the local card, or an external card with nothing to pin).
+    onToggleFavorite: (() -> Unit)? = null,
 ) {
     val selected = device != null
     val interaction = remember { MutableInteractionSource() }
@@ -110,11 +114,13 @@ internal fun DeviceCard(
                 },
             )
             .border(
-                // Focus still wins: it is transient and tells you where you are, while the mapping
-                // outline is a standing property of the controller.
-                width = if (focused || hasCustomMapping) 2.dp else 1.dp,
+                // Focus still wins: it is transient and tells you where you are, while the favourite
+                // and mapping outlines are standing properties of the controller. Favourite outranks
+                // mapping because it changes what gets mirrored at all; the badge still says "mapped".
+                width = if (focused || favorite || hasCustomMapping) 2.dp else 1.dp,
                 color = when {
                     focused -> Palette.focus
+                    favorite -> Palette.favorite
                     hasCustomMapping -> Palette.custom
                     selected -> Palette.borderStrong
                     else -> Palette.border
@@ -147,40 +153,29 @@ internal fun DeviceCard(
             overflow = TextOverflow.Ellipsis,
         )
 
-        if (onEditMapping != null && selected) {
+        val showMapping = onEditMapping != null && selected
+        if (showMapping || onToggleFavorite != null) {
             Spacer(Modifier.height(12.dp))
-            // Its own focus source, separate from the card's: this is the only way into the wizard,
-            // so the D-pad has to be able to land on it and show that it has.
-            val mappingInteraction = remember { MutableInteractionSource() }
-            val mappingFocused by mappingInteraction.collectIsFocusedAsState()
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(
-                        when {
-                            mappingFocused -> Palette.focusBg
-                            hasCustomMapping -> Palette.customSoft
-                            else -> Palette.surface
-                        },
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (showMapping) {
+                    // The only way into the wizard, so the D-pad has to be able to land on it.
+                    CardAction(
+                        text = if (hasCustomMapping) "Edit mapping" else "Map controls",
+                        ink = Palette.custom,
+                        fill = Palette.customSoft,
+                        active = hasCustomMapping,
+                        onClick = { onEditMapping?.invoke() },
                     )
-                    .border(
-                        width = if (mappingFocused) 2.dp else 1.dp,
-                        color = when {
-                            mappingFocused -> Palette.focus
-                            hasCustomMapping -> Palette.custom
-                            else -> Palette.border
-                        },
-                        shape = RoundedCornerShape(8.dp),
+                }
+                if (onToggleFavorite != null) {
+                    CardAction(
+                        text = if (favorite) "★ Favorite" else "☆ Favorite",
+                        ink = Palette.favorite,
+                        fill = Palette.favoriteSoft,
+                        active = favorite,
+                        onClick = onToggleFavorite,
                     )
-                    .clickable(interactionSource = mappingInteraction, indication = null) { onEditMapping() }
-                    .padding(horizontal = 12.dp, vertical = 8.dp),
-            ) {
-                Text(
-                    text = if (hasCustomMapping) "Edit mapping" else "Map controls",
-                    color = Palette.textPrimary,
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
+                }
             }
         }
     }
@@ -193,6 +188,45 @@ internal fun DeviceCard(
             hasSeededMapping ->
                 MappingBadge("DEFAULT", Palette.accent, Palette.accentSoft, Modifier.align(Alignment.TopEnd))
         }
+    }
+}
+
+// A small button inside a card, with its own focus source separate from the card's so the D-pad can
+// land on it and show that it has. [ink]/[fill] colour it while [active].
+@Composable
+private fun CardAction(text: String, ink: Color, fill: Color, active: Boolean, onClick: () -> Unit) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    val shape = RoundedCornerShape(8.dp)
+    Box(
+        modifier = Modifier
+            .clip(shape)
+            .background(
+                when {
+                    focused -> Palette.focusBg
+                    active -> fill
+                    else -> Palette.surface
+                },
+            )
+            .border(
+                width = if (focused) 2.dp else 1.dp,
+                color = when {
+                    focused -> Palette.focus
+                    active -> ink
+                    else -> Palette.border
+                },
+                shape = shape,
+            )
+            .clickable(interactionSource = interaction, indication = null) { onClick() }
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = text,
+            color = if (active && !focused) ink else Palette.textPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+        )
     }
 }
 
