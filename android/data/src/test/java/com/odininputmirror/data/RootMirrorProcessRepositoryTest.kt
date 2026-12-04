@@ -175,8 +175,6 @@ class RootMirrorProcessRepositoryTest {
 
     @Test
     fun startWritesTheConfigTheDaemonWillRead() {
-        settings.state = settings.state.copy(configGeneration = 3L)
-
         repository.start(
             MirrorStartRequest(
                 source = "/dev/input/event9",
@@ -184,6 +182,7 @@ class RootMirrorProcessRepositoryTest {
                 homeAsBack = true,
                 comboHoldKillApp = false,
                 virtualMouse = true,
+                configGeneration = 3L,
             )
         )
 
@@ -192,6 +191,61 @@ class RootMirrorProcessRepositoryTest {
         assertTrue(config.contains("\"home_as_back\": true"))
         assertTrue(config.contains("\"combo_hold_kill_app\": false"))
         assertTrue(config.contains("\"virtual_mouse\": true"))
+    }
+
+    /**
+     * The flags in a request come from the snapshot the supervisor decided on. A toggle saved while
+     * the launch was in flight has already advanced the stored generation; writing THAT number next
+     * to the old flags had the daemon acknowledge a change it never received, so it was never pushed.
+     */
+    @Test
+    fun startWritesTheRequestsGenerationNotTheLatestStoredOne() {
+        settings.state = settings.state.copy(configGeneration = 8L)
+
+        repository.start(
+            MirrorStartRequest(
+                source = "/dev/input/event9",
+                target = "/dev/input/event2",
+                homeAsBack = false,
+                comboHoldKillApp = false,
+                configGeneration = 7L,
+            )
+        )
+
+        val config = files.configFile.readText()
+        assertTrue(config.contains("\"generation\": 7"))
+        assertFalse(config.contains("\"generation\": 8"))
+    }
+
+    /**
+     * The launch script keeps a daemon already mirroring these nodes. Its heartbeat must survive the
+     * start: the daemon reads a missing heartbeat as its owner telling it to leave.
+     */
+    @Test
+    fun startLeavesTheHeartbeatForTheLaunchScriptToClear() {
+        files.heartbeatFile.writeText("$now\n")
+        files.pidFile.writeText("123\n")
+
+        repository.start(
+            MirrorStartRequest(
+                source = "/dev/input/event9",
+                target = "/dev/input/event2",
+                homeAsBack = false,
+                comboHoldKillApp = false,
+            )
+        )
+
+        assertTrue(files.heartbeatFile.exists())
+        assertTrue(files.pidFile.exists())
+        val command = shell.launchedDaemons.single()
+        val keep = command.indexOf("exit 0")
+        val clear = command.indexOf(
+            "rm -f '${files.pidFile.absolutePath}' '${files.heartbeatFile.absolutePath}'",
+        )
+        val launch = command.indexOf("nice -n -20")
+        assertTrue("the stale files are never cleared: $command", clear >= 0)
+        assertTrue("cleared before the keep-it guard: $command", keep in 0 until clear)
+        assertTrue("cleared after the launch: $command", clear < launch)
     }
 
     @Test

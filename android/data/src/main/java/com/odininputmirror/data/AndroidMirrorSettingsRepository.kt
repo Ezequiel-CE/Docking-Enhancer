@@ -33,15 +33,16 @@ class AndroidMirrorSettingsRepository(context: Context) : MirrorSettingsReposito
         )
     }
 
+    // Records which mirror was started. The live options are deliberately NOT written back here:
+    // they are the user's settings, not part of the start, and the request carries the values read
+    // at the start of the tick — writing them would undo a toggle the user flipped while the launch
+    // was in flight. The daemon picks up any such change through the config generation instead.
     override fun saveStarted(request: MirrorStartRequest, startedAt: Long) {
         prefs.edit()
             .putString(KEY_SOURCE, request.source)
             .putString(KEY_TARGET, request.target)
             .putString(KEY_SOURCE_GUID, request.sourceGuid)
             .putString(KEY_TARGET_GUID, request.targetGuid)
-            .putBoolean(KEY_HOME_AS_BACK, request.homeAsBack)
-            .putBoolean(KEY_COMBO_HOLD_KILL_APP, request.comboHoldKillApp)
-            .putBoolean(KEY_VIRTUAL_MOUSE, request.virtualMouse)
             .putString(KEY_STARTED_HIDE_NODES, request.hideNodes.joinToString("\n"))
             .putBoolean(KEY_EXPECTED_RUNNING, true)
             .putLong(KEY_STARTED_AT, startedAt)

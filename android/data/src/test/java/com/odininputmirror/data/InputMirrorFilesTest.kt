@@ -36,12 +36,12 @@ class InputMirrorFilesTest {
     }
 
     @Test
-    fun prepareProcessFilesDeletesStalePidAndHeartbeat() {
+    fun clearProcessFilesDeletesPidAndHeartbeat() {
         val files = files()
         files.pidFile.writeText("123")
         files.heartbeatFile.writeText("456")
 
-        files.prepareProcessFiles()
+        files.clearProcessFiles()
 
         assertFalse(files.pidFile.exists())
         assertFalse(files.heartbeatFile.exists())

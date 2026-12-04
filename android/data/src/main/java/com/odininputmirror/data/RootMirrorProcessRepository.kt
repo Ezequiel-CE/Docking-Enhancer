@@ -28,14 +28,17 @@ internal class RootMirrorProcessRepository(
 
     override fun start(request: MirrorStartRequest) {
         val binary = files.ensureBinaryInstalled()
-        files.prepareProcessFiles()
 
         // Hand the daemon its config up front so a fresh start and a hot reload read the same
         // document. The command-line flags below stay as the fallback the daemon uses when the file
         // is missing or unreadable — they are what the e2e harness drives it with.
+        //
+        // The generation comes from the request, not from a fresh read of the settings: the flags
+        // below were taken from the snapshot the decision was made on, and pairing them with a newer
+        // generation would have the daemon acknowledge a toggle it never received.
         files.writeConfig(
             configJson(
-                generation = mirrorSettingsRepository.getSettings().configGeneration,
+                generation = request.configGeneration,
                 homeAsBack = request.homeAsBack,
                 comboHoldKillApp = request.comboHoldKillApp,
                 virtualMouse = request.virtualMouse,
@@ -95,6 +98,11 @@ internal class RootMirrorProcessRepository(
             // Give a daemon we just signalled time to restore what it hid and drop its grab, or the
             // replacement races it for the EVIOCGRAB and loses.
             append("i=0; while pidof input_mirror >/dev/null 2>&1 && [ \$i -lt 20 ]; do sleep 0.1; i=\$((i+1)); done; ")
+            // Clear the previous run's pid and heartbeat only now, on the path that really launches.
+            // Doing it in the app, before the guard above, also deleted the heartbeat of the daemon
+            // the guard decides to keep — and that daemon reads a missing heartbeat as its owner
+            // telling it to leave, so the "kept" mirror shut itself down five seconds later.
+            append("rm -f ${files.pidFile.absolutePath.shellQuote()} ${files.heartbeatFile.absolutePath.shellQuote()}; ")
             append(launch)
         }
         if (!shell.launchDaemon(command)) {
