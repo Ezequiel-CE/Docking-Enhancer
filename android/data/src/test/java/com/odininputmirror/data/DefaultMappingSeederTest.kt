@@ -120,6 +120,80 @@ class DefaultMappingSeederTest {
         assertEquals("a user's own mapping triggered a database lookup", 0, databaseReads)
     }
 
+    // -- twins that already speak the handheld's layout -------------------------------------
+
+    @Test
+    fun aTwinCarryingTheInternalPadsBitsIsNotSeeded() {
+        // Measured on the Odin: an 8BitDo's twin carries the Odin pad's exact bits, not the 8BitDo's.
+        val mappings = FakeMappingRepository()
+        var databaseReads = 0
+        val devices = FakeDeviceRepository(twin = { odinFallbackTraits() }) { padTraits }
+        val seeder = DefaultMappingSeeder({ databaseReads++; sequenceOf(eightBitDo) }, devices, mappings)
+
+        seeder.seedIfEmpty(known)
+
+        assertTrue("it seeded a correction the firmware already applied", mappings.saved.isEmpty())
+        assertEquals("it parsed the database for nothing", 0, databaseReads)
+    }
+
+    @Test
+    fun aDefaultSeededEarlierOnSuchATwinIsRemoved() {
+        val mappings = FakeMappingRepository()
+        mappings.saved[known] = ControllerMapping(mappingSlotsSample())
+        mappings.seeded[known] = true
+        val devices = FakeDeviceRepository(twin = { odinFallbackTraits() }) { padTraits }
+
+        DefaultMappingSeeder({ sequenceOf(eightBitDo) }, devices, mappings).seedIfEmpty(known)
+
+        assertTrue("the stale default survived", mappings.saved[known]?.isEmpty ?: true)
+        assertFalse("it is still marked as a default", mappings.seeded[known] == true)
+    }
+
+    @Test
+    fun aUsersOwnMappingOnSuchATwinIsKept() {
+        val mappings = FakeMappingRepository()
+        val users = ControllerMapping(mappingSlotsSample())
+        mappings.saved[known] = users
+        val devices = FakeDeviceRepository(twin = { odinFallbackTraits() }) { padTraits }
+
+        DefaultMappingSeeder({ sequenceOf(eightBitDo) }, devices, mappings).seedIfEmpty(known)
+
+        assertEquals("the user's mapping was touched", users, mappings.saved[known])
+    }
+
+    @Test
+    fun aPadWithoutATwinIsSeededAsBefore() {
+        // A pad the firmware passes through on its own node, or a phone: the database applies.
+        val mappings = FakeMappingRepository()
+        val devices = FakeDeviceRepository(twin = { null }) { padTraits }
+
+        DefaultMappingSeeder({ sequenceOf(eightBitDo) }, devices, mappings).seedIfEmpty(known)
+
+        assertFalse(mappings.saved.isEmpty())
+        assertTrue(mappings.seeded[known] == true)
+    }
+
+    @Test
+    fun aTwinWithItsOwnBitsIsSeededAsBefore() {
+        // A firmware that clones the real pad rather than its own template passes raw codes through.
+        val mappings = FakeMappingRepository()
+        val devices = FakeDeviceRepository(twin = { padTraits }) { padTraits }
+
+        DefaultMappingSeeder({ sequenceOf(eightBitDo) }, devices, mappings).seedIfEmpty(known)
+
+        assertFalse(mappings.saved.isEmpty())
+    }
+
+    @Test
+    fun aTwinThatCannotBeReadDecidesNothing() {
+        val mappings = FakeMappingRepository()
+        val devices = FakeDeviceRepository(twin = { error("shell down") }) { padTraits }
+
+        DefaultMappingSeeder({ sequenceOf(eightBitDo) }, devices, mappings).seedIfEmpty(known)
+
+        assertTrue(mappings.saved.isEmpty())
+    }
+
     private fun mappingSlotsSample() = GameControllerDb(sequenceOf(eightBitDo))
         .entryFor(0x2dc8, 0x3106)!!
         .let { entry ->
@@ -152,8 +226,10 @@ class DefaultMappingSeederTest {
 
     private class FakeDeviceRepository(
         private val target: () -> TargetTraits? = { odinFallbackTraits() },
+        private val twin: () -> TargetTraits? = { null },
         private val traits: () -> TargetTraits?,
     ) : InputDeviceRepository {
+        override fun twinTraits(key: MappingKey): TargetTraits? = twin()
         override fun getConnectedControllers(): List<ControllerDevice> = emptyList()
         override fun targetTraits(): TargetTraits? = target()
         override fun sourceTraits(key: MappingKey): TargetTraits? = traits()

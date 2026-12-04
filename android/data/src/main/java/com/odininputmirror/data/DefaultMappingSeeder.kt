@@ -1,6 +1,7 @@
 package com.odininputmirror.data
 
 import com.odininputmirror.domain.model.MappingKey
+import com.odininputmirror.domain.model.TargetTraits
 import com.odininputmirror.domain.model.mappingSlots
 import com.odininputmirror.domain.repository.InputDeviceRepository
 import com.odininputmirror.domain.repository.MappingRepository
@@ -37,6 +38,12 @@ internal class DefaultMappingSeeder(
     fun seedIfEmpty(key: MappingKey) {
         val existing = runCatching { mappings.get(key) }.getOrNull() ?: return
         if (!existing.isEmpty) {
+            // A default an earlier version seeded on a twin that already speaks the handheld's layout
+            // is a correction applied twice. Only a default goes: the user's own work is never touched.
+            if (runCatching { mappings.isSeeded(key) }.getOrDefault(false) && twinSpeaksTargetLayout(key) == true) {
+                mappings.clear(key)
+                mappings.setSeeded(key, false)
+            }
             return
         }
         // Seeding is attempted on every mirror start, and for a pad with no entry it would otherwise
@@ -55,6 +62,16 @@ internal class DefaultMappingSeeder(
             return
         }
 
+        // No stand-in for the target: a default built on another handheld's pad would be SAVED, and
+        // stay wrong until the user found and fixed it by hand. Nothing is recorded here, so the
+        // next attempt — the next mirror start, or opening the editor — simply tries again.
+        val target = devices.targetTraits() ?: return
+        // Decided before the database is parsed: on a handheld whose twins all speak its layout this
+        // is the answer for every pad, on every start.
+        if (twinSpeaksTargetLayout(key, target) != false) {
+            return
+        }
+
         val entry = GameControllerDb(databaseLines()).entryFor(vendor, product)
         if (entry == null) {
             // The ONLY place a key is recorded as missing: this is the one answer that cannot change
@@ -67,10 +84,6 @@ internal class DefaultMappingSeeder(
         // The REAL pad's capabilities: the entry's indices were assigned against that device, and
         // its /proc entry survives even while its /dev node is hidden.
         val source = devices.sourceTraits(key) ?: return
-        // No stand-in for the target: a default built on another handheld's pad would be SAVED, and
-        // stay wrong until the user found and fixed it by hand. Nothing is recorded here, so the
-        // next attempt — the next mirror start, or opening the editor — simply tries again.
-        val target = devices.targetTraits() ?: return
         val slots = mappingSlots(target)
 
         val mapping = GameControllerDb.toMapping(entry, source.keys, source.axes, slots)
@@ -80,5 +93,28 @@ internal class DefaultMappingSeeder(
             // badge should only ever mean the user made it. The first edit clears the mark.
             mappings.setSeeded(key, true)
         }
+    }
+
+    /**
+     * Whether the pad's firmware twin already delivers the handheld's own layout: true when its
+     * capability bits are exactly the internal pad's, false when it has no twin or they differ, null
+     * when either side cannot be read (and nothing should be decided).
+     *
+     * The database entry describes the REAL pad's raw codes, but the mirror reads the twin. A firmware
+     * that publishes the twin as a copy of its own pad's template (the Odin does: measured with an
+     * 8BitDo, whose twin carries the Odin pad's exact bits and none of the 8BitDo's own) has already
+     * translated the codes, and the default would translate them a second time.
+     *
+     * OPEN QUESTION, see "Open questions" in AGENTS.md: only verified with a pad whose raw codes are
+     * standard already, where the default was identity anyway. Whether such a twin really translates a
+     * pad with non-standard raw codes (Switch Pro, 8BitDo in Switch/D-input mode) is unmeasured.
+     */
+    private fun twinSpeaksTargetLayout(
+        key: MappingKey,
+        knownTarget: TargetTraits? = null,
+    ): Boolean? {
+        val target = knownTarget ?: runCatching { devices.targetTraits() }.getOrNull() ?: return null
+        val twin = runCatching { devices.twinTraits(key) }.getOrElse { return null } ?: return false
+        return twin.keys == target.keys && twin.axes == target.axes
     }
 }

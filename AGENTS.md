@@ -85,6 +85,30 @@
   alternate values or half of it silently vanishes.
 - Bluetooth pads sleep on their own mid-session. A mirror that "stopped working" is usually that.
 
+## Open questions (need hardware this repo's author does not have)
+- **Does a firmware twin translate a pad with non-standard raw codes?** `DefaultMappingSeeder` skips
+  the database default when the twin's KEY/ABS bits equal the internal pad's, on the theory that such
+  a twin is the firmware's own template and already speaks the handheld's layout (applying the
+  database entry, written for the REAL pad's raw codes, would translate twice). Verified only on the
+  Odin with an 8BitDo Ultimate 2C in X-input mode: its twin carries the Odin pad's exact bits and none
+  of the 8BitDo's own, and every control arrived with the Odin's codes — but the 8BitDo's raw codes
+  are standard already, so the default was identity and could not show a double translation. Still
+  unmeasured with a pad whose raw codes are NOT standard (Switch Pro, an 8BitDo in Switch/D-input
+  mode, the DB entries with `x:b2,y:b3`).
+- How to settle it: with the mirror stopped, run `adb shell getevent -lt /dev/input/eventN` on the
+  twin node (the firmware-vendor entry carrying the pad's name in `/proc/bus/input/devices`), press
+  A, B, X, Y, LB, RB, LT, RT, Select, Start, L3, R3, d-pad up/down/left/right, each stick fully right,
+  in that order, and compare each code with what the internal pad sends for the same physical button.
+  Same codes as the internal pad's layout: the rule holds. The pad's raw codes: the twin passes
+  through and the rule must change. A worked capture of the 8BitDo case lives in the author's
+  untracked `.agents/8bitdo-twin-capture.txt`.
+- The alternative considered was "skip when the twin's bits DIFFER from the real pad's". It agrees on
+  the Odin, but it describes the pad rather than the firmware: it misfires when a firmware clones the
+  real pad's bits and still translates its codes, and when a pad's own bits happen to equal the
+  template. Revisit if a measurement contradicts the chosen rule.
+- **Retroid Pocket 6:** the rule assumes its twin's bits equal its built-in pad's (2022:3001). Confirm
+  with a `/proc/bus/input/devices` dump taken with an external pad connected.
+
 ## Known install quirk on Odin
 - Install may fail with `Failed to parse APK file` / `avc ... Permission denied` even when build succeeds.
 - Fallback: `adb install -r android/app/build/outputs/apk/debug/app-debug.apk`, then launch `com.odininputmirror/.MainActivity`.
