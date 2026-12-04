@@ -97,11 +97,85 @@ strand a uinput device and a visible cursor. Turning one **on** needs no such ca
 The acknowledgement closes the loop. Each change advances a generation the daemon echoes in its
 heartbeat, so the app can tell an applied change from one in flight. A config that fails to parse is
 never adopted: the running one survives, and the generation the app is waiting for simply never
-arrives. If the daemon can't be reached at all, the supervisor stops it and the next tick starts a
-fresh one carrying the new options — the restart still exists, as the fallback rather than the
-mechanism.
+arrives. The supervisor bounds that wait per generation:
+
+- It pushes the config up to **3 times**, one per tick.
+- If the echo still has not come, it **restarts the daemon once**. A fresh daemon also gets the
+  options as command-line flags, which it falls back to when the config file is unusable.
+- If even that daemon does not echo the generation, it **holds**: no more pushes or restarts, and one
+  log line. More restarts would only flash the pad visible on every round.
+
+The switch on screen keeps the value the user chose throughout; the app does not flip it back. If
+the fifo cannot be written at all, the supervisor stops the daemon straight away and the next tick
+starts a fresh one. A newer change starts the count over.
 
 The one thing that still restarts the daemon is changing **which devices** are mirrored.
+
+## App ↔ daemon protocol
+
+Everything the app and the daemon exchange, in one place. All files live in the app's `filesDir`;
+the app chooses every path and passes it on the command line, so none of these names is baked into
+the daemon.
+
+**Command line.** `input_mirror SOURCE TARGET [options]`, where `SOURCE` and `TARGET` are
+`/dev/input/eventN` paths. Options:
+
+| Option | Meaning |
+|---|---|
+| `--home-as-back`, `--combo-hold-kill-app`, `--virtual-mouse` | Starting values of the live options. Used until a config is adopted, and as the fallback when it is unusable. |
+| `--nintendo-layout` | The built-in pad is in a Nintendo-layout mode: swap A/B and X/Y on unmapped buttons. Fixed for the daemon's lifetime. |
+| `--hide-node PATH` (repeatable) | A node to unlink while running and recreate on exit. |
+| `--hidden-state-file PATH` | Where the daemon records what it hid (`input_mirror.hidden`), so a crash can be healed. |
+| `--config-file PATH` | The live config (`input_mirror.config.json`). |
+| `--control-fifo PATH` | The command channel (`input_mirror.ctl`). |
+| `--capture-file PATH` | Where capture results are appended (`input_mirror.capture`). |
+| `--pid-file PATH`, `--heartbeat-file PATH` | Liveness files (`input_mirror.pid`, `input_mirror.heartbeat`). |
+
+`input_mirror --heal --hidden-state-file PATH` is a separate mode: it recreates whatever a dead
+daemon left hidden and exits.
+
+**Config file.** JSON, written with temp-file-and-rename:
+
+```json
+{
+  "generation": 7,
+  "home_as_back": true,
+  "combo_hold_kill_app": false,
+  "virtual_mouse": false,
+  "mapping": {
+    "bindings": [[0, 304, 0, 0, 305, 0], [1, 0, 1, 1, 3, 1]]
+  }
+}
+```
+
+`generation` is required; a document without a non-negative one is ignored. A missing boolean keeps
+its running value; a missing `bindings` clears the mapping (see Known limitations). Each binding is
+`[source_kind, source_code, source_dir, target_kind, target_code, target_dir]`, where kind is `0` a
+button, `1` a whole axis and `2` one half of an axis, codes are evdev `KEY_*`/`ABS_*` numbers, and dir
+is `1` or `-1` (ignored for buttons). A row with an unknown kind or an out-of-range code is dropped
+on its own.
+
+**Control fifo.** The app creates it with `Os.mkfifo` and writes one command per line, non-blocking:
+
+| Command | Effect |
+|---|---|
+| `reload` | Re-read the config file. |
+| `capture button` | Stop forwarding and report the next button press (or trigger pull). |
+| `capture stick` | Stop forwarding and report the next two axes moved. |
+| `capture off` | End the capture step and resume forwarding. |
+
+A capture step with no command for 30 s ends on its own, so a crashed wizard cannot leave the pad mute.
+
+**Heartbeat.** Rewritten while the daemon runs. Line 1 is the wall-clock time in milliseconds, which
+the liveness check reads (stale after 5 s). Line 2 is `generation N`, the config the daemon is
+actually running. The pid file holds the daemon's pid; the daemon deletes both on exit, but only if
+they are still its own.
+
+**Capture file.** Append-only, one result per line:
+
+- `button CODE` — a key press.
+- `axis_button CODE SIGN` — an axis pushed past the threshold in a button step (an analog trigger).
+- `stick FIRST SECOND FIRST_SIGN SECOND_SIGN` — the two axes moved in a stick step, in order.
 
 ## Latency
 
@@ -191,4 +265,11 @@ Unit tests cover the pure logic. Everything that only breaks on real hardware �
 lifetimes, SELinux labels, a daemon outliving its app — is covered by an on-device e2e suite driven
 by synthetic controllers, which lives in `.claude/skills/mirror-e2e/`.
 
-There is no CI: every meaningful test needs the handheld attached.
+The C sources also have host tests, in `android/app/src/test/native/`. `run.sh` compiles the daemon
+together with the tests using the host C compiler (`cc`, or `$CC`), with AddressSanitizer and
+UndefinedBehaviorSanitizer, and runs them with no device. They cover the combos, capture, mouse mode,
+config reload, exit cleanup and `--heal`. They need Linux or WSL for the `linux/input.h` headers.
+
+Unit tests, compilation, the host daemon tests and `scripts/check-input-mirror-sync.ps1` can all run
+without a device, so they could run in CI. The tests that matter most for this app, the e2e suite,
+cannot: they need the handheld attached.

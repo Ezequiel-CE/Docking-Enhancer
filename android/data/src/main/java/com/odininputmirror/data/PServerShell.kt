@@ -9,16 +9,15 @@ import kotlin.concurrent.withLock
 /**
  * [MirrorShell] backed by the stock firmware's PServerBinder service — root without su.
  *
- * Two properties of the service shape this implementation (both validated on-device, see the
- * [PServerProbe] spike):
+ * Two properties of the service shape this implementation (both validated on-device):
  *  - It cannot service overlapping transacts, so every call is serialized behind [lock].
  *  - It returns only the FIRST line of a command's stdout and no exit code. [exec] therefore
  *    discards the reply, and [read] stages the command's full output through a world-readable
  *    file that the app reads back.
  *
- * Note for daemon launches: pass a plain backgrounded command to [exec] (`... &`). Do NOT wrap it
- * in `setsid` — input_mirror handles SIGHUP and a setsid session leader gets SIGHUP'd into a clean
- * exit. A plain background child survives the transact return.
+ * Daemon launches go through [launchDaemon], never through [exec] with a trailing `&`: a directly
+ * backgrounded child is SIGHUP'd when the transact returns, and so is a `setsid` session leader.
+ * input_mirror exits cleanly on SIGHUP, so both look like a daemon that never started.
  */
 internal class PServerShell(
     private val filesDir: File,
@@ -63,7 +62,7 @@ internal class PServerShell(
         // Run the daemon in the FOREGROUND inside a script, then background the whole `sh`. A direct
         // `bin &` gets SIGHUP'd when the transact returns (input_mirror catches SIGHUP → exits); an
         // intermediate live `sh` keeps it alive. Do NOT use setsid — a session leader also gets
-        // SIGHUP'd. Validated on-device (PServerProbe plain-script strategy).
+        // SIGHUP'd. Validated on-device.
         // Write to a temp file and atomically rename over the real script. A plain writeText would
         // truncate/rewrite the SAME inode a still-starting `sh` from a previous launch may be
         // mid-reading (sh reads its script incrementally) — the rename gives the new launch a fresh

@@ -34,7 +34,7 @@ internal interface MirrorShell {
      * because the PServer backend cannot just append `&` — a directly backgrounded child receives
      * SIGHUP when the transact returns and input_mirror handles SIGHUP by exiting. The daemon must
      * run in the foreground under a live intermediate `sh` that is itself backgrounded (validated
-     * on-device via PServerProbe). The daemon is expected to write its own pid/heartbeat files.
+     * on-device). The daemon is expected to write its own pid/heartbeat files.
      *
      * Returns true when the launch was delivered (same delivery-only semantics as [exec]: whether
      * the daemon then stayed alive is tracked separately via its pid/heartbeat files).

@@ -246,8 +246,9 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         }
     }
 
-    // Option toggles only persist the setting; if the mirror is running with different flags the
-    // supervisor notices (started* snapshot vs current settings) and restarts it automatically.
+    // Option toggles only persist the setting and advance its config generation. The supervisor
+    // pushes the new options to the running daemon over the control fifo and waits for the daemon to
+    // echo that generation; it restarts the daemon only if the echo never comes (LiveSettingsWatch).
     fun toggleHomeAsBack(nextValue: Boolean) {
         val current = _state.value
         if (current.busy) return

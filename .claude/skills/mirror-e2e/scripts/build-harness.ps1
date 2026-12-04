@@ -13,9 +13,13 @@ $Output = Join-Path $OutDir "vgamepad"
 $Runner = Join-Path $SkillRoot "scripts/e2e.sh"
 $Latency = Join-Path $SkillRoot "scripts/latency.sh"
 
+# The NDK: ANDROID_NDK_HOME when set, otherwise the newest one Android Studio installed. Compared as
+# versions, not strings, so 100.x would still beat 99.x.
 if (-not $env:ANDROID_NDK_HOME) {
     $Candidate = Get-ChildItem "$env:LOCALAPPDATA\Android\Sdk\ndk" -Directory -ErrorAction SilentlyContinue |
-        Sort-Object Name -Descending | Select-Object -First 1
+        Where-Object { $_.Name -as [version] } |
+        Sort-Object { [version]$_.Name } -Descending |
+        Select-Object -First 1
     if ($null -eq $Candidate) {
         throw "ANDROID_NDK_HOME is not set and no NDK was found under $env:LOCALAPPDATA\Android\Sdk\ndk"
     }
@@ -34,9 +38,28 @@ if ($LASTEXITCODE -ne 0) {
     throw "vgamepad build failed with exit code $LASTEXITCODE"
 }
 
-adb push $Output /data/local/tmp/vgamepad | Out-Null
-adb push $Runner /data/local/tmp/e2e.sh | Out-Null
-adb push $Latency /data/local/tmp/latency.sh | Out-Null
-adb shell chmod 755 /data/local/tmp/vgamepad /data/local/tmp/e2e.sh /data/local/tmp/latency.sh
+# adb reports progress on stderr even when it succeeds. With $ErrorActionPreference = "Stop",
+# Windows PowerShell 5.1 turns that stderr into a terminating error whenever it is captured (any
+# host but a plain console), so the first push "failed" and the rest never ran. Judge adb by its
+# exit code instead, and show its output only when it really failed.
+function Invoke-Adb {
+    param([Parameter(ValueFromRemainingArguments = $true)][string[]]$AdbArgs)
+    $Previous = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $Out = & adb @AdbArgs 2>&1
+    } finally {
+        $ErrorActionPreference = $Previous
+    }
+    if ($LASTEXITCODE -ne 0) {
+        $Out | ForEach-Object { Write-Host $_ }
+        throw "adb $($AdbArgs -join ' ') failed with exit code $LASTEXITCODE"
+    }
+}
+
+Invoke-Adb push $Output /data/local/tmp/vgamepad
+Invoke-Adb push $Runner /data/local/tmp/e2e.sh
+Invoke-Adb push $Latency /data/local/tmp/latency.sh
+Invoke-Adb shell chmod 755 /data/local/tmp/vgamepad /data/local/tmp/e2e.sh /data/local/tmp/latency.sh
 
 Write-Host "Harness ready on device: /data/local/tmp/{vgamepad,e2e.sh,latency.sh}"

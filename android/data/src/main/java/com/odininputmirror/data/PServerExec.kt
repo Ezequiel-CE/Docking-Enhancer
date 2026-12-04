@@ -36,10 +36,10 @@ internal interface PServerTransactor {
  *   binder.transact(0, data{ writeStringArray([cmd, "1"]) }, reply, 0)
  *   reply.createByteArray() -> stdout as UTF text
  *
- * NOTE: PULSE only ever runs *short, fire-and-forget* commands (sysfs writes + `cat` reads).
- * Whether this service can (a) open /dev/input & /dev/uinput and (b) keep a backgrounded daemon
- * alive after transact returns is exactly what [PServerProbe] exists to answer. Do not wire this
- * into the real mirror start path until the probe confirms both on-device.
+ * PULSE only ever runs short, fire-and-forget commands (sysfs writes + `cat` reads). This app also
+ * relies on the service being able to open /dev/input and /dev/uinput and to keep a backgrounded
+ * daemon alive after the transact returns; both were confirmed on-device before the mirror was wired
+ * to it, and the e2e suite in `.claude/skills/mirror-e2e/` keeps checking them.
  */
 @SuppressLint("DiscouragedPrivateApi", "PrivateApi")
 internal class PServerExec : PServerTransactor {

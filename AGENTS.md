@@ -13,13 +13,15 @@
 - `:data` — Android/process impl (`InputMirrorGraph`, repositories, `MirrorShell` → `PServerShell` over PServerBinder, `PServerExec`).
 - `:domain` — pure Kotlin use cases + interfaces + models.
 - Dependency direction is `app -> data -> domain`.
-- `MirrorViewModel` (in `:app` `ui`) wraps `InputMirrorGraph`, exposes a `MirrorUiState` StateFlow, and runs the 2s/6s status poll. `MirrorScreen` renders it.
+- `MirrorViewModel` (in `:app` `ui`) wraps `InputMirrorGraph` and exposes a `MirrorUiState` StateFlow. It does not poll: it observes `MirrorStateStore`, which the supervisor fills on every tick (2.5 s while active, 6 s while waiting for a device, 8 s when idle). `MirrorScreen` renders it.
 
 ## Commands (source of truth: Gradle files)
 - Build debug APK (from repo root): `.\android\gradlew.bat -p .\android :app:assembleDebug`
 - Install: `adb install -r .\android\app\build\outputs\apk\debug\app-debug.apk`
-- Unit tests: from `android/`, run `./gradlew :domain:test :data:testDebugUnitTest`. `:domain` is a
-  plain JVM module, so its task is `test` — `:domain:testDebugUnitTest` does not exist.
+- Unit tests: from `android/`, run `./gradlew :domain:test :data:testDebugUnitTest :app:testDebugUnitTest`.
+  `:domain` is a plain JVM module, so its task is `test` — `:domain:testDebugUnitTest` does not exist.
+- Daemon host tests (Linux/WSL, no NDK, no device): `sh android/app/src/test/native/run.sh`.
+- Check the committed binary matches its sources: `powershell -File scripts/check-input-mirror-sync.ps1`.
 - Compile without packaging (fastest sanity check): `./gradlew :app:compileDebugKotlin`
 - Build native mirror binary: `powershell -ExecutionPolicy Bypass -File scripts/build-input-mirror.ps1`
 - Release APK: `./gradlew :app:assembleRelease`. Left UNSIGNED unless `android/keystore.properties`
@@ -28,6 +30,7 @@
 ## Bringing the project up
 - Needs JDK 17, Android SDK (compileSdk 35), and an NDK for the native binary. Build scripts read
   `ANDROID_NDK_HOME` and otherwise fall back to the newest NDK under `%LOCALAPPDATA%\Android\Sdk\ndk`.
+  Both use the NDK's `windows-x86_64` toolchain, so they run on Windows only.
 - Needs a physical handheld exposing `PServerBinder`. **There is no emulator path**: no such service,
   no internal controller node to write into, and no external pad to grab.
 - `FORCE_DOCK_MODE_FOR_DEV` in `android/app/build.gradle` makes a debug build behave as if docked, so
@@ -50,7 +53,7 @@
 - Event node paths are unstable across reconnects/reboots; device resolution matches by GUID first, then path (`findSavedControllerDevice`).
 - Start/stop/restart is decided every tick by `ResolveAutoMirrorDecisionUseCase`, driven from the foreground service `InputMirrorSupervisorService`; it only acts while `autoMirrorEnabled` is true and the device is docked.
 - Liveness is heartbeat/pid based in data layer (`RootMirrorProcessRepository` + process files), not just a simple process-name check.
-- Toggling the UI switches (`homeAsBack`, `comboHoldKillApp`, `virtualMouse`) must only persist settings; the mirror starts/stops via the supervisor and `startMirror`/`stopMirror`. If the mirror is running with different flags, the supervisor detects it (persisted `started*` snapshot vs current settings) and restarts it automatically.
+- Toggling the UI switches (`homeAsBack`, `comboHoldKillApp`, `virtualMouse`) or editing a mapping must only persist settings and advance `configGeneration`; the mirror starts/stops via the supervisor and `startMirror`/`stopMirror`. The supervisor pushes the new config to the running daemon (config file + `reload` on the control fifo) and waits for the daemon to echo the generation in its heartbeat. `LiveSettingsWatch` bounds that: 3 pushes, then one restart, then it holds. Only a change of source/target devices or hidden nodes restarts the daemon directly. The protocol is in `docs/TECHNICAL.md` ("App ↔ daemon protocol").
 
 ## Testing
 - Unit tests cover the pure logic: use cases, device resolution, settings, process/file handling.
@@ -60,8 +63,8 @@
   `.\.claude\skills\mirror-e2e\scripts\build-harness.ps1` then `adb shell sh /data/local/tmp/e2e.sh`.
 - The suite drives synthetic uinput controllers, so no physical pad is needed and runs are
   reproducible. It force-stops the app first; relaunch the app afterwards.
-- **No CI is possible** for any of that: every meaningful test needs the handheld attached. Unit
-  tests and compilation are all a machine without a device can verify.
+- The e2e suite cannot run in CI: it needs the handheld attached. Unit tests, compilation, the
+  daemon host tests and the binary sync check need no device, so those could.
 - A change to the daemon or the hide/restore paths is not done until the e2e suite passes on-device.
   Compiling is not evidence — these are failure paths, and they only fail on hardware.
 
