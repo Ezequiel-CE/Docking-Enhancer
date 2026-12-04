@@ -156,12 +156,12 @@ static int create_touch_device(void) {
     setup.id.vendor = 0x2323;
     setup.id.product = 0x0002;
     setup.id.version = 1;
-    // A real name is required or Android/the firmware ignores the device (the touch never registers
-    // and the cursor won't hide). Because a named device unavoidably pops a "<name> connected" toast,
-    // the name is chosen so that toast reads as an intentional mirror-activation message. The device
-    // is created once per mirror start and kept for the whole session, so the toast shows once on
-    // start (not on every mouse-mode toggle).
-    snprintf(setup.name, sizeof(setup.name), "Docking Enhancer Mirror");
+    // A real name is required or Android ignores the device (the touch never registers and the
+    // cursor won't hide). The firmware's mapping service (com.odin.mapping) adopts every new input
+    // device it does not recognise and pops a "<name> connected" toast for it, except for a fixed
+    // list of exact names it skips. This is one of them, so the device stays a plain touchscreen to
+    // Android and the firmware says nothing; the app announces the mirror itself.
+    snprintf(setup.name, sizeof(setup.name), "Wireless Controller Touchpad");
 
     if (ioctl(fd, UI_DEV_SETUP, &setup) < 0 || ioctl(fd, UI_DEV_CREATE) < 0) {
         close(fd);

@@ -4,8 +4,9 @@ package com.odininputmirror
  * Decides when the supervisor tells the user the mirror went on or off.
  *
  * The ongoing notification's text did change on every start, but that notification lives on a
- * low-importance channel and an update to it never alerts. The firmware's own "connected" toast for
- * the daemon's virtual devices only shows some of the time. This gate drives a separate notice and
+ * low-importance channel and an update to it never alerts, and the firmware's "connected" toast for
+ * the daemon's touch helper (since silenced, see mouse.c) only showed some of the time. This gate
+ * drives a separate notice and
  * keeps it truthful and quiet:
  *
  * - Only a launch this supervisor made can announce "on". A daemon found already running (the app

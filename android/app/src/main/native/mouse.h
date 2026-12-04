@@ -65,9 +65,10 @@ void mouse_bind_source_axes(struct mouse_state *m, int source_fd);
 /**
  * Create the touch helper that hides the cursor on the way out.
  *
- * Created on every mirror start regardless of the setting: its unavoidable "connected" toast doubles
- * as the mirror-activation notice, and creating it once per session keeps that toast from repeating
- * on every mouse-mode toggle. Returns 0, or -1 if it could not be created.
+ * Created on every mirror start regardless of the setting, since mouse mode can be switched on live,
+ * and kept for the whole session so it is fully enumerated by the time it is needed. Its name is one
+ * the firmware's mapping service skips, so it raises no "connected" toast. Returns 0, or -1 if it
+ * could not be created.
  */
 int mouse_create_touch_device(struct mouse_state *m);
 

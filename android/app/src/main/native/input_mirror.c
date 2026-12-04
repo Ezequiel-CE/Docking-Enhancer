@@ -833,9 +833,8 @@ int main(int argc, char **argv) {
     s.control_fd = open_control_fifo(control_fifo_path);
 
     // Create the touch helper on every mirror start, regardless of the virtual-mouse setting: it is
-    // what hides the cursor on mouse-mode exit when enabled, and its unavoidable "connected" toast
-    // ("Docking Enhancer Mirror connected") doubles as a consistent mirror-activation notification on
-    // each start. Created once and kept for the whole session so the toast doesn't repeat per toggle.
+    // what hides the cursor on mouse-mode exit when enabled, and mouse mode can be switched on live.
+    // Created once and kept for the whole session, so it has long been enumerated when it is needed.
     mouse_create_touch_device(&s.mouse);
 
     if (ioctl(s.source_fd, EVIOCGRAB, 1) < 0) {
