@@ -55,6 +55,9 @@ internal class PServerExec : PServerTransactor {
     @Volatile
     private var respondsToTransactions: Boolean? = null
 
+    private val probeLock = Any()
+    private val transactLock = Any()
+
     /*
      * Registered is not the same as working. The AYN Odin 2 Mini publishes PServerBinder — the
      * handle resolves and `isBinderAlive` is true — but every transaction against it throws
@@ -69,8 +72,15 @@ internal class PServerExec : PServerTransactor {
                 return false
             }
             respondsToTransactions?.let { return it }
-            // Cheapest command there is; only whether the transaction lands matters.
-            return executeAsRoot("true").isSuccess.also { respondsToTransactions = it }
+            // One probe at a time. On a cold start the supervisor and the screen both ask at once;
+            // two probes meant two overlapping transactions, which this service cannot serve, and a
+            // probe that failed only because of the other one cached "unsupported" on a device that
+            // works. The second caller waits here and takes the first one's answer.
+            synchronized(probeLock) {
+                respondsToTransactions?.let { return it }
+                // Cheapest command there is; only whether the transaction lands matters.
+                return executeAsRoot("true").isSuccess.also { respondsToTransactions = it }
+            }
         }
 
     /** True when the service exists but refuses to answer — the Odin 2 Mini case. */
@@ -94,7 +104,13 @@ internal class PServerExec : PServerTransactor {
     }.getOrNull()
 
     /** Runs [command] through PServer as root and returns its stdout, or a failure. */
-    override fun executeAsRoot(command: String): Result<String?> {
+    // Serialized here, not only in [PServerShell]: the availability probe above calls this directly,
+    // outside the shell's lock, and the service cannot serve overlapping transactions from anyone.
+    override fun executeAsRoot(command: String): Result<String?> = synchronized(transactLock) {
+        executeLocked(command)
+    }
+
+    private fun executeLocked(command: String): Result<String?> {
         val target = binder() ?: return Result.failure(IllegalStateException("$SERVICE_NAME not available"))
 
         val data = Parcel.obtain()
