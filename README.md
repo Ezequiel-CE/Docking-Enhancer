@@ -32,6 +32,13 @@ It runs without root, using a privileged service the stock firmware already ship
 ## Features
 
 - **Automatic** — starts on its own while docked, and survives reboots
+- **Fast start** — reacts to the dock and to a controller connecting the moment they happen, instead
+  of waiting for the next status check
+- **On/off notices** — a short "Docking Enhancer activated" / "deactivated" toast whenever the mirror
+  starts or stops, and the firmware's own "controller connected" pop-up is silenced
+- **Favorite controller** — pin one pad with ★ Favorite and it is the only one ever mirrored; while
+  it is away the mirror waits for it instead of grabbing another. Pads are told apart by their real
+  MAC/serial (or USB port), so two of the same model no longer look like one
 - **Hides the external pad** while mirroring, so games see one controller instead of a phantom player 2
 - **Per-controller button mapping** — press a control to bind it; triggers and stick halves can fill
   button slots, and untouched controls keep working. Pads the bundled
@@ -40,6 +47,8 @@ It runs without root, using a privileged service the stock firmware already ship
 - **Home as Back**, and **Select + Start** (3s) to close the current app
 - **Nintendo layout aware** — swaps A/B and X/Y when targeting the Odin's Nintendo profile
 - **Gamepad-navigable UI** — set it up without touching the screen
+- **Settings & diagnostics** — the ⚙ gear shows whether the status notification is allowed and
+  exports a troubleshooting report (see [Reporting a problem](#reporting-a-problem))
 - **~0.04 ms of added latency** — a fraction of one 60Hz frame ([measured](docs/TECHNICAL.md#latency))
 
 ## Install
@@ -62,11 +71,45 @@ That's the whole setup, and you only do it once.
 | **AYN Odin 2 Mini** | Not supported — [ships the service but it doesn't respond](docs/TECHNICAL.md#the-odin-2-mini) |
 | Other handhelds with `PServerBinder` | Likely work, untested |
 
-To add a handheld, add one line to [`HandheldProfiles.kt`](android/data/src/main/java/com/odininputmirror/data/HandheldProfiles.kt) with the vendor and product ids `/proc/bus/input/devices` shows for its built-in pad and for a republished external pad. An unlisted handheld that republishes pads the same way is detected without an entry while an external pad is connected.
+### Adding a handheld
+
+Every supported handheld is one line in the profile table in
+[`HandheldProfiles.kt`](android/data/src/main/java/com/odininputmirror/data/HandheldProfiles.kt),
+built only from what `/proc/bus/input/devices` shows with an external pad connected:
+
+```kotlin
+HandheldProfile("Retroid Pocket 5", vendorId = 0x2022, builtInPadProductIds = setOf(0x3002), twinProductIds = setOf(0x3001)),
+```
+
+| Field | What to put there |
+| --- | --- |
+| `vendorId` | The vendor id of the built-in pad. The firmware republishes every external pad under it (the "twin") |
+| `builtInPadProductIds` | The built-in pad's product id(s), one per mode if it has modes |
+| `twinProductIds` | Optional: the product id the firmware gives a republished external pad |
+| `nintendoLayoutProductIds` | Optional: the built-in pad's id(s) in a Nintendo-layout mode, so A/B and X/Y get swapped |
+
+An unlisted handheld that republishes pads the same way is still detected without an entry: the app
+infers its vendor the first time an external pad is connected, and remembers it afterwards.
 
 Support is decided at runtime by whether the firmware's service actually answers — not by a model
 list — so any handheld with a working one has a good chance. Devices without it are told so instead
 of silently doing nothing.
+
+## Reporting a problem
+
+Controller not detected, mirror not starting, buttons wrong? A diagnostics report is what makes it
+fixable:
+
+1. Reproduce the problem once (dock, connect the pad, press the buttons that misbehave).
+2. Open the app, tap the **⚙ gear** next to the mirror heading, and go to **Diagnostics**.
+3. Tap **Share report** to send it straight from the share sheet, or **Save to Downloads** to get a
+   text file in `Downloads/DockingEnhancer/` (Android 10+) that you can copy over USB.
+4. [Open an issue](../../issues/new) describing what you did and what happened, and attach the file.
+
+The report includes the app version, the device model, every input device Android and the kernel
+see, which controllers the app picked, the mirror's own output and the app's recent history.
+Bluetooth addresses are masked. **Clear logs** starts the history fresh, which helps when you want a
+report that only covers the problem.
 
 ## How it works
 
