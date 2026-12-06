@@ -58,6 +58,7 @@ path.
 | T14 twinned meanwhile | A pad listed twice after the mirror stops: the firmware twinned it while it was hidden, and the daemon brought its real node back next to the twin. |
 | T15 Nintendo layout | The face-button swap ignoring the app's `--nintendo-layout`, so a handheld whose Nintendo mode the daemon does not know by id gets A and B the wrong way round. |
 | T16 hide vendor | The daemon still trusting a fixed list of handheld vendors, so a new handheld's twins are never hidden — or hiding the built-in pad itself, which carries that same vendor. |
+| T17 axis rescale | A pad read from its raw HID node (0..255 axes) reaching the target unscaled: buttons work, sticks and triggers look dead. |
 
 ## Measuring what the mirror costs
 

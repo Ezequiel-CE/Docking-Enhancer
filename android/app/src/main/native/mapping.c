@@ -35,7 +35,9 @@ void mapping_load(struct mapping_table *table, const struct binding *entries, in
     if (count > MAX_BINDINGS) {
         count = MAX_BINDINGS;
     }
-    memcpy(table->entries, entries, (size_t)count * sizeof(struct binding));
+    if (count > 0) {
+        memcpy(table->entries, entries, (size_t)count * sizeof(struct binding));
+    }
     table->count = count;
     // Deliberately cleared rather than carried over: the new table's row 3 has nothing to do with the
     // old one's, so keeping the drives would leave a target held by a binding that no longer exists.
@@ -122,40 +124,63 @@ static int combined_axis_value(const struct mapping_table *table,
     return r->rest - (int)(-net * (float)(r->rest - r->minimum) + 0.5f);
 }
 
-// Whole axis onto whole axis: rescale between two controllers that disagree about their ranges (a
-// trigger reporting 0..255 into one expecting -32767..32767, say). Worked in "distance from the
-// source's minimum" so the arithmetic holds for a trigger resting at its minimum as well as a stick
-// resting in the middle; flipping is then simply measuring that distance from the other end.
-static int rescale_axis(const struct binding *b,
-                        const struct axis_range *source,
-                        const struct axis_range *target,
-                        int value) {
-    const struct axis_range *from = &source[b->source_code];
-    const struct axis_range *to = &target[b->target_code];
-
+int mapping_scale_axis(const struct axis_range *from, const struct axis_range *to, int value, int flip) {
     // Without a usable range on both sides there is nothing to scale against. Forwarding the raw
-    // value under the new code is the honest fallback: the control reaches the right place, just
-    // without the correction we could not compute.
+    // value is the honest fallback: the control reaches the right place, just without the
+    // correction we could not compute.
     if (!from->present || !to->present) {
         return value;
     }
-    long source_span = (long)from->maximum - (long)from->minimum;
-    long target_span = (long)to->maximum - (long)to->minimum;
+    long long source_span = (long long)from->maximum - (long long)from->minimum;
+    long long target_span = (long long)to->maximum - (long long)to->minimum;
     if (source_span <= 0 || target_span <= 0) {
         return value;
     }
 
-    long travelled = (long)value - (long)from->minimum;
+    // Worked in "distance from the source's minimum" so the arithmetic holds for a trigger resting at
+    // its minimum as well as a stick resting in the middle; flipping is then simply measuring that
+    // distance from the other end.
+    long long travelled = (long long)value - (long long)from->minimum;
     if (travelled < 0) {
         travelled = 0;
     }
     if (travelled > source_span) {
         travelled = source_span;
     }
-    if (b->source_dir * b->target_dir < 0) {
+    if (flip) {
         travelled = source_span - travelled;
     }
-    return (int)((long)to->minimum + (travelled * target_span) / source_span);
+    return (int)((long long)to->minimum + (travelled * target_span) / source_span);
+}
+
+// Whole axis onto whole axis: rescale between two controllers that disagree about their ranges (a
+// trigger reporting 0..255 into one expecting -32767..32767, say), orientation applied.
+static int rescale_axis(const struct binding *b,
+                        const struct axis_range *source,
+                        const struct axis_range *target,
+                        int value) {
+    return mapping_scale_axis(&source[b->source_code], &target[b->target_code], value,
+                              b->source_dir * b->target_dir < 0);
+}
+
+/*
+ * An event no binding claims: same control, same code, but an axis is moved into the target's units.
+ *
+ * Copying the raw value used to be enough because the source was nearly always the firmware's own
+ * republished copy of the pad, which already speaks the internal controller's ranges. A pad the
+ * firmware does not republish is read from its real HID node instead, and that one reports whatever
+ * the vendor chose — 0..255 sticks, say, into a target expecting -32768..32767. Written raw, full
+ * deflection landed under 1% of the target's travel: the buttons worked and the sticks and triggers
+ * looked dead. When both ranges agree this is an exact identity, so the republished case is untouched.
+ */
+static void forward_unbound(const struct axis_range *source,
+                            const struct axis_range *target,
+                            const struct input_event *in,
+                            struct input_event *out) {
+    *out = *in;
+    if (in->type == EV_ABS && in->code < ABS_CNT) {
+        out->value = mapping_scale_axis(&source[in->code], &target[in->code], in->value, 0);
+    }
 }
 
 // Resolve one binding. Returns how many events it produced (0 or 1). `out` has room for at least one.
@@ -227,7 +252,7 @@ int mapping_apply(struct mapping_table *table,
         return 0;
     }
     if (table->count == 0 || (in->type != EV_KEY && in->type != EV_ABS)) {
-        out[0] = *in;
+        forward_unbound(source, target, in, &out[0]);
         return 1;
     }
 
@@ -244,7 +269,7 @@ int mapping_apply(struct mapping_table *table,
     // Untouched is the default on purpose: it is what makes a control the user skipped in the wizard
     // go on working exactly as it did, instead of going dead because nobody named it.
     if (!matched) {
-        out[0] = *in;
+        forward_unbound(source, target, in, &out[0]);
         return 1;
     }
     if (bound != NULL) {

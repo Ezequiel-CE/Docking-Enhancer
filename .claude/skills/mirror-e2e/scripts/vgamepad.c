@@ -10,6 +10,7 @@
  *
  * Usage:
  *   vgamepad --path-file PATH [--name NAME] [--vendor HEX] [--product HEX] [--plain]
+ *            [--abs-range MIN:MAX]
  *
  * Creates the device, writes its /dev/input/eventN path to --path-file (so a test can wait for the
  * file rather than guess a delay), then executes one command per line of stdin:
@@ -20,6 +21,10 @@
  *   burst <n>              n frames of ABS_X wiggle — exercises multi-event batched reads
  *   sleep <ms>             pause
  *   quit                   destroy the device and exit (EOF does the same)
+ *
+ * --abs-range sets every axis's travel (default -32768:32767). A pad the firmware does not republish
+ * is read from its raw HID node, whose ranges are the vendor's (0..255 is common), so the suite needs
+ * a source that disagrees with the target to prove the daemon rescales rather than copies.
  *
  * The default vendor is the Odin quirk id (0x2020) because that is what the mirror's hide path
  * requires: hide_node refuses to unlink anything else. Pass --vendor to test that refusal.
@@ -93,7 +98,7 @@ static int resolve_event_path(int fd, char *out, size_t out_len) {
     return found;
 }
 
-static int create_device(const char *name, int vendor, int product, int plain) {
+static int create_device(const char *name, int vendor, int product, int plain, int abs_min, int abs_max) {
     int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
     if (fd < 0) {
         perror("vgamepad: open /dev/uinput");
@@ -143,9 +148,9 @@ static int create_device(const char *name, int vendor, int product, int plain) {
         for (size_t i = 0; i < sizeof(AXES) / sizeof(AXES[0]); i++) {
             memset(&abs, 0, sizeof(abs));
             abs.code = (unsigned short)AXES[i];
-            abs.absinfo.minimum = -32768;
-            abs.absinfo.maximum = 32767;
-            abs.absinfo.value = 0;
+            abs.absinfo.minimum = abs_min;
+            abs.absinfo.maximum = abs_max;
+            abs.absinfo.value = abs_min + (abs_max - abs_min) / 2;
             if (ioctl(fd, UI_ABS_SETUP, &abs) < 0) {
                 perror("vgamepad: UI_ABS_SETUP");
                 close(fd);
@@ -288,6 +293,8 @@ int main(int argc, char **argv) {
     int vendor = ODIN_VENDOR_ID;
     int product = 0x0111;
     int plain = 0;
+    int abs_min = -32768;
+    int abs_max = 32767;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--plain") == 0) {
@@ -300,13 +307,18 @@ int main(int argc, char **argv) {
             vendor = (int)strtol(argv[++i], NULL, 0);
         } else if (strcmp(argv[i], "--product") == 0 && i + 1 < argc) {
             product = (int)strtol(argv[++i], NULL, 0);
+        } else if (strcmp(argv[i], "--abs-range") == 0 && i + 1 < argc) {
+            if (sscanf(argv[++i], "%d:%d", &abs_min, &abs_max) != 2 || abs_max <= abs_min) {
+                fprintf(stderr, "vgamepad: bad --abs-range %s (want MIN:MAX)\n", argv[i]);
+                return 1;
+            }
         } else {
             fprintf(stderr, "vgamepad: unknown argument %s\n", argv[i]);
             return 1;
         }
     }
 
-    int fd = create_device(name, vendor, product, plain);
+    int fd = create_device(name, vendor, product, plain, abs_min, abs_max);
     if (fd < 0) {
         return 1;
     }

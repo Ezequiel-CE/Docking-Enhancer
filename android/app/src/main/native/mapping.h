@@ -51,7 +51,9 @@ void mapping_load(struct mapping_table *table, const struct binding *entries, in
  * Resolve one event from the source controller into what the target should be told.
  *
  * Writes up to `max_out` events into `out` and returns how many. An event no binding names is copied
- * through unchanged (returns 1) — that is what makes an unmapped control keep working. A bound event
+ * through under its own code (returns 1) — that is what makes an unmapped control keep working. An
+ * axis among those is still rescaled from the source's range to the target's, which is an identity
+ * when the two agree. A bound event
  * that changes nothing returns 0: an analog source sends a stream of values, and a button target only
  * wants the two transitions in it.
  *
@@ -66,5 +68,11 @@ int mapping_apply(struct mapping_table *table,
                   struct input_event *out,
                   int max_out,
                   int *bound);
+
+/**
+ * Move `value` from `from`'s range onto `to`'s, end to end, optionally flipped. Returns `value`
+ * unchanged when either side has no usable range, and exactly `value` when the two ranges are equal.
+ */
+int mapping_scale_axis(const struct axis_range *from, const struct axis_range *to, int value, int flip);
 
 #endif  // MAPPING_H

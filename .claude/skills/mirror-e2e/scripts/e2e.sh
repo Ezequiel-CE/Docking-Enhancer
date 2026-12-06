@@ -801,6 +801,41 @@ fi
 exec 8>&-
 exec 9>&-
 rm -f $TMP/pt.path $TMP/pd.path $PTFIFO $PDFIFO
+# --- T17: an unbound axis is rescaled into the target's range --------------------------------------
+# A pad the firmware does not republish is read from its raw HID node, which reports the vendor's
+# ranges (0..255 here) rather than the internal controller's. Copied raw, full deflection lands under
+# 1% of the target's travel and the sticks and triggers look dead while every button works.
+
+echo ""
+echo "=== T17: un eje sin mapeo se reescala al rango del target ==="
+
+NARROWFIFO=$TMP/narrow.fifo
+mkfifo $NARROWFIFO
+$VPAD --name "E2E Narrow Pad" --vendor 0x2020 --product 0x0111 --abs-range 0:255 \
+    --path-file $TMP/narrow.path < $NARROWFIFO &
+exec 5> $NARROWFIFO
+wait_for_file $TMP/narrow.path
+NARROW=$(cat $TMP/narrow.path)
+
+if [ -z "$NARROW" ]; then
+    bad "se creo el pad de rango 0..255"
+else
+    start_mirror "$NARROW" "$DST" --heartbeat-file $HEART
+    getevent -l "$DST" > $TMP/t13.out 2>&1 &
+    T17=$!
+    sleep 0.4
+    # Ends of travel, not the middle: those are what a raw copy gets wrong by two orders of magnitude.
+    echo "abs 0 255" >&5; echo "syn" >&5
+    echo "abs 0 0" >&5; echo "syn" >&5
+    sleep 0.5
+    kill $T17 2>/dev/null
+    # getevent -l prints the value as 8 hex digits: 32767 and -32768.
+    expect_contains $TMP/t13.out "ABS_X.*00007fff" "el tope de 0..255 llega como el tope del target"
+    expect_contains $TMP/t13.out "ABS_X.*ffff8000" "el minimo de 0..255 llega como el minimo del target"
+    stop_mirror
+fi
+exec 5>&-
+rm -f $NARROWFIFO $TMP/narrow.path $TMP/t13.out
 
 # --- teardown ------------------------------------------------------------------------------------
 

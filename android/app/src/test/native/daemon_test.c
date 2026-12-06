@@ -234,6 +234,58 @@ static void heal_restores_only_evdev_nodes(void) {
     CHECK(!is_restorable_input_node("/dev/input/event1/../../x", 13));
 }
 
+// A pad read from its raw HID node reports the vendor's ranges. Copied raw into the internal pad,
+// full deflection landed under 1% of its travel: buttons worked, sticks and triggers looked dead.
+static void unbound_axes_are_rescaled_to_the_target(void) {
+    struct axis_range src[ABS_CNT];
+    struct axis_range tgt[ABS_CNT];
+    memset(src, 0, sizeof(src));
+    memset(tgt, 0, sizeof(tgt));
+    src[ABS_X] = (struct axis_range){1, 0, 255, 128};
+    tgt[ABS_X] = (struct axis_range){1, -32768, 32767, 0};
+    src[ABS_GAS] = (struct axis_range){1, 0, 255, 0};
+    tgt[ABS_GAS] = (struct axis_range){1, 0, 1023, 0};
+    src[ABS_HAT0X] = (struct axis_range){1, -1, 1, 0};
+    tgt[ABS_HAT0X] = (struct axis_range){1, -1, 1, 0};
+    src[ABS_Y] = (struct axis_range){1, -32768, 32767, 0};
+    tgt[ABS_Y] = (struct axis_range){1, -32768, 32767, 0};
+
+    struct mapping_table table;
+    memset(&table, 0, sizeof(table));
+    mapping_load(&table, NULL, 0);
+    struct input_event in;
+    struct input_event out[MAX_MAPPED_EVENTS];
+    int bound = 0;
+    memset(&in, 0, sizeof(in));
+    in.type = EV_ABS;
+
+#define APPLY(code_, value_) \
+    (in.code = (code_), in.value = (value_), \
+     mapping_apply(&table, src, tgt, &in, out, MAX_MAPPED_EVENTS, &bound))
+
+    CHECK(APPLY(ABS_X, 255) == 1 && out[0].code == ABS_X && out[0].value == 32767);
+    CHECK(APPLY(ABS_X, 0) == 1 && out[0].value == -32768);
+    APPLY(ABS_X, 128);
+    CHECK(out[0].value > -300 && out[0].value < 300);
+    CHECK(APPLY(ABS_GAS, 255) == 1 && out[0].value == 1023);
+    CHECK(APPLY(ABS_GAS, 0) == 1 && out[0].value == 0);
+    // Equal ranges are an exact identity: the firmware's republished twin behaves as before.
+    for (int v = -1; v <= 1; v++) {
+        APPLY(ABS_HAT0X, v);
+        CHECK(out[0].value == v);
+    }
+    APPLY(ABS_Y, 12345);
+    CHECK(out[0].value == 12345);
+    // An axis neither side declares has nothing to scale against and goes through raw.
+    CHECK(APPLY(ABS_RX, 77) == 1 && out[0].value == 77);
+
+    // A loaded table that does not name the axis must not change that.
+    struct binding swap = {BIND_KEY, BTN_SOUTH, 0, BIND_KEY, BTN_EAST, 0};
+    mapping_load(&table, &swap, 1);
+    CHECK(APPLY(ABS_X, 255) == 1 && out[0].value == 32767 && bound == 0);
+#undef APPLY
+}
+
 int main(void) {
     run_command = record_command;
     struct {
@@ -249,6 +301,7 @@ int main(void) {
         {"the pointer tracks sticks while it is down", the_pointer_tracks_sticks_while_it_is_down},
         {"exit removes only its own files", exit_removes_only_its_own_files},
         {"heal restores only evdev nodes", heal_restores_only_evdev_nodes},
+        {"unbound axes are rescaled to the target", unbound_axes_are_rescaled_to_the_target},
     };
     size_t count = sizeof(tests) / sizeof(tests[0]);
     for (size_t i = 0; i < count; i++) {
