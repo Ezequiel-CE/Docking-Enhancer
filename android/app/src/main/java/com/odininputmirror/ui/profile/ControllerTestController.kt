@@ -25,6 +25,8 @@ data class TestUiState(
     val slots: List<MappingSlot> = emptyList(),
     val lit: Set<SlotIcon> = emptySet(),
     val blocker: String? = null,
+    /** A one-line result of the last copy/paste, shown under the controls. */
+    val message: String? = null,
 )
 
 /**
@@ -79,6 +81,8 @@ class ControllerTestController(
             }
         }
     }
+
+    fun say(message: String) = _state.update { it.copy(message = message) }
 
     fun close() {
         poller?.cancel()

@@ -31,6 +31,8 @@ fun ControllerTestScreen(
     state: TestUiState,
     onMap: () -> Unit,
     onRemap: () -> Unit,
+    onCopy: () -> Unit,
+    onPaste: () -> Unit,
     onClose: () -> Unit,
 ) {
     BackHandler { onClose() }
@@ -76,10 +78,16 @@ fun ControllerTestScreen(
                     }
                 }
             }
+            state.message?.let {
+                Text(it, color = Palette.textSecondary, fontSize = 13.sp)
+                Spacer(Modifier.height(10.dp))
+            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.End),
             ) {
+                ProfileButton("Copy profile", Palette.surface, onCopy)
+                ProfileButton("Paste profile", Palette.surface, onPaste)
                 ProfileButton("Map controls", Palette.accentSoft, onMap)
                 ProfileButton("Remap buttons", Palette.surface, onRemap)
                 ProfileButton("Close", Palette.surface, onClose, Modifier.anchoredBy(closeFocus))

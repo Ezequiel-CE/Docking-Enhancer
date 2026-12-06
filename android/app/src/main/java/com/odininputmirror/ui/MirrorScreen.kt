@@ -127,6 +127,8 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
             state = testState,
             onMap = { viewModel.openMappingWizard() },
             onRemap = { viewModel.openRemapEditor() },
+            onCopy = { viewModel.exportProfile() },
+            onPaste = { viewModel.importProfile() },
             onClose = { viewModel.controllerTest.close() },
         )
         return

@@ -1,5 +1,7 @@
 package com.odininputmirror.ui
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -14,6 +16,9 @@ import com.odininputmirror.data.InputMirrorGraph
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.profile.ProfileSource
+import com.odininputmirror.domain.profile.UserProfile
+import com.odininputmirror.domain.profile.exportLine
+import com.odininputmirror.domain.profile.importLine
 import com.odininputmirror.ui.profile.ControllerTestController
 import com.odininputmirror.ui.profile.MappingWizardController
 import com.odininputmirror.ui.profile.RemapController
@@ -122,6 +127,51 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         viewModelScope.launch {
             val current = withContext(Dispatchers.IO) { graph.currentProfile(key) }
             mappingWizard.open(device.name, key, startFrom = current?.mapping)
+        }
+    }
+
+    /** Copy the profile in force as a GameControllerDB line, to share or contribute. */
+    fun exportProfile() {
+        val key = _state.value.externalDevice?.mappingKey ?: return
+        viewModelScope.launch {
+            val line = withContext(Dispatchers.IO) {
+                val mapping = graph.currentProfile(key)?.mapping
+                val identity = graph.inputDeviceRepository.identity(key)
+                if (mapping != null && identity != null) exportLine(identity, mapping) else null
+            }
+            if (line == null) {
+                controllerTest.say("There is no profile to copy: this controller is used as it reports.")
+                return@launch
+            }
+            val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+            clipboard.setPrimaryClip(ClipData.newPlainText("Controller profile", line))
+            controllerTest.say("Profile copied as a database line.")
+        }
+    }
+
+    /** Use a pasted GameControllerDB line as this controller's profile, for the layout it shows now. */
+    fun importProfile() {
+        val key = _state.value.externalDevice?.mappingKey ?: return
+        val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(appContext)?.toString()
+        val mapping = text?.let(::importLine)
+        if (mapping == null) {
+            controllerTest.say("The clipboard doesn't hold a Linux GameControllerDB line.")
+            return
+        }
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) {
+                val layout = graph.settingsRepository.getSettings().source
+                    ?.let { graph.inputDeviceRepository.readNodeLayout(it) }
+                    ?: return@withContext false
+                graph.profileRepository.saveUser(key, UserProfile(mapping, layout))
+                graph.settingsRepository.bumpConfigGeneration()
+                true
+            }
+            controllerTest.say(
+                if (saved) "Profile pasted and applied." else "The controller can't be read right now; start the mirror and try again.",
+            )
+            refreshMappingBadges()
         }
     }
 
