@@ -31,6 +31,8 @@ static void capture_emit(const struct capture *c, const char *line) {
 }
 
 void capture_begin(struct capture *c, enum capture_want want, long long now_ms) {
+    // A capture step swallows events; echoing "what was forwarded" meanwhile would be a lie.
+    c->monitoring = 0;
     c->want = want;
     c->latched = 0;
     c->first_axis = -1;
@@ -47,6 +49,31 @@ void capture_end(struct capture *c) {
 
 int capture_expired(const struct capture *c, long long now_ms) {
     return c->want != CAPTURE_OFF && now_ms - c->last_command_ms >= CAPTURE_IDLE_TIMEOUT_MS;
+}
+
+void monitor_begin(struct capture *c, long long now_ms) {
+    capture_end(c);
+    c->monitoring = 1;
+    c->monitor_command_ms = now_ms;
+}
+
+void monitor_end(struct capture *c) {
+    c->monitoring = 0;
+}
+
+void monitor_note(const struct capture *c, const struct input_event *event) {
+    if (!c->monitoring || event->type == EV_SYN) {
+        return;
+    }
+    char line[64];
+    snprintf(line, sizeof(line), "out %u %u %d\n", (unsigned)event->type, (unsigned)event->code, event->value);
+    capture_emit(c, line);
+}
+
+// Same reasoning as capture: the log grows with every event, so an app that died with the test view
+// open must not leave the daemon appending to it for the rest of the session.
+int monitor_expired(const struct capture *c, long long now_ms) {
+    return c->monitoring && now_ms - c->monitor_command_ms >= CAPTURE_IDLE_TIMEOUT_MS;
 }
 
 int capture_feed(struct capture *c,

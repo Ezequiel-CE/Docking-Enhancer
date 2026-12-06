@@ -197,6 +197,10 @@ internal class RootMirrorProcessRepository(
 
     override fun endCapture(): Boolean = sendCommand(files.ensureControlFifo(), CAPTURE_OFF_COMMAND)
 
+    override fun beginMonitor(): Boolean = sendCommand(files.ensureControlFifo(), MONITOR_ON_COMMAND)
+
+    override fun endMonitor(): Boolean = sendCommand(files.ensureControlFifo(), MONITOR_OFF_COMMAND)
+
     override fun clearCaptures() {
         files.captureFile.delete()
     }
@@ -275,7 +279,7 @@ internal class RootMirrorProcessRepository(
 
 // One line of the daemon's capture log. Unknown verbs are ignored rather than treated as an error,
 // so an older app talking to a newer daemon skips what it doesn't understand instead of failing.
-private fun parseCaptureLine(line: String): CaptureResult? {
+internal fun parseCaptureLine(line: String): CaptureResult? {
     val parts = line.trim().split(' ').filter { it.isNotBlank() }
     return when {
         parts.size == 2 && parts[0] == "button" ->
@@ -294,6 +298,11 @@ private fun parseCaptureLine(line: String): CaptureResult? {
             } else {
                 CaptureResult.Stick(values[0]!!, values[1]!!, values[2]!!, values[3]!!)
             }
+        }
+
+        parts.size == 4 && parts[0] == "out" -> {
+            val values = parts.drop(1).map { it.toIntOrNull() }
+            if (values.any { it == null }) null else CaptureResult.Forwarded(values[0]!!, values[1]!!, values[2]!!)
         }
 
         else -> null

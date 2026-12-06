@@ -359,6 +359,83 @@ static void a_stick_sampled_at_its_limit_rests_in_the_middle(void) {
     CHECK(xpad[ABS_Z].rest == 0);
 }
 
+static char monitor_path[64];
+static void monitored_state(struct mirror_state *s) {
+    fresh_state(s);
+    strcpy(monitor_path, "/tmp/monitor_test_XXXXXX");
+    int fd = mkstemp(monitor_path);
+    close(fd);
+    s->capture.log_path = monitor_path;
+    s->capture.first_axis = -1;
+}
+
+static void read_monitor(char *out, size_t size) {
+    memset(out, 0, size);
+    int fd = open(monitor_path, O_RDONLY);
+    if (fd >= 0) {
+        (void)!read(fd, out, size - 1);
+        close(fd);
+    }
+}
+
+static void forward(struct mirror_state *s, unsigned short type, unsigned short code, int value) {
+    struct input_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = type;
+    ev.code = code;
+    ev.value = value;
+    forward_event(s, &ev);
+}
+
+static void monitor_echoes_forwarded_events(void) {
+    struct mirror_state s;
+    monitored_state(&s);
+    char log[512];
+
+    forward(&s, EV_KEY, BTN_SOUTH, 1);
+    read_monitor(log, sizeof(log));
+    CHECK(log[0] == '\0');  // off: nothing echoed
+
+    monitor_begin(&s.capture, now_ms());
+    forward(&s, EV_KEY, BTN_EAST, 1);
+    forward(&s, EV_SYN, SYN_REPORT, 0);
+    forward(&s, EV_ABS, ABS_X, 42);
+    read_monitor(log, sizeof(log));
+    CHECK(strcmp(log, "out 1 305 1\nout 3 0 42\n") == 0);  // SYN is not echoed
+
+    struct input_event sent[8];
+    CHECK(read_target(sent, 8) == 4);  // forwarding went on as normal
+
+    monitor_end(&s.capture);
+    forward(&s, EV_KEY, BTN_EAST, 0);
+    read_monitor(log, sizeof(log));
+    CHECK(strcmp(log, "out 1 305 1\nout 3 0 42\n") == 0);
+    unlink(monitor_path);
+}
+
+static void monitor_expires_and_yields_to_capture(void) {
+    struct capture c;
+    memset(&c, 0, sizeof(c));
+    c.first_axis = -1;
+    monitor_begin(&c, 1000);
+    CHECK(!monitor_expired(&c, 1000 + 29999));
+    CHECK(monitor_expired(&c, 1000 + 30000));
+    capture_begin(&c, CAPTURE_BUTTON, 2000);
+    CHECK(!c.monitoring);
+}
+
+static void control_parses_monitor_commands(void) {
+    int fds[2];
+    CHECK(pipe(fds) == 0);
+    fcntl(fds[0], F_SETFL, O_NONBLOCK);
+    (void)!write(fds[1], "monitor on\n", 11);
+    CHECK(drain_control(fds[0]) == CONTROL_MONITOR_ON);
+    (void)!write(fds[1], "monitor off\n", 12);
+    CHECK(drain_control(fds[0]) == CONTROL_MONITOR_OFF);
+    close(fds[0]);
+    close(fds[1]);
+}
+
 int main(void) {
     run_command = record_command;
     struct {
@@ -377,6 +454,9 @@ int main(void) {
         {"unbound axes are rescaled to the target", unbound_axes_are_rescaled_to_the_target},
         {"a kernel-layout pad is bridged to a HID target", a_kernel_layout_pad_is_bridged_to_a_hid_target},
         {"a stick sampled at its limit rests in the middle", a_stick_sampled_at_its_limit_rests_in_the_middle},
+        {"monitor echoes forwarded events", monitor_echoes_forwarded_events},
+        {"monitor expires and yields to capture", monitor_expires_and_yields_to_capture},
+        {"control parses monitor commands", control_parses_monitor_commands},
     };
     size_t count = sizeof(tests) / sizeof(tests[0]);
     for (size_t i = 0; i < count; i++) {

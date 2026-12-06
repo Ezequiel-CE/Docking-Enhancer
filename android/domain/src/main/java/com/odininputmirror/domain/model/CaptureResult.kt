@@ -18,6 +18,9 @@ sealed interface CaptureResult {
 
     /** Both axes of a stick, captured from one gesture: the user rolls it and two axes move. */
     data class Stick(val axisX: Int, val axisY: Int, val signX: Int, val signY: Int) : CaptureResult
+
+    /** Monitor mode: one event the daemon wrote to the TARGET, after mapping. */
+    data class Forwarded(val type: Int, val code: Int, val value: Int) : CaptureResult
 }
 
 /**

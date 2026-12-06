@@ -877,6 +877,50 @@ fi
 exec 5>&-
 rm -f $HIDFIFO $TMP/hid.path $TMP/t18.out
 
+# --- T19: monitor mode echoes what reaches the target and keeps forwarding -----------------------
+
+echo ""
+echo "=== T19: el modo monitor repite lo reenviado y sigue reenviando ==="
+
+MONLOG=$TMP/monitor.log
+rm -f $MONLOG $CFG $FIFO
+mkfifo $FIFO 2>/dev/null
+write_config 1 false
+
+start_mirror "$SRC" "$DST" --config-file $CFG --control-fifo $FIFO --capture-file $MONLOG --heartbeat-file $HEART
+if [ -z "$(mirror_pid)" ]; then
+    bad "el daemon arranco para el test de monitor"
+else
+    poke_cmd "monitor on"
+    sleep 0.5
+    timeout 3 getevent -lc 4 "$DST" > $TMP/t19.out 2>&1 &
+    T19GE=$!
+    sleep 0.4
+    press_source 304
+    sleep 1.5
+    kill $T19GE 2>/dev/null
+
+    expect_contains $MONLOG "out 1 304 1" "el log repite el boton que llego al target"
+    if [ -s $TMP/t19.out ]; then
+        ok "sigue reenviando con el monitor prendido"
+    else
+        bad "dejo de reenviar con el monitor prendido"
+    fi
+
+    poke_cmd "monitor off"
+    sleep 0.5
+    before=$(wc -l < $MONLOG)
+    press_source 305
+    sleep 1
+    if [ "$(wc -l < $MONLOG)" = "$before" ]; then
+        ok "monitor off deja de escribir el log"
+    else
+        bad "monitor off siguio escribiendo el log"
+    fi
+fi
+stop_mirror
+rm -f $MONLOG $TMP/t19.out
+
 # --- teardown ------------------------------------------------------------------------------------
 
 echo ""

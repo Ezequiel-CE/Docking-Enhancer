@@ -60,6 +60,7 @@ path.
 | T16 hide vendor | The daemon still trusting a fixed list of handheld vendors, so a new handheld's twins are never hidden — or hiding the built-in pad itself, which carries that same vendor. |
 | T17 axis rescale | A pad read from its raw HID node (0..255 axes) reaching the target unscaled: buttons work, sticks and triggers look dead. |
 | T18 layout bridge | An xpad or DualShock read from its own node (right stick on RX/RY, triggers on Z/RZ) reaching a HID-layout pad code for code: right stick dead, triggers driving the right stick. |
+| T19 monitor | The live test view showing nothing, or the mirror going dead while it is open: `monitor on` must echo what reaches the target AND keep forwarding, and `monitor off` must stop the echo. |
 
 ## Measuring what the mirror costs
 

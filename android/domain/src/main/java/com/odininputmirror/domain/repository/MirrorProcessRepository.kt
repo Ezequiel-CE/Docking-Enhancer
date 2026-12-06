@@ -65,6 +65,14 @@ interface MirrorProcessRepository {
      */
     fun endCapture(): Boolean
 
+    /**
+     * Ask the running daemon to echo every event it forwards into the capture log, for the live test
+     * view. Expires 30 seconds after the last call, so call it again to keep it alive.
+     */
+    fun beginMonitor(): Boolean = false
+
+    fun endMonitor(): Boolean = false
+
     /** Read whatever the daemon has appended to the capture log past [offset]. */
     fun readCaptures(offset: Long): CaptureRead
 

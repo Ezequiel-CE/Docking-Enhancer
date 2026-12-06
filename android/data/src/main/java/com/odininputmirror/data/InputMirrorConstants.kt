@@ -79,6 +79,8 @@ internal const val RELOAD_COMMAND = "reload\n"
 internal const val CAPTURE_BUTTON_COMMAND = "capture button\n"
 internal const val CAPTURE_STICK_COMMAND = "capture stick\n"
 internal const val CAPTURE_OFF_COMMAND = "capture off\n"
+internal const val MONITOR_ON_COMMAND = "monitor on\n"
+internal const val MONITOR_OFF_COMMAND = "monitor off\n"
 // Give the daemon time to run its cleanup (restore hidden nodes, destroy uinput devices) on SIGTERM
 // before escalating to SIGKILL. 0.5s comfortably covers the restore (a handful of syscalls) even
 // under load, so a stop never orphans a hidden node.

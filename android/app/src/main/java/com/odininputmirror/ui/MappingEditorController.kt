@@ -310,7 +310,7 @@ class MappingEditorController(
             // The pad reports this control as an axis — a trigger, usually, or a stick being pushed
             // at a slot. Half of that axis's travel is the source, so it fills any slot properly.
             is CaptureResult.AxisButton -> ControlRef.half(result.code, result.sign)
-            is CaptureResult.Stick -> return CaptureVerdict.Ignored
+            is CaptureResult.Stick, is CaptureResult.Forwarded -> return CaptureVerdict.Ignored
         }
 
         // Refusing beats stealing. Letting the newer binding win silently is how a user ends up with

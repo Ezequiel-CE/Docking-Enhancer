@@ -1,6 +1,7 @@
 package com.odininputmirror.data
 
 import com.odininputmirror.domain.model.Binding
+import com.odininputmirror.domain.model.CaptureResult
 import com.odininputmirror.domain.model.ControlRef
 import com.odininputmirror.domain.model.ControllerMapping
 import com.odininputmirror.domain.model.MirrorSettings
@@ -486,5 +487,12 @@ private class RecordingShell : MirrorShell {
     override fun launchDaemon(command: String): Boolean {
         launchedDaemons += command
         return deliver
+    }
+
+    @Test
+    fun captureLogReadsMonitorLines() {
+        assertEquals(CaptureResult.Forwarded(1, 305, 1), parseCaptureLine("out 1 305 1"))
+        assertEquals(CaptureResult.Forwarded(3, 0, -42), parseCaptureLine("out 3 0 -42"))
+        assertEquals(null, parseCaptureLine("out 3 x 1"))
     }
 }

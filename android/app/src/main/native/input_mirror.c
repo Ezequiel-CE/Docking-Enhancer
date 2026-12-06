@@ -583,6 +583,8 @@ enum control_command {
     CONTROL_CAPTURE_BUTTON,
     CONTROL_CAPTURE_STICK,
     CONTROL_CAPTURE_OFF,
+    CONTROL_MONITOR_ON,
+    CONTROL_MONITOR_OFF,
 };
 
 static enum control_command drain_control(int fd) {
@@ -604,6 +606,10 @@ static enum control_command drain_control(int fd) {
             command = CONTROL_CAPTURE_STICK;
         } else if (strstr(buffer, "capture off") != NULL) {
             command = CONTROL_CAPTURE_OFF;
+        } else if (strstr(buffer, "monitor on") != NULL) {
+            command = CONTROL_MONITOR_ON;
+        } else if (strstr(buffer, "monitor off") != NULL) {
+            command = CONTROL_MONITOR_OFF;
         } else if (strstr(buffer, "reload") != NULL) {
             command = CONTROL_RELOAD;
         }
@@ -749,6 +755,7 @@ static int forward_event(struct mirror_state *s, const struct input_event *ev) {
         if (write_event_tolerant(s->target_fd, out) != 0) {
             return -1;
         }
+        monitor_note(&s->capture, out);
     }
     return 0;
 }
@@ -988,6 +995,10 @@ int main(int argc, char **argv) {
             capture_end(&s.capture);
             reset_combos(&s);
         }
+        if (monitor_expired(&s.capture, heartbeat_now_ms)) {
+            fprintf(stderr, "monitor: no command in 30s; stopping the echo\n");
+            monitor_end(&s.capture);
+        }
         if (heartbeat_now_ms - s.last_heartbeat_ms >= HEARTBEAT_INTERVAL_MS) {
             write_heartbeat(&s);
             s.last_heartbeat_ms = heartbeat_now_ms;
@@ -1041,6 +1052,10 @@ int main(int argc, char **argv) {
         } else if (command == CONTROL_CAPTURE_OFF) {
             capture_end(&s.capture);
             reset_combos(&s);
+        } else if (command == CONTROL_MONITOR_ON) {
+            monitor_begin(&s.capture, now_ms());
+        } else if (command == CONTROL_MONITOR_OFF) {
+            monitor_end(&s.capture);
         }
         if (command == CONTROL_RELOAD) {
             struct config running = {

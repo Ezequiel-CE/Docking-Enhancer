@@ -25,6 +25,10 @@ struct capture {
     int first_axis_sign;
     long long last_command_ms;
     const char *log_path;
+    // Monitor mode: echo every event forwarded to the target into the same log, for the app's live
+    // test view. Unlike capture it forwards normally. Exclusive with capture.
+    int monitoring;
+    long long monitor_command_ms;
 };
 
 /** Open a capture step, clearing the latch and any half-captured stick. */
@@ -55,5 +59,16 @@ int capture_feed(struct capture *c,
  * controller itself.
  */
 int capture_expired(const struct capture *c, long long now_ms);
+
+/** Start (or keep alive) echoing forwarded events. Ends any open capture step. */
+void monitor_begin(struct capture *c, long long now_ms);
+
+void monitor_end(struct capture *c);
+
+/** Append one forwarded event as `out <type> <code> <value>`; SYN is skipped. No-op when off. */
+void monitor_note(const struct capture *c, const struct input_event *event);
+
+/** True once monitor mode has gone 30 s without a command: its owner is presumably gone. */
+int monitor_expired(const struct capture *c, long long now_ms);
 
 #endif  // CAPTURE_H
