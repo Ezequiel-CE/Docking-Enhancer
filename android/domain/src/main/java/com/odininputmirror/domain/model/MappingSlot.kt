@@ -14,7 +14,13 @@ data class MappingSlot(
     val target: ControlRef,
     /** Which control this is on the pad, for the list to draw. */
     val icon: SlotIcon,
-)
+) {
+    /** The standard role this slot is where the target receives. */
+    val role: GamepadRole get() = icon.role
+
+    /** For a stick slot, which half of its role's axis it is: 1 or -1. 0 for every other slot. */
+    val roleDirection: Int get() = icon.roleDirection
+}
 
 /**
  * Which control a slot stands for.
@@ -22,13 +28,20 @@ data class MappingSlot(
  * Named rather than carrying artwork or a character: what the control *is* belongs here, and how it
  * is drawn belongs to whatever is drawing it.
  */
-enum class SlotIcon {
-    A, B, X, Y,
-    LEFT_BUMPER, RIGHT_BUMPER, LEFT_TRIGGER, RIGHT_TRIGGER,
-    DPAD_UP, DPAD_DOWN, DPAD_LEFT, DPAD_RIGHT,
-    LEFT_STICK_UP, LEFT_STICK_DOWN, LEFT_STICK_LEFT, LEFT_STICK_RIGHT, LEFT_STICK_CLICK,
-    RIGHT_STICK_UP, RIGHT_STICK_DOWN, RIGHT_STICK_LEFT, RIGHT_STICK_RIGHT, RIGHT_STICK_CLICK,
-    VIEW, MENU,
+enum class SlotIcon(val role: GamepadRole, val roleDirection: Int = 0) {
+    A(GamepadRole.A), B(GamepadRole.B), X(GamepadRole.X), Y(GamepadRole.Y),
+    LEFT_BUMPER(GamepadRole.LEFTSHOULDER), RIGHT_BUMPER(GamepadRole.RIGHTSHOULDER),
+    LEFT_TRIGGER(GamepadRole.LEFTTRIGGER), RIGHT_TRIGGER(GamepadRole.RIGHTTRIGGER),
+    DPAD_UP(GamepadRole.DPUP), DPAD_DOWN(GamepadRole.DPDOWN),
+    DPAD_LEFT(GamepadRole.DPLEFT), DPAD_RIGHT(GamepadRole.DPRIGHT),
+    // evdev counts Y downward and X rightward, so up and left are the negative halves.
+    LEFT_STICK_UP(GamepadRole.LEFTY, -1), LEFT_STICK_DOWN(GamepadRole.LEFTY, 1),
+    LEFT_STICK_LEFT(GamepadRole.LEFTX, -1), LEFT_STICK_RIGHT(GamepadRole.LEFTX, 1),
+    LEFT_STICK_CLICK(GamepadRole.LEFTSTICK),
+    RIGHT_STICK_UP(GamepadRole.RIGHTY, -1), RIGHT_STICK_DOWN(GamepadRole.RIGHTY, 1),
+    RIGHT_STICK_LEFT(GamepadRole.RIGHTX, -1), RIGHT_STICK_RIGHT(GamepadRole.RIGHTX, 1),
+    RIGHT_STICK_CLICK(GamepadRole.RIGHTSTICK),
+    VIEW(GamepadRole.BACK), MENU(GamepadRole.START),
 }
 
 /**

@@ -103,4 +103,22 @@ class MappingSlotTest {
         assertEquals("−Axis 2", describeSource(ControlRef.half(2, -1)))
         assertEquals("Axis 0 (inverted)", describeSource(ControlRef.axis(0, -1)))
     }
+
+    @Test
+    fun slotsCarryRoles() {
+        val byIcon = mappingSlots(odinFallbackTraits()).associateBy { it.icon }
+        assertEquals(GamepadRole.A, byIcon.getValue(SlotIcon.A).role)
+        assertEquals(0, byIcon.getValue(SlotIcon.A).roleDirection)
+        assertEquals(GamepadRole.LEFTY, byIcon.getValue(SlotIcon.LEFT_STICK_UP).role)
+        assertEquals(-1, byIcon.getValue(SlotIcon.LEFT_STICK_UP).roleDirection)
+        assertEquals(GamepadRole.RIGHTX, byIcon.getValue(SlotIcon.RIGHT_STICK_RIGHT).role)
+        assertEquals(1, byIcon.getValue(SlotIcon.RIGHT_STICK_RIGHT).roleDirection)
+        assertEquals(GamepadRole.LEFTTRIGGER, byIcon.getValue(SlotIcon.LEFT_TRIGGER).role)
+    }
+
+    @Test
+    fun rolesRoundTripThroughSdlNames() {
+        GamepadRole.entries.forEach { assertEquals(it, GamepadRole.fromSdl(it.sdlName)) }
+        assertEquals(null, GamepadRole.fromSdl("misc1"))
+    }
 }
