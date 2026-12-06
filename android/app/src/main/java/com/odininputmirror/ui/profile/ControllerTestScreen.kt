@@ -30,6 +30,7 @@ import com.odininputmirror.ui.theme.Palette
 fun ControllerTestScreen(
     state: TestUiState,
     onMap: () -> Unit,
+    onRemap: () -> Unit,
     onClose: () -> Unit,
 ) {
     BackHandler { onClose() }
@@ -80,6 +81,7 @@ fun ControllerTestScreen(
                 horizontalArrangement = Arrangement.spacedBy(16.dp, Alignment.End),
             ) {
                 ProfileButton("Map controls", Palette.accentSoft, onMap)
+                ProfileButton("Remap buttons", Palette.surface, onRemap)
                 ProfileButton("Close", Palette.surface, onClose, Modifier.anchoredBy(closeFocus))
             }
         }

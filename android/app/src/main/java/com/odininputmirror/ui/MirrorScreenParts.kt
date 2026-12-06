@@ -233,7 +233,7 @@ internal fun DeviceCard(
                 }
                 if (showMapping && onTest != null) {
                     CardAction(
-                        text = "Test",
+                        text = "Test & remap",
                         ink = Palette.accent,
                         fill = Palette.accentSoft,
                         active = false,

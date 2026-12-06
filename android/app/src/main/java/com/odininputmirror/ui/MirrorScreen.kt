@@ -2,6 +2,7 @@ package com.odininputmirror.ui
 
 import com.odininputmirror.ui.profile.ControllerTestScreen
 import com.odininputmirror.ui.profile.MappingWizardScreen
+import com.odininputmirror.ui.profile.RemapScreen
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.domain.profile.describeProfileSource
 import android.content.Context
@@ -70,6 +71,7 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val wizardState by viewModel.mappingWizard.state.collectAsStateWithLifecycle()
     val testState by viewModel.controllerTest.state.collectAsStateWithLifecycle()
+    val remapState by viewModel.remapEditor.state.collectAsStateWithLifecycle()
     // Above the early returns: it has to survive the main screen leaving composition while Settings
     // is up, and so does the note to give the gear its focus back on the way out.
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
@@ -108,10 +110,23 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
         )
         return
     }
+    if (remapState.open) {
+        RemapScreen(
+            state = remapState,
+            onPickRow = { viewModel.remapEditor.startPicking(it) },
+            onPick = { viewModel.remapEditor.pick(it) },
+            onCancelPick = { viewModel.remapEditor.cancelPicking() },
+            onPreset = { viewModel.remapEditor.applyPreset(it) },
+            onReset = { viewModel.remapEditor.reset() },
+            onClose = { viewModel.remapEditor.close() },
+        )
+        return
+    }
     if (testState.open) {
         ControllerTestScreen(
             state = testState,
             onMap = { viewModel.openMappingWizard() },
+            onRemap = { viewModel.openRemapEditor() },
             onClose = { viewModel.controllerTest.close() },
         )
         return
@@ -322,7 +337,9 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
                     } else {
                         null
                     },
-                    onTest = if (state.externalDevice?.mappingKey != null && state.enabled) {
+                    // The hub for checking and remapping; the test half says so itself when there is
+                    // no running mirror to test through, while remapping works either way.
+                    onTest = if (state.externalDevice?.mappingKey != null) {
                         { viewModel.openControllerTest() }
                     } else {
                         null

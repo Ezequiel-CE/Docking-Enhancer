@@ -123,9 +123,10 @@ internal fun ProfileButton(
  */
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-internal fun AnchorFocus(requester: FocusRequester, key: Any?) {
+internal fun AnchorFocus(requester: FocusRequester, key: Any?, enabled: Boolean = true) {
     val inputModeManager = LocalInputModeManager.current
-    LaunchedEffect(key) {
+    LaunchedEffect(key, enabled) {
+        if (!enabled) return@LaunchedEffect
         repeat(12) {
             inputModeManager.requestInputMode(InputMode.Keyboard)
             if (runCatching { requester.requestFocus() }.isSuccess) return@LaunchedEffect

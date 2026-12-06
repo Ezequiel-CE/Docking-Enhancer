@@ -1,6 +1,7 @@
 package com.odininputmirror.domain.profile
 
 import com.odininputmirror.domain.model.GamepadRole
+import com.odininputmirror.domain.model.MappingSlot
 
 /**
  * What a role should act as: another role, or for a stick role one half of it (1 or -1, evdev
@@ -14,6 +15,13 @@ data class RoleTarget(val role: GamepadRole, val direction: Int = 0)
  */
 data class Remaps(val map: Map<GamepadRole, RoleTarget> = emptyMap()) {
     val isEmpty: Boolean get() = map.isEmpty()
+
+    /** What [role] acts as: its remap, or itself. */
+    fun targetOf(role: GamepadRole): RoleTarget = map[role] ?: RoleTarget(role)
+
+    /** These remaps with [role] acting as [target]; acting as itself means no remap at all. */
+    fun with(role: GamepadRole, target: RoleTarget): Remaps =
+        if (target == RoleTarget(role)) Remaps(map - role) else Remaps(map + (role to target))
 
     companion object {
         /** Nintendo-style labels: A and B trade places, as do X and Y. */
@@ -36,4 +44,27 @@ data class Remaps(val map: Map<GamepadRole, RoleTarget> = emptyMap()) {
             ),
         )
     }
+}
+
+/** The roles the remap screen lists as rows: every button-like role this target has. */
+fun remapRows(slots: List<MappingSlot>): List<GamepadRole> =
+    slots.map { it.role }.filter { !it.isStick }.distinct()
+
+/** What a row can be set to act as: every button-like role, and each half of each stick. */
+fun remapChoices(slots: List<MappingSlot>): List<RoleTarget> = slots.map { slot ->
+    if (slot.role.isStick) RoleTarget(slot.role, slot.roleDirection) else RoleTarget(slot.role)
+}.distinct()
+
+/** How a choice reads on screen. */
+fun describeChoice(target: RoleTarget): String {
+    if (!target.role.isStick || target.direction == 0) return roleLabel(target.role)
+    val stick = if (target.role == GamepadRole.LEFTX || target.role == GamepadRole.LEFTY) "Left stick" else "Right stick"
+    val horizontal = target.role == GamepadRole.LEFTX || target.role == GamepadRole.RIGHTX
+    val way = when {
+        horizontal && target.direction < 0 -> "left"
+        horizontal -> "right"
+        target.direction < 0 -> "up"
+        else -> "down"
+    }
+    return "$stick $way"
 }

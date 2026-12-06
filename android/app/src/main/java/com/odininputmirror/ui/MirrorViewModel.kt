@@ -16,6 +16,7 @@ import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.ui.profile.ControllerTestController
 import com.odininputmirror.ui.profile.MappingWizardController
+import com.odininputmirror.ui.profile.RemapController
 import com.odininputmirror.domain.model.MirrorStatus
 import com.odininputmirror.domain.model.findSavedControllerDevice
 import com.odininputmirror.domain.model.selectExternalController
@@ -88,6 +89,21 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         // The card's badge is read straight back out of storage once the profile is written.
         onSaved = ::refreshMappingBadges,
     )
+
+    val remapEditor = RemapController(
+        profiles = graph.profileRepository,
+        devices = graph.inputDeviceRepository,
+        settings = graph.settingsRepository,
+        scope = viewModelScope,
+        onSaved = ::refreshMappingBadges,
+    )
+
+    fun openRemapEditor() {
+        val device = _state.value.externalDevice ?: return
+        val key = device.mappingKey ?: return
+        controllerTest.close()
+        remapEditor.open(device.name, key)
+    }
 
     val controllerTest = ControllerTestController(
         devices = graph.inputDeviceRepository,
