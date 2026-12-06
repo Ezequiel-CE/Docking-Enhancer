@@ -207,8 +207,9 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
     // whole bug: on the return trip the anchor node exists immediately, so the request "succeeds" on
     // the first frame while the focus goes nowhere, the loop congratulates itself and exits, and the
     // pad is left with nothing to navigate from.
-    LaunchedEffect(editorState.open, settingsOpen) {
-        if (editorState.open || settingsOpen) return@LaunchedEffect
+    val editorOpen = wizardState.open || remapState.open || testState.open
+    LaunchedEffect(editorOpen, settingsOpen) {
+        if (editorOpen || settingsOpen) return@LaunchedEffect
         // Let go of the focus before asking for it. Leaving the editor destroys the node that held it,
         // and Compose is then left pointing at something that no longer exists — in that state a fresh
         // requestFocus() is refused outright, which is why the retry loop alone was not enough.
