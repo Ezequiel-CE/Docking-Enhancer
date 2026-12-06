@@ -1,0 +1,72 @@
+package com.odininputmirror.data
+
+import com.odininputmirror.domain.model.GamepadRole
+import com.odininputmirror.domain.profile.Layout
+import com.odininputmirror.domain.profile.Remaps
+import com.odininputmirror.domain.profile.RoleTarget
+import com.odininputmirror.domain.profile.SdlMapping
+import com.odininputmirror.domain.profile.UserProfile
+
+/** Everything stored for one controller: its user profiles, one per layout, and its remaps. */
+internal data class ProfileRecord(
+    val users: List<UserProfile> = emptyList(),
+    val remaps: Remaps = Remaps(),
+) {
+    /** This record with [profile] in place of any profile for the same layout. */
+    fun withUser(profile: UserProfile) = copy(users = users.filter { it.fingerprint != profile.fingerprint } + profile)
+}
+
+/**
+ * A plain-text form of [ProfileRecord], one fact per line, tab-separated:
+ *
+ * ```
+ * v1
+ * user	a:b1,b:b0	130,131	0,1,10,11
+ * remap	a	b	0
+ * ```
+ *
+ * Capability codes in hex. Anything unreadable decodes to an empty record rather than failing: a
+ * corrupt entry costs the user their customisation, never the mirror.
+ */
+internal object ProfileCodec {
+    private const val HEADER = "v1"
+
+    fun encode(record: ProfileRecord): String = buildList {
+        add(HEADER)
+        record.users.forEach { user ->
+            add(listOf("user", user.mapping.format(), hex(user.fingerprint.keys), hex(user.fingerprint.axes)).joinToString("\t"))
+        }
+        record.remaps.map.forEach { (role, to) ->
+            add(listOf("remap", role.sdlName, to.role.sdlName, to.direction.toString()).joinToString("\t"))
+        }
+    }.joinToString("\n")
+
+    fun decode(text: String?): ProfileRecord {
+        val lines = text?.lines() ?: return ProfileRecord()
+        if (lines.firstOrNull() != HEADER) return ProfileRecord()
+        val users = mutableListOf<UserProfile>()
+        val remaps = mutableMapOf<GamepadRole, RoleTarget>()
+        for (line in lines.drop(1)) {
+            val parts = line.split('\t')
+            when (parts.firstOrNull()) {
+                "user" -> if (parts.size == 4) {
+                    val keys = codes(parts[2]) ?: continue
+                    val axes = codes(parts[3]) ?: continue
+                    users += UserProfile(SdlMapping.parseFields(parts[1].split(',')), Layout(keys, axes))
+                }
+                "remap" -> if (parts.size == 4) {
+                    val from = GamepadRole.fromSdl(parts[1]) ?: continue
+                    val to = GamepadRole.fromSdl(parts[2]) ?: continue
+                    val direction = parts[3].toIntOrNull()?.coerceIn(-1, 1) ?: continue
+                    remaps[from] = RoleTarget(to, direction)
+                }
+            }
+        }
+        return ProfileRecord(users, Remaps(remaps))
+    }
+
+    private fun hex(codes: Set<Int>) = codes.sorted().joinToString(",") { it.toString(16) }
+
+    private fun codes(text: String): Set<Int>? =
+        if (text.isEmpty()) emptySet() else text.split(',').map { it.toIntOrNull(16) ?: return null }.toSet()
+}

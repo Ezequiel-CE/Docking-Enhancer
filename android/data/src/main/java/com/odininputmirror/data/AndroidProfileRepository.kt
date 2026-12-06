@@ -1,0 +1,38 @@
+package com.odininputmirror.data
+
+import android.content.Context
+import com.odininputmirror.domain.model.MappingKey
+import com.odininputmirror.domain.profile.Remaps
+import com.odininputmirror.domain.profile.UserProfile
+import com.odininputmirror.domain.repository.ProfileRepository
+
+internal class AndroidProfileRepository(context: Context) : ProfileRepository {
+    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+
+    // Every write is read-modify-write of one record, so concurrent writers (supervisor migrating,
+    // the wizard saving) are serialised here rather than trusted to take turns.
+    private val lock = Any()
+
+    override fun users(key: MappingKey): List<UserProfile> = read(key).users
+
+    override fun saveUser(key: MappingKey, profile: UserProfile) = update(key) { it.withUser(profile) }
+
+    override fun clearUsers(key: MappingKey) = update(key) { it.copy(users = emptyList()) }
+
+    override fun remaps(key: MappingKey): Remaps = read(key).remaps
+
+    override fun saveRemaps(key: MappingKey, remaps: Remaps) = update(key) { it.copy(remaps = remaps) }
+
+    /** True once this controller has a record, migrated or made, so legacy data is never read again. */
+    fun hasRecord(key: MappingKey): Boolean = prefs.contains(keyOf(key))
+
+    private fun read(key: MappingKey): ProfileRecord = ProfileCodec.decode(prefs.getString(keyOf(key), null))
+
+    private fun update(key: MappingKey, change: (ProfileRecord) -> ProfileRecord) {
+        synchronized(lock) {
+            prefs.edit().putString(keyOf(key), ProfileCodec.encode(change(read(key)))).commit()
+        }
+    }
+
+    private fun keyOf(key: MappingKey) = "$KEY_PROFILE_PREFIX${key.value}"
+}

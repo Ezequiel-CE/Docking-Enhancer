@@ -62,6 +62,9 @@ internal const val KEY_STARTED_HIDE_NODES = "started_hide_nodes"
 // because these share a preferences file with the mirror's own settings.
 internal const val KEY_MAPPING_PREFIX = "mapping_"
 
+/** Per-controller profile records (see ProfileCodec); `mapping_` entries are only read to migrate. */
+internal const val KEY_PROFILE_PREFIX = "profile_v1_"
+
 internal const val STARTING_GRACE_MS = 1500L
 internal const val HEARTBEAT_STALE_MS = 5000L
 // Line prefix the daemon uses to acknowledge the config it is actually running. Line 1 of the
