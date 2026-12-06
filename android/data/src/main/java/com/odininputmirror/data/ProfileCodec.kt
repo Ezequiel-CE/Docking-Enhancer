@@ -11,9 +11,14 @@ import com.odininputmirror.domain.profile.UserProfile
 internal data class ProfileRecord(
     val users: List<UserProfile> = emptyList(),
     val remaps: Remaps = Remaps(),
+    /** Old bindings migration could not carry over; any new work by the user clears it. */
+    val lost: Int = 0,
 ) {
     /** This record with [profile] in place of any profile for the same layout. */
-    fun withUser(profile: UserProfile) = copy(users = users.filter { it.fingerprint != profile.fingerprint } + profile)
+    fun withUser(profile: UserProfile) =
+        copy(users = users.filter { it.fingerprint != profile.fingerprint } + profile, lost = 0)
+
+    fun withRemaps(remaps: Remaps) = copy(remaps = remaps, lost = 0)
 }
 
 /**
@@ -23,6 +28,7 @@ internal data class ProfileRecord(
  * v1
  * user	a:b1,b:b0	130,131	0,1,10,11
  * remap	a	b	0
+ * lost	2
  * ```
  *
  * Capability codes in hex. Anything unreadable decodes to an empty record rather than failing: a
@@ -39,6 +45,7 @@ internal object ProfileCodec {
         record.remaps.map.forEach { (role, to) ->
             add(listOf("remap", role.sdlName, to.role.sdlName, to.direction.toString()).joinToString("\t"))
         }
+        if (record.lost > 0) add("lost\t${record.lost}")
     }.joinToString("\n")
 
     fun decode(text: String?): ProfileRecord {
@@ -46,6 +53,7 @@ internal object ProfileCodec {
         if (lines.firstOrNull() != HEADER) return ProfileRecord()
         val users = mutableListOf<UserProfile>()
         val remaps = mutableMapOf<GamepadRole, RoleTarget>()
+        var lost = 0
         for (line in lines.drop(1)) {
             val parts = line.split('\t')
             when (parts.firstOrNull()) {
@@ -60,9 +68,10 @@ internal object ProfileCodec {
                     val direction = parts[3].toIntOrNull()?.coerceIn(-1, 1) ?: continue
                     remaps[from] = RoleTarget(to, direction)
                 }
+                "lost" -> if (parts.size == 2) lost = parts[1].toIntOrNull()?.coerceAtLeast(0) ?: 0
             }
         }
-        return ProfileRecord(users, Remaps(remaps))
+        return ProfileRecord(users, Remaps(remaps), lost)
     }
 
     private fun hex(codes: Set<Int>) = codes.sorted().joinToString(",") { it.toString(16) }

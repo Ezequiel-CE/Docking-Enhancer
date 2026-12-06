@@ -99,7 +99,8 @@ class RemapControllerTest {
         override fun remaps(key: MappingKey) = stored
         override fun saveRemaps(key: MappingKey, remaps: Remaps) { stored = remaps }
         override fun isMigrated(key: MappingKey) = true
-        override fun markMigrated(key: MappingKey) = Unit
+        override fun markMigrated(key: MappingKey, lost: Int) = Unit
+        override fun migrationLost(key: MappingKey) = 0
     }
 
     private class FakeSettings : MirrorSettingsRepository {

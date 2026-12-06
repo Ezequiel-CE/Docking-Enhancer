@@ -129,6 +129,7 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
             onRemap = { viewModel.openRemapEditor() },
             onCopy = { viewModel.exportProfile() },
             onPaste = { viewModel.importProfile() },
+            onForget = { viewModel.forgetProfile() },
             onClose = { viewModel.controllerTest.close() },
         )
         return
@@ -332,7 +333,10 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
                     },
                     hasCustomMapping = state.hasCustomizations,
                     hasSeededMapping = state.profileSource is ProfileSource.Database,
-                    profileStatus = state.profileSource?.let(::describeProfileSource),
+                    profileStatus = listOfNotNull(
+                        state.profileSource?.let(::describeProfileSource),
+                        if (state.migrationLost > 0) MIGRATION_LOST_NOTE else null,
+                    ).joinToString("\n").ifEmpty { null },
                     // Only offered once the controller has an identity to save a profile against.
                     onEditMapping = if (state.externalDevice?.mappingKey != null) {
                         { viewModel.openMappingWizard() }
@@ -460,3 +464,5 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
         UnsupportedDeviceDialog(serviceUnresponsive = state.serviceUnresponsive)
     }
 }
+
+private const val MIGRATION_LOST_NOTE = "Part of your old mapping couldn't be carried over. Map again to fix it."

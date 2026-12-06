@@ -72,6 +72,16 @@ class MappingWizardControllerTest {
     }
 
     @Test
+    fun finishWithoutPressesSavesNothing() {
+        val profiles = FakeProfiles()
+        val controller = controllerWith(profiles = profiles)
+        controller.openAndAwait()
+        controller.finishLeavingRest()
+        awaitUntil("never finished") { controller.state.value.saved }
+        assertEquals(null, profiles.saved)
+    }
+
+    @Test
     fun cancelWritesNothing() {
         val process = FakeProcess()
         val profiles = FakeProfiles()
@@ -127,7 +137,8 @@ class MappingWizardControllerTest {
         override fun remaps(key: MappingKey) = Remaps()
         override fun saveRemaps(key: MappingKey, remaps: Remaps) = Unit
         override fun isMigrated(key: MappingKey) = true
-        override fun markMigrated(key: MappingKey) = Unit
+        override fun markMigrated(key: MappingKey, lost: Int) = Unit
+        override fun migrationLost(key: MappingKey) = 0
     }
 
     private class FakeSettings : MirrorSettingsRepository {

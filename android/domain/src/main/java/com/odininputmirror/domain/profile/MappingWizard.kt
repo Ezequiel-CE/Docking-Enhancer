@@ -17,8 +17,13 @@ data class WizardState(
     /** Why the last press was refused, for the screen. */
     val notice: String? = null,
     val total: Int = 0,
+    /** Roles pressed in THIS session, as opposed to pre-filled from the profile in force. */
+    val fresh: Set<GamepadRole> = emptySet(),
 ) {
     val done: Boolean get() = index >= total
+
+    /** False until something was pressed: a pre-fill skipped through is not worth saving. */
+    val changed: Boolean get() = fresh.isNotEmpty()
 }
 
 data class WizardOutcome(val state: WizardState, val verdict: WizardVerdict)
@@ -101,14 +106,17 @@ class MappingWizard(
             } else {
                 WizardOutcome(state.copy(notice = "That control isn't one this controller reports here"), WizardVerdict.REFUSED)
             }
-        // Refusing beats stealing: silently moving a control off a role set earlier is how a user ends
-        // up with a hole they never see.
+        // A control pressed for another role in this session is refused: silently moving it would
+        // leave a hole the user never sees. One only pre-filled from the profile is taken instead —
+        // that pre-fill is exactly what the user is here to correct (two swapped buttons could
+        // otherwise never be fixed, each refused for holding the other's control).
         val owner = state.captured.entries.firstOrNull { (role, taken) -> role != step.role && sameControl(taken, source) }
-        if (owner != null) {
+        if (owner != null && owner.key in state.fresh) {
             return WizardOutcome(state.copy(notice = "That control is already ${roleLabel(owner.key)}"), WizardVerdict.REFUSED)
         }
+        val captured = (if (owner != null) state.captured - owner.key else state.captured) + (step.role to source)
         return WizardOutcome(
-            state.copy(index = state.index + 1, captured = state.captured + (step.role to source), notice = null),
+            state.copy(index = state.index + 1, captured = captured, notice = null, fresh = state.fresh + step.role),
             WizardVerdict.ACCEPTED,
         )
     }

@@ -75,4 +75,11 @@ class LegacyMigrationTest {
         assertEquals(1, migrated.lost)
         assertNull(migrated.profile)
     }
+
+    @Test
+    fun identityRowOnTemplateTwinIsNoRemap() {
+        // The old seeder wrote rows like 0x130 -> A's slot too; they mean "A is A".
+        val old = ControllerMapping(listOf(Binding(ControlRef.button(0x130), ControlRef.button(0x130))))
+        assertTrue(migrateLegacy(old, false, slots, read = target, target = target)!!.remaps.isEmpty)
+    }
 }

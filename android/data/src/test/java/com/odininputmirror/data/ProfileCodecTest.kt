@@ -23,6 +23,14 @@ class ProfileCodecTest {
     }
 
     @Test
+    fun lostCountSurvivesAndAnyNewWorkClearsIt() {
+        val record = ProfileRecord(lost = 2)
+        assertEquals(record, ProfileCodec.decode(ProfileCodec.encode(record)))
+        assertEquals(0, record.withUser(UserProfile(SdlMapping.parseFields(listOf("a:b0")), Layout(setOf(0x130), emptySet()))).lost)
+        assertEquals(0, record.withRemaps(Remaps.swapFaceButtons()).lost)
+    }
+
+    @Test
     fun garbageDecodesToEmpty() {
         assertEquals(ProfileRecord(), ProfileCodec.decode("not a record"))
         assertEquals(ProfileRecord(), ProfileCodec.decode(null))

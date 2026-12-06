@@ -17,6 +17,8 @@ import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.domain.profile.UserProfile
+import com.odininputmirror.domain.profile.acceptsProfiles
+import com.odininputmirror.domain.profile.isCustomized
 import com.odininputmirror.domain.profile.exportLine
 import com.odininputmirror.domain.profile.importLine
 import com.odininputmirror.ui.profile.ControllerTestController
@@ -57,6 +59,8 @@ data class MirrorUiState(
     val hasCustomizations: Boolean = false,
     // Where the external pad's profile came from, as the last push resolved it; null before one.
     val profileSource: ProfileSource? = null,
+    // Old-editor bindings the upgrade could not carry over; cleared once the user maps or remaps.
+    val migrationLost: Int = 0,
     // The service is published but never answers (Odin 2 Mini). Distinct from absent, because
     // telling that owner their device "doesn't have it" would be flatly wrong.
     val serviceUnresponsive: Boolean = false,
@@ -126,6 +130,10 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         controllerTest.close()
         viewModelScope.launch {
             val current = withContext(Dispatchers.IO) { graph.currentProfile(key) }
+            if (!acceptsProfiles(current?.source)) {
+                mappingWizard.openBlocked(device.name, FIRMWARE_TRANSLATES)
+                return@launch
+            }
             mappingWizard.open(device.name, key, startFrom = current?.mapping)
         }
     }
@@ -154,6 +162,10 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         val key = _state.value.externalDevice?.mappingKey ?: return
         val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
         val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(appContext)?.toString()
+        if (!acceptsProfiles(graph.profileSource(key))) {
+            controllerTest.say(FIRMWARE_TRANSLATES)
+            return
+        }
         val mapping = text?.let(::importLine)
         if (mapping == null) {
             controllerTest.say("The clipboard doesn't hold a Linux GameControllerDB line.")
@@ -171,6 +183,19 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
             controllerTest.say(
                 if (saved) "Profile pasted and applied." else "The controller can't be read right now; start the mirror and try again.",
             )
+            refreshMappingBadges()
+        }
+    }
+
+    /** Drop the user's own profiles for this pad, handing it back to the database or the firmware. */
+    fun forgetProfile() {
+        val key = _state.value.externalDevice?.mappingKey ?: return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                graph.profileRepository.clearUsers(key)
+                graph.settingsRepository.bumpConfigGeneration()
+            }
+            controllerTest.say("Your profile was removed. The database or the console decides from the next update.")
             refreshMappingBadges()
         }
     }
@@ -300,13 +325,14 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 // otherwise wear them out of the box.
                 hasCustomizations = externalDevice?.mappingKey?.let(::hasCustomizationsFor) ?: false,
                 profileSource = externalDevice?.mappingKey?.let(graph::profileSource),
+                migrationLost = externalDevice?.mappingKey?.let(graph.profileRepository::migrationLost) ?: 0,
                 message = buildStatusMessage(status, available),
             )
         }
     }
 
     private fun hasCustomizationsFor(key: MappingKey): Boolean =
-        graph.profileRepository.users(key).isNotEmpty() || !graph.profileRepository.remaps(key).isEmpty
+        isCustomized(graph.profileSource(key), graph.profileRepository.remaps(key))
 
     /**
      * Recompute just the badge fields after the editor writes.
@@ -320,10 +346,10 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
     fun refreshMappingBadges() {
         viewModelScope.launch {
             val key = _state.value.externalDevice?.mappingKey ?: return@launch
-            val (custom, source) = withContext(Dispatchers.IO) {
-                hasCustomizationsFor(key) to graph.profileSource(key)
+            val (custom, source, lost) = withContext(Dispatchers.IO) {
+                Triple(hasCustomizationsFor(key), graph.profileSource(key), graph.profileRepository.migrationLost(key))
             }
-            _state.update { it.copy(hasCustomizations = custom, profileSource = source) }
+            _state.update { it.copy(hasCustomizations = custom, profileSource = source, migrationLost = lost) }
         }
     }
 
@@ -572,3 +598,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         }
     }
 }
+
+private const val FIRMWARE_TRANSLATES =
+    "The console already translates this controller to the handheld's layout, so a profile would not apply. " +
+        "Use Remap buttons to change what each control does."

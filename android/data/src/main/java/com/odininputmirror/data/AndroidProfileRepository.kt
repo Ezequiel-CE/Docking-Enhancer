@@ -17,16 +17,18 @@ internal class AndroidProfileRepository(context: Context) : ProfileRepository {
 
     override fun saveUser(key: MappingKey, profile: UserProfile) = update(key) { it.withUser(profile) }
 
-    override fun clearUsers(key: MappingKey) = update(key) { it.copy(users = emptyList()) }
+    override fun clearUsers(key: MappingKey) = update(key) { it.copy(users = emptyList(), lost = 0) }
 
     override fun remaps(key: MappingKey): Remaps = read(key).remaps
 
-    override fun saveRemaps(key: MappingKey, remaps: Remaps) = update(key) { it.copy(remaps = remaps) }
+    override fun saveRemaps(key: MappingKey, remaps: Remaps) = update(key) { it.withRemaps(remaps) }
 
     // A record exists once anything was written, and migration writes one even when nothing moved.
     override fun isMigrated(key: MappingKey): Boolean = prefs.contains(keyOf(key))
 
-    override fun markMigrated(key: MappingKey) = update(key) { it }
+    override fun markMigrated(key: MappingKey, lost: Int) = update(key) { it.copy(lost = lost) }
+
+    override fun migrationLost(key: MappingKey): Int = read(key).lost
 
     private fun read(key: MappingKey): ProfileRecord = ProfileCodec.decode(prefs.getString(keyOf(key), null))
 

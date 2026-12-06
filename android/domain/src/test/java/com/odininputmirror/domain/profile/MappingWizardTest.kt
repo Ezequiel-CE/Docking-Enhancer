@@ -99,4 +99,37 @@ class MappingWizardTest {
         repeat(wizardSteps(slots).size) { state = wizard.skip(state) }
         assertTrue(state.done)
     }
+
+    @Test
+    fun aPrefilledSwapCanBeFixedByPressingEachButton() {
+        // The database had A and B swapped. Pressing the real A at step A takes it from B's
+        // pre-filled entry instead of being refused, and B is then free for the real B.
+        val prefilled = MappingWizard(wizardSteps(slots), read, SdlMapping.parseFields(listOf("a:b1", "b:b0")))
+        val atA = wizard.accept(prefilled.start(), CaptureResult.Button(0x130))
+        val fixedA = prefilled.accept(prefilled.start(), CaptureResult.Button(0x130))
+        assertEquals(WizardVerdict.ACCEPTED, fixedA.verdict)
+        assertEquals(SdlSource.Button(0), fixedA.state.captured[GamepadRole.A])
+        assertNull(fixedA.state.captured[GamepadRole.B])
+        val fixedB = prefilled.accept(fixedA.state, CaptureResult.Button(0x131))
+        assertEquals(WizardVerdict.ACCEPTED, fixedB.verdict)
+        assertEquals("a:b0,b:b1", prefilled.finish(fixedB.state).format())
+        assertEquals(WizardVerdict.ACCEPTED, atA.verdict)
+    }
+
+    @Test
+    fun aControlPressedThisSessionIsStillRefused() {
+        val prefilled = MappingWizard(wizardSteps(slots), read, SdlMapping.parseFields(listOf("a:b1")))
+        val first = prefilled.accept(prefilled.start(), CaptureResult.Button(0x130)).state
+        assertEquals(WizardVerdict.REFUSED, prefilled.accept(first, CaptureResult.Button(0x130)).verdict)
+    }
+
+    @Test
+    fun nothingPressedMeansNothingChanged() {
+        val prefilled = MappingWizard(wizardSteps(slots), read, SdlMapping.parseFields(listOf("a:b1")))
+        var state = prefilled.start()
+        assertFalse(state.changed)
+        state = prefilled.skip(state)
+        assertFalse(state.changed)
+        assertTrue(prefilled.accept(state, CaptureResult.Button(0x133)).state.changed)
+    }
 }

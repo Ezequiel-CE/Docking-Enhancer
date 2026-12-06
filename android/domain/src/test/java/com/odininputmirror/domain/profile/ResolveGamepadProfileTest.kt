@@ -67,4 +67,12 @@ class ResolveGamepadProfileTest {
     fun nothingKnown() {
         assertSame(ProfileSource.Unknown, resolveGamepadProfile(real, real, target, emptyList(), noDatabase).source)
     }
+
+    @Test
+    fun aProfileForAnotherConnectionFallsBackToTheDatabase() {
+        // Mapped over Bluetooth (layout `other`), now on USB where the database entry fits.
+        val resolved = resolveGamepadProfile(real, real, target, listOf(UserProfile(userMapping, other)), database)
+        assertEquals(ProfileSource.Database("8BitDo"), resolved.source)
+        assertEquals(dbMapping, resolved.mapping)
+    }
 }

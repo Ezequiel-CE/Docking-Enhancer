@@ -24,5 +24,9 @@ interface ProfileRepository {
     /** True once this controller's old-editor mapping, if any, has been carried over. */
     fun isMigrated(key: MappingKey): Boolean
 
-    fun markMigrated(key: MappingKey)
+    /** Record that migration ran, and how many old bindings it could not carry over. */
+    fun markMigrated(key: MappingKey, lost: Int)
+
+    /** Old bindings migration could not carry over; zero again once the user maps or remaps. */
+    fun migrationLost(key: MappingKey): Int
 }

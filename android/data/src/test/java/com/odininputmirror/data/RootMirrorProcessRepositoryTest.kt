@@ -412,6 +412,13 @@ class RootMirrorProcessRepositoryTest {
         File(procDir, "stat").writeText("$pid (input_mirror) $state 1 $pid $pid 0 -1\n")
     }
 
+    @Test
+    fun captureLogReadsMonitorLines() {
+        assertEquals(CaptureResult.Forwarded(1, 305, 1), parseCaptureLine("out 1 305 1"))
+        assertEquals(CaptureResult.Forwarded(3, 0, -42), parseCaptureLine("out 3 0 -42"))
+        assertEquals(null, parseCaptureLine("out 3 x 1"))
+    }
+
     private companion object {
         val FAKE_BINARY = "fake-binary".toByteArray()
     }
@@ -487,12 +494,5 @@ private class RecordingShell : MirrorShell {
     override fun launchDaemon(command: String): Boolean {
         launchedDaemons += command
         return deliver
-    }
-
-    @Test
-    fun captureLogReadsMonitorLines() {
-        assertEquals(CaptureResult.Forwarded(1, 305, 1), parseCaptureLine("out 1 305 1"))
-        assertEquals(CaptureResult.Forwarded(3, 0, -42), parseCaptureLine("out 3 0 -42"))
-        assertEquals(null, parseCaptureLine("out 3 x 1"))
     }
 }

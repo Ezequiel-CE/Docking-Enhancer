@@ -210,7 +210,7 @@ internal fun DeviceCard(
                 text = profileStatus,
                 color = Palette.textMuted,
                 fontSize = 11.sp,
-                maxLines = 2,
+                maxLines = 3,
                 overflow = TextOverflow.Ellipsis,
             )
         }

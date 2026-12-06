@@ -1,5 +1,6 @@
 package com.odininputmirror.data
 
+import com.odininputmirror.domain.model.Binding
 import com.odininputmirror.domain.model.ControlRef
 import com.odininputmirror.domain.model.ControllerMapping
 import com.odininputmirror.domain.model.GamepadRole
@@ -9,6 +10,7 @@ import com.odininputmirror.domain.model.mappingSlots
 import com.odininputmirror.domain.profile.ControllerIdentity
 import com.odininputmirror.domain.profile.Layout
 import com.odininputmirror.domain.profile.ProfileSource
+import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.profile.ResolvedProfile
 import com.odininputmirror.domain.profile.SdlMapping
 import com.odininputmirror.domain.profile.compileBindings
@@ -75,6 +77,13 @@ internal class ControllerProfiles(
         return compileBindings(sources, slots, profiles.remaps(key))
     }
 
+    // What the old seeder would have written for this pad: the database entry over the REAL pad.
+    private fun databaseDefaultRows(key: MappingKey, slots: List<MappingSlot>): Set<Binding> {
+        val mapping = database(key)?.second ?: return emptySet()
+        val real = devices.sourceTraits(key)?.let { Layout(it.keys, it.axes) } ?: return emptySet()
+        return compileBindings(mapping.resolve(real), slots, Remaps()).bindings.toSet()
+    }
+
     private fun database(key: MappingKey): Pair<String, SdlMapping>? {
         val identity = devices.identity(key) ?: return null
         databaseHits[identity]?.let { return it }
@@ -89,13 +98,22 @@ internal class ControllerProfiles(
 
     private fun migrateIfNeeded(key: MappingKey, slots: List<MappingSlot>, read: Layout, target: Layout) {
         if (profiles.isMigrated(key)) return
-        val migrated = migrateLegacy(legacy.get(key), legacy.isSeeded(key), slots, read, target)
+        var old = legacy.get(key)
+        if (read == target && !old.isEmpty) {
+            // On a twin that already speaks the internal layout, the old table was most likely the
+            // database default, seeded and then edited (which cleared the seeded mark). Its default
+            // rows are the very double translation this redesign removes: drop them, and carry over
+            // only what the user added on top.
+            val defaults = databaseDefaultRows(key, slots)
+            old = ControllerMapping(old.bindings.filterNot { it in defaults })
+        }
+        val migrated = migrateLegacy(old, legacy.isSeeded(key), slots, read, target)
         if (migrated != null) {
             migrated.profile?.let { profiles.saveUser(key, it) }
             if (!migrated.remaps.isEmpty) profiles.saveRemaps(key, migrated.remaps)
             if (migrated.lost > 0) warn("Migrating ${key.value}: ${migrated.lost} binding(s) could not be carried over")
         }
-        profiles.markMigrated(key)
+        profiles.markMigrated(key, migrated?.lost ?: 0)
         legacy.clear(key)
     }
 }

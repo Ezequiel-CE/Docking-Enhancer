@@ -86,6 +86,12 @@ class MappingWizardController(
         }
     }
 
+    /** Open on a message instead of the steps, when mapping cannot help this pad. */
+    fun openBlocked(controllerName: String, message: String) {
+        if (_state.value.open) return
+        _state.value = WizardUiState(open = true, controllerName = controllerName, blocker = message)
+    }
+
     fun skip() = move { it.skip(_state.value.wizard) }
 
     fun back() = move { it.back(_state.value.wizard) }
@@ -99,13 +105,16 @@ class MappingWizardController(
         val layout = read ?: return
         val profileKey = key ?: return
         stopListening()
-        val mapping = built.finish(_state.value.wizard)
+        val finished = _state.value.wizard
+        val mapping = built.finish(finished)
         scope.launch(Dispatchers.IO) {
             process.endCapture()
             // One unit: a cancel between the save and the bump would store a profile the daemon never
             // hears about until something unrelated restarts it.
             withContext(NonCancellable) {
-                if (mapping.entries.isNotEmpty()) {
+                // Nothing pressed means the pre-fill was only looked at: saving it would freeze a
+                // database profile into a user one that no database update could ever reach again.
+                if (mapping.entries.isNotEmpty() && finished.changed) {
                     profiles.saveUser(profileKey, UserProfile(mapping, layout))
                     settings.bumpConfigGeneration()
                 }

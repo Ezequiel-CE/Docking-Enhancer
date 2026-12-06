@@ -38,7 +38,8 @@ private fun asRemaps(old: ControllerMapping, slots: List<MappingSlot>, slotByTar
         val slot = slotByTarget[binding.target]
         val role = roleBySource[binding.source]
         if (slot == null || role == null) { lost++; continue }
-        remaps[role] = RoleTarget(slot.role, slot.roleDirection)
+        val target = RoleTarget(slot.role, slot.roleDirection)
+        if (target != RoleTarget(role)) remaps[role] = target
     }
     return Migrated(null, Remaps(remaps), lost)
 }
