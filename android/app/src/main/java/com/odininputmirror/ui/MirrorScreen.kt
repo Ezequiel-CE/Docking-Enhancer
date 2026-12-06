@@ -403,6 +403,7 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
             devices = state.devices.filter { !it.isInternal && it.path != state.localDevice?.path },
             selectedGuid = state.manualExternalGuid,
             selectedName = state.manualExternalName,
+            selectedId = state.manualExternalId,
             onSelect = { device ->
                 externalPickerOpen = false
                 viewModel.selectExternalController(device)

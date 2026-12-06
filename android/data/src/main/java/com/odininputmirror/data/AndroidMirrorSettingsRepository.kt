@@ -23,6 +23,7 @@ class AndroidMirrorSettingsRepository(context: Context) : MirrorSettingsReposito
             manualInternalGuid = prefs.getString(KEY_MANUAL_INTERNAL_GUID, null),
             manualExternalGuid = prefs.getString(KEY_MANUAL_EXTERNAL_GUID, null),
             manualExternalName = prefs.getString(KEY_MANUAL_EXTERNAL_NAME, null),
+            manualExternalId = prefs.getString(KEY_MANUAL_EXTERNAL_ID, null),
             favoriteExternalId = prefs.getString(KEY_FAVORITE_EXTERNAL_ID, null),
             favoriteExternalName = prefs.getString(KEY_FAVORITE_EXTERNAL_NAME, null),
             startedHideNodes = prefs.getString(KEY_STARTED_HIDE_NODES, null)
@@ -93,16 +94,18 @@ class AndroidMirrorSettingsRepository(context: Context) : MirrorSettingsReposito
 
     override fun setManualInternalController(guid: String?) = setOptionalGuid(KEY_MANUAL_INTERNAL_GUID, guid)
 
-    // Guid and name go in one edit: a pick stored half-written would match on the guid alone, which
-    // is exactly the ambiguity the name is there to resolve.
-    override fun setManualExternalController(guid: String?, name: String?) {
+    // Guid, name and id go in one edit: a pick stored half-written would match on the guid alone,
+    // which is exactly the ambiguity the other two are there to resolve.
+    override fun setManualExternalController(guid: String?, name: String?, id: String?) {
         prefs.edit().apply {
             if (guid.isNullOrBlank()) {
                 remove(KEY_MANUAL_EXTERNAL_GUID)
                 remove(KEY_MANUAL_EXTERNAL_NAME)
+                remove(KEY_MANUAL_EXTERNAL_ID)
             } else {
                 putString(KEY_MANUAL_EXTERNAL_GUID, guid)
                 if (name.isNullOrBlank()) remove(KEY_MANUAL_EXTERNAL_NAME) else putString(KEY_MANUAL_EXTERNAL_NAME, name)
+                if (id.isNullOrBlank()) remove(KEY_MANUAL_EXTERNAL_ID) else putString(KEY_MANUAL_EXTERNAL_ID, id)
             }
         }.apply()
     }

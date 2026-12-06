@@ -26,6 +26,13 @@ fun List<ControllerDevice>.findSavedControllerDevice(
  * The pick is matched on [manualName] as well as [manualGuid] whenever a name was saved: the guid is
  * only vendor:product, and on the RP5 the virtual mouse carries the very id every republished pad
  * does. Matching the guid alone would hand the mouse back to a user who picked their pad.
+ *
+ * When the pick recorded the pad's [ControllerDevice.stableId] ([manualId]), a pad carrying that id
+ * wins outright. Guid and name are not enough on their own: every pad the firmware republishes
+ * shares the twin's guid, two pads of one model share a name, and the same pad's guid changes when
+ * the firmware twins or untwins it mid-session — so the pick would follow the wrong pad, or lose its
+ * own. Guid and name remain the fallback for picks saved before the id was, and for a pad whose id
+ * itself moved (one that reports no serial, replugged into another port).
  */
 fun List<ControllerDevice>.selectExternalController(
     local: ControllerDevice?,
@@ -34,6 +41,7 @@ fun List<ControllerDevice>.selectExternalController(
     // A favourite outranks the manual pick, and like it never falls back: while the favourite is
     // away nothing is mirrored, even with another pad connected — that is the point of having one.
     favoriteId: String? = null,
+    manualId: String? = null,
 ): ControllerDevice? {
     val candidates = filter { device ->
         !device.isInternal &&
@@ -45,6 +53,9 @@ fun List<ControllerDevice>.selectExternalController(
     }
     if (manualGuid.isNullOrBlank()) {
         return candidates.firstOrNull()
+    }
+    if (!manualId.isNullOrBlank()) {
+        candidates.firstOrNull { it.isFavorite(manualId) }?.let { return it }
     }
     return candidates.firstOrNull { it.matchesManualPick(manualGuid, manualName) }
 }

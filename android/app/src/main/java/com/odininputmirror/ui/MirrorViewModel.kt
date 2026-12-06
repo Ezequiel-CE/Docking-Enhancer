@@ -40,6 +40,7 @@ data class MirrorUiState(
     val manualInternalGuid: String? = null,
     val manualExternalGuid: String? = null,
     val manualExternalName: String? = null,
+    val manualExternalId: String? = null,
     val favoriteExternalId: String? = null,
     val favoriteExternalName: String? = null,
     val unsupported: Boolean = false,
@@ -165,6 +166,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
             status.manualExternalGuid,
             status.manualExternalName,
             status.favoriteExternalId,
+            status.manualExternalId,
         )
         val savedExternalIsLocal =
             autoLocal != null && savedIdentityMatches(status.source, status.sourceGuid, autoLocal)
@@ -205,6 +207,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 manualInternalGuid = status.manualInternalGuid,
                 manualExternalGuid = status.manualExternalGuid,
                 manualExternalName = status.manualExternalName,
+                manualExternalId = status.manualExternalId,
                 favoriteExternalId = status.favoriteExternalId,
                 favoriteExternalName = status.favoriteExternalName,
                 // Database defaults deliberately do not count: the green border and CUSTOM MAPPING
@@ -347,15 +350,16 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         if (current.busy || current.favoriteExternalId != null) return
         val guid = device?.guid?.takeIf { it.isNotBlank() }
         val name = device?.name?.takeIf { guid != null }
+        val id = device?.stableId?.takeIf { guid != null && it.isNotBlank() }
         _state.update { it.copy(busy = true) }
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    AppLog.i(TAG, "User: external controller ${name ?: "automatic"} ${guid.orEmpty()}")
-                    graph.setManualExternalController(guid, name)
+                    AppLog.i(TAG, "User: external controller ${name ?: "automatic"} ${guid.orEmpty()} ${id.orEmpty()}".trimEnd())
+                    graph.setManualExternalController(guid, name, id)
                 }
                 MirrorStateStore.wake()
-                _state.update { it.copy(manualExternalGuid = guid, manualExternalName = name) }
+                _state.update { it.copy(manualExternalGuid = guid, manualExternalName = name, manualExternalId = id) }
                 refresh()
             } catch (error: Exception) {
                 _state.update { it.copy(message = error.message ?: error.toString()) }
@@ -388,6 +392,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 // would otherwise quietly take over, and the user would not know why.
                 manualExternalGuid = if (pin) it.manualExternalGuid else null,
                 manualExternalName = if (pin) it.manualExternalName else null,
+                manualExternalId = if (pin) it.manualExternalId else null,
             )
         }
         viewModelScope.launch {
@@ -452,6 +457,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
             status.manualExternalGuid,
             status.manualExternalName,
             status.favoriteExternalId,
+            status.manualExternalId,
         ) == null ->
             if (status.favoriteExternalId != null) "Waiting for your favorite controller."
             else if (status.manualExternalGuid != null) "Waiting for the selected external controller."

@@ -12,8 +12,11 @@ interface MirrorSettingsRepository {
     fun setVirtualMouseEnabled(enabled: Boolean)
     fun setAutoMirrorEnabled(enabled: Boolean)
     fun setManualInternalController(guid: String?)
-    /** Saves the picked external controller, or clears the pick when [guid] is null or blank. */
-    fun setManualExternalController(guid: String?, name: String?)
+    /**
+     * Saves the picked external controller, or clears the pick when [guid] is null or blank. [id] is
+     * its [com.odininputmirror.domain.model.ControllerDevice.stableId], when it has one.
+     */
+    fun setManualExternalController(guid: String?, name: String?, id: String? = null)
 
     /** Saves the favourite external controller, or clears it when [id] is null or blank. */
     fun setFavoriteExternalController(id: String?, name: String?)

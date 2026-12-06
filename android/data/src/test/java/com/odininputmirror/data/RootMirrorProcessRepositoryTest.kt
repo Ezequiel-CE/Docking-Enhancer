@@ -460,8 +460,8 @@ private class FakeSettingsRepository(
         state = state.copy(manualInternalGuid = guid)
     }
 
-    override fun setManualExternalController(guid: String?, name: String?) {
-        state = state.copy(manualExternalGuid = guid, manualExternalName = name)
+    override fun setManualExternalController(guid: String?, name: String?, id: String?) {
+        state = state.copy(manualExternalGuid = guid, manualExternalName = name, manualExternalId = id)
     }
 
     override fun setFavoriteExternalController(id: String?, name: String?) {

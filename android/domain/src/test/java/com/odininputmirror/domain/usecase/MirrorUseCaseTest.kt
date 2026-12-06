@@ -295,6 +295,92 @@ class MirrorUseCaseTest {
     }
 
     @Test
+    fun autoMirrorTellsTwoPadsOfOneModelApartByTheirStableId() {
+        // Both republished by the firmware: same twin guid, same name. Only the id says which one.
+        val twinGuid = "00000000000001110000000000002020"
+        val first = externalController(
+            path = "/dev/input/event9", guid = twinGuid, controllerNumber = 2,
+            name = "GameSir-Tegenaria Lite", stableId = "uniq/aaaa",
+        )
+        val second = externalController(
+            path = "/dev/input/event11", guid = twinGuid, controllerNumber = 3,
+            name = "GameSir-Tegenaria Lite", stableId = "uniq/bbbb",
+        )
+
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(localController(), first, second),
+            settings = MirrorSettings(
+                manualExternalGuid = twinGuid,
+                manualExternalName = "GameSir-Tegenaria Lite",
+                manualExternalId = "uniq/bbbb",
+            ),
+            mirrorRunning = false,
+        )
+
+        assertEquals(
+            AutoMirrorDecision.Start(mirrorRequest(source = "/dev/input/event11", sourceGuid = twinGuid)),
+            decision,
+        )
+    }
+
+    @Test
+    fun autoMirrorFollowsThePickedPadWhenTheFirmwareUntwinsIt() {
+        // Picked while twinned (guid 2020:0111); now read from its own node under its real guid.
+        val untwinned = externalController(
+            path = "/dev/input/event11", guid = "000000000000301c0000000000002dc8",
+            name = "8BitDo 8BitDo Ultimate 2C Wireless Controller", stableId = "uniq/e4aa8fa3ba",
+        )
+        val otherTwin = externalController(
+            path = "/dev/input/event9", guid = "00000000000001110000000000002020", controllerNumber = 3,
+            name = "Microsoft X-Box 360 pad", stableId = "045e:028e/phys/usb-1.4.3/input0",
+        )
+
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(localController(), otherTwin, untwinned),
+            settings = MirrorSettings(
+                manualExternalGuid = "00000000000001110000000000002020",
+                manualExternalName = "8BitDo 8BitDo Ultimate 2C Wireless Controller",
+                manualExternalId = "uniq/e4aa8fa3ba",
+            ),
+            mirrorRunning = false,
+        )
+
+        assertEquals(
+            AutoMirrorDecision.Start(
+                mirrorRequest(source = "/dev/input/event11", sourceGuid = "000000000000301c0000000000002dc8"),
+            ),
+            decision,
+        )
+    }
+
+    @Test
+    fun autoMirrorFallsBackToGuidAndNameWhenThePickedIdIsNotListed() {
+        // A pad with no serial, replugged into another port: its id moved, its guid and name did not.
+        val pad = externalController(
+            path = "/dev/input/event9", guid = "twin-guid", name = "GameSir-Tegenaria Lite",
+            stableId = "3537:1094/phys/usb-1.4.2/input0",
+        )
+
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(localController(), pad),
+            settings = MirrorSettings(
+                manualExternalGuid = "twin-guid",
+                manualExternalName = "GameSir-Tegenaria Lite",
+                manualExternalId = "3537:1094/phys/usb-1.4.1/input0",
+            ),
+            mirrorRunning = false,
+        )
+
+        assertEquals(
+            AutoMirrorDecision.Start(mirrorRequest(source = "/dev/input/event9", sourceGuid = "twin-guid")),
+            decision,
+        )
+    }
+
+    @Test
     fun autoMirrorWaitsWhenOnlyADeviceSharingThePickedGuidIsPresent() {
         val sharedGuid = "00000000000030010000000000002022"
         val virtualMouse = externalController(
@@ -955,8 +1041,8 @@ private class FakeMirrorSettingsRepository(
         state = state.copy(manualInternalGuid = guid)
     }
 
-    override fun setManualExternalController(guid: String?, name: String?) {
-        state = state.copy(manualExternalGuid = guid, manualExternalName = name)
+    override fun setManualExternalController(guid: String?, name: String?, id: String?) {
+        state = state.copy(manualExternalGuid = guid, manualExternalName = name, manualExternalId = id)
     }
 
     override fun setFavoriteExternalController(id: String?, name: String?) {

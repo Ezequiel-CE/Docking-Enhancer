@@ -33,7 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.odininputmirror.domain.model.ControllerDevice
-import com.odininputmirror.domain.model.matchesManualPick
+import com.odininputmirror.domain.model.selectExternalController
 import com.odininputmirror.ui.theme.Palette
 
 // The two modal surfaces of the mirror screen: the dead end for an unsupported device, and the
@@ -80,6 +80,9 @@ internal fun ControllerPicker(
     // Matched too when given: a guid is only vendor:product, so two devices can share one (the RP5's
     // virtual mouse and a republished pad), and the guid alone would mark both as selected.
     selectedName: String? = null,
+    // The pick's stable id, when it recorded one: the only thing that tells two pads of one model
+    // apart, and that still finds the picked pad after the firmware twins or untwins it.
+    selectedId: String? = null,
     // The picked device, or null for automatic. Devices without a guid cannot be saved as a pick.
     onSelect: (ControllerDevice?) -> Unit,
     onClose: () -> Unit,
@@ -109,10 +112,15 @@ internal fun ControllerPicker(
                         modifier = Modifier.padding(vertical = 12.dp),
                     )
                 } else {
+                    // The same rule the mirror uses, so the tick is on the pad actually mirrored:
+                    // by stable id first, guid and name only when no listed pad carries that id.
+                    val picked = selectedGuid?.let {
+                        devices.selectExternalController(null, selectedGuid, selectedName, manualId = selectedId)
+                    }
                     devices.forEach { device ->
                         PickerOption(
                             name = device.name,
-                            selected = device.matchesManualPick(selectedGuid, selectedName),
+                            selected = picked != null && device == picked,
                         ) { if (device.guid.isNotEmpty()) onSelect(device) }
                     }
                 }
