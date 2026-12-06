@@ -1,18 +1,19 @@
 # SDL_GameControllerDB
 
-Bundled at `android/data/src/main/assets/gamecontrollerdb.txt`, filtered to the `platform:Linux` and
-`platform:Android` entries of the community database at
+Bundled at `android/data/src/main/assets/gamecontrollerdb.txt`, filtered to the `platform:Linux`
+entries of the community database at
 https://github.com/mdqinc/SDL_GameControllerDB — the daemon reads the pad's Linux event stream, so
-those are the entries that describe what it sees.
+those are the entries that describe what it sees. Android entries number their controls by Android's
+own scheme and are left out. Refresh with `scripts/refresh-gamecontrollerdb.ps1`.
 
 Licensed under the zlib license (see [LICENSE.txt](LICENSE.txt)), copyright Sam Lantinga and the
 database's community of contributors.
 
 ## What it is used for
 
-A first-time default. When a controller the database knows is seen and the user has never mapped it,
-its entry is translated into this app's binding table so the pad works before the editor is ever
-opened. The editor then edits over that default like over any other mapping.
+The profile of a controller the user has not mapped themselves. It is looked up live on every mirror
+start, matching the pad's SDL GUID the way SDL does (exact, then without CRC, then without version,
+then vendor:product), and is never copied into the user's own settings.
 
 ## The index translation
 
