@@ -14,6 +14,8 @@ import com.odininputmirror.data.InputMirrorGraph
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.profile.ProfileSource
+import com.odininputmirror.ui.profile.ControllerTestController
+import com.odininputmirror.ui.profile.MappingWizardController
 import com.odininputmirror.domain.model.MirrorStatus
 import com.odininputmirror.domain.model.findSavedControllerDevice
 import com.odininputmirror.domain.model.selectExternalController
@@ -75,25 +77,41 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
     private val _state = MutableStateFlow(MirrorUiState())
     val state: StateFlow<MirrorUiState> = _state.asStateFlow()
 
-    // Owned rather than injected as a second ViewModel: it lives and dies with this screen, and
-    // borrowing this scope is what keeps its polling tied to the same lifecycle.
-    val mappingEditor = MappingEditorController(
-        mappings = graph.mappingRepository,
+    // Owned rather than injected as second ViewModels: they live and die with this screen, and
+    // borrowing this scope is what keeps their polling tied to the same lifecycle.
+    val mappingWizard = MappingWizardController(
+        profiles = graph.profileRepository,
         devices = graph.inputDeviceRepository,
         process = graph.processRepository,
         settings = graph.settingsRepository,
-        // The database is consulted live now; there is no default to seed.
-        seedDefaultMapping = {},
         scope = viewModelScope,
-        // Fired once the editor has finished writing, so the card's badge reflects what was just
-        // saved instead of waiting for a supervisor snapshot that a mapping edit never triggers.
-        onMappingChanged = ::refreshMappingBadges,
+        // The card's badge is read straight back out of storage once the profile is written.
+        onSaved = ::refreshMappingBadges,
     )
 
-    fun openMappingEditor() {
+    val controllerTest = ControllerTestController(
+        devices = graph.inputDeviceRepository,
+        process = graph.processRepository,
+        scope = viewModelScope,
+    )
+
+    /**
+     * Open the guided mapping, prefilled with the profile in force (the user's or the database's), so
+     * Skip keeps what already works and only the wrong controls need a press.
+     */
+    fun openMappingWizard() {
         val device = _state.value.externalDevice ?: return
         val key = device.mappingKey ?: return
-        mappingEditor.open(device.name, key)
+        controllerTest.close()
+        viewModelScope.launch {
+            val current = withContext(Dispatchers.IO) { graph.currentProfile(key) }
+            mappingWizard.open(device.name, key, startFrom = current?.mapping)
+        }
+    }
+
+    fun openControllerTest() {
+        val device = _state.value.externalDevice ?: return
+        controllerTest.open(device.name)
     }
 
     init {

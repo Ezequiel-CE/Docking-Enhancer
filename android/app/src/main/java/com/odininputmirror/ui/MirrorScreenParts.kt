@@ -127,6 +127,8 @@ internal fun DeviceCard(
     // Where the controller's profile came from ("Database: …", "Your profile"…); null hides the line.
     profileStatus: String? = null,
     onEditMapping: (() -> Unit)? = null,
+    // Opens the live test view; null hides the button (no mirror running to test through).
+    onTest: (() -> Unit)? = null,
     // This card's controller is the pinned favourite: gold outline, and the star filled in.
     favorite: Boolean = false,
     // Null hides the star (the local card, or an external card with nothing to pin).
@@ -226,6 +228,16 @@ internal fun DeviceCard(
                         onClick = { onEditMapping?.invoke() },
                         focusRequester = firstActionFocus,
                         // Up returns to the card only when it can take focus (a pinned card can't).
+                        up = if (onClick != null) cardFocus else FocusRequester.Default,
+                    )
+                }
+                if (showMapping && onTest != null) {
+                    CardAction(
+                        text = "Test",
+                        ink = Palette.accent,
+                        fill = Palette.accentSoft,
+                        active = false,
+                        onClick = onTest,
                         up = if (onClick != null) cardFocus else FocusRequester.Default,
                     )
                 }

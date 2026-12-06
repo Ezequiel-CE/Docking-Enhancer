@@ -9,6 +9,7 @@ import com.odininputmirror.domain.model.mappingSlots
 import com.odininputmirror.domain.profile.ControllerIdentity
 import com.odininputmirror.domain.profile.Layout
 import com.odininputmirror.domain.profile.ProfileSource
+import com.odininputmirror.domain.profile.ResolvedProfile
 import com.odininputmirror.domain.profile.SdlMapping
 import com.odininputmirror.domain.profile.compileBindings
 import com.odininputmirror.domain.profile.identitySources
@@ -37,11 +38,14 @@ internal class ControllerProfiles(
     private val databaseHits = ConcurrentHashMap<ControllerIdentity, Pair<String, SdlMapping>>()
     private val databaseMisses: MutableSet<ControllerIdentity> = ConcurrentHashMap.newKeySet()
 
-    // What the last push resolved for each pad, for the controller card to say.
-    private val lastSources = ConcurrentHashMap<MappingKey, ProfileSource>()
+    // What the last push resolved for each pad, for the controller card and the wizard's prefill.
+    private val lastResolved = ConcurrentHashMap<MappingKey, ResolvedProfile>()
 
     /** The profile source the last push used for [key]; null before any push could resolve one. */
-    fun lastSource(key: MappingKey): ProfileSource? = lastSources[key]
+    fun lastSource(key: MappingKey): ProfileSource? = lastResolved[key]?.source
+
+    /** The whole profile the last push used for [key]. */
+    fun lastProfile(key: MappingKey): ResolvedProfile? = lastResolved[key]
 
     fun bindingsFor(key: MappingKey, sourcePath: String): ControllerMapping {
         // Without either layout nothing can be resolved honestly: forward everything untouched, and
@@ -60,7 +64,7 @@ internal class ControllerProfiles(
             users = profiles.users(key),
             database = { database(key) },
         )
-        lastSources[key] = resolved.source
+        lastResolved[key] = resolved
 
         val named = resolved.mapping?.resolve(resolved.layout ?: read).orEmpty()
         // Roles the profile does not name still get their own code as a source, so a remap reaches

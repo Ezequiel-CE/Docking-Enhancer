@@ -4,6 +4,7 @@ import android.content.Context
 import com.odininputmirror.domain.model.ControllerMapping
 import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.profile.ProfileSource
+import com.odininputmirror.domain.profile.ResolvedProfile
 import com.odininputmirror.domain.repository.DockStateRepository
 import com.odininputmirror.domain.repository.InputDeviceRepository
 import com.odininputmirror.domain.repository.MappingRepository
@@ -89,6 +90,9 @@ class InputMirrorGraph private constructor(context: Context, forceDockMode: Bool
 
     /** Where the profile the last push used for [key] came from; null before any push. */
     fun profileSource(key: MappingKey): ProfileSource? = controllerProfiles.lastSource(key)
+
+    /** The profile the last push used for [key], to prefill the wizard with; null before any push. */
+    fun currentProfile(key: MappingKey): ResolvedProfile? = controllerProfiles.lastProfile(key)
 
     /**
      * The shareable diagnostics text: device, status, every input device, the kernel's view, the

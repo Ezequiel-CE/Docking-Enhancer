@@ -159,9 +159,9 @@ class MappingWizardController(
                 return@launch
             }
             while (isActive) {
-                val read = process.readCaptures(offset)
-                offset = read.offset
-                val result = read.results.firstOrNull()
+                val log = process.readCaptures(offset)
+                offset = log.offset
+                val result = log.results.firstOrNull()
                 if (result != null) {
                     val built = wizard ?: return@launch
                     val outcome = built.accept(_state.value.wizard, result)

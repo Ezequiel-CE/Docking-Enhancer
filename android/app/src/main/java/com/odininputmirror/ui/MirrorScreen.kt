@@ -1,5 +1,7 @@
 package com.odininputmirror.ui
 
+import com.odininputmirror.ui.profile.ControllerTestScreen
+import com.odininputmirror.ui.profile.MappingWizardScreen
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.domain.profile.describeProfileSource
 import android.content.Context
@@ -66,7 +68,8 @@ internal fun Context.findMainActivity(): MainActivity? {
 @Composable
 fun MirrorScreen(viewModel: MirrorViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val editorState by viewModel.mappingEditor.state.collectAsStateWithLifecycle()
+    val wizardState by viewModel.mappingWizard.state.collectAsStateWithLifecycle()
+    val testState by viewModel.controllerTest.state.collectAsStateWithLifecycle()
     // Above the early returns: it has to survive the main screen leaving composition while Settings
     // is up, and so does the note to give the gear its focus back on the way out.
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
@@ -88,14 +91,28 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
 
     // A whole screen rather than an overlay: mapping is the only thing happening while it is open,
     // and the controller is answering it instead of driving whatever would show through behind.
-    if (editorState.open) {
-        MappingEditorScreen(
-            state = editorState,
-            onBind = { viewModel.mappingEditor.bind(it) },
-            onClear = { viewModel.mappingEditor.clear(it) },
-            onCancelBind = { viewModel.mappingEditor.cancelBind() },
-            onClearAll = { viewModel.mappingEditor.clearAll() },
-            onClose = { viewModel.mappingEditor.close() },
+    if (wizardState.open) {
+        // A saved profile goes straight to the test view: checking it is the obvious next thing.
+        LaunchedEffect(wizardState.saved) {
+            if (wizardState.saved) {
+                viewModel.mappingWizard.close()
+                viewModel.openControllerTest()
+            }
+        }
+        MappingWizardScreen(
+            state = wizardState,
+            onBack = { viewModel.mappingWizard.back() },
+            onSkip = { viewModel.mappingWizard.skip() },
+            onFinish = { viewModel.mappingWizard.finishLeavingRest() },
+            onCancel = { viewModel.mappingWizard.cancel() },
+        )
+        return
+    }
+    if (testState.open) {
+        ControllerTestScreen(
+            state = testState,
+            onMap = { viewModel.openMappingWizard() },
+            onClose = { viewModel.controllerTest.close() },
         )
         return
     }
@@ -299,8 +316,17 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
                     hasCustomMapping = state.hasCustomizations,
                     hasSeededMapping = state.profileSource is ProfileSource.Database,
                     profileStatus = state.profileSource?.let(::describeProfileSource),
-                    // The old slot editor is retired; the guided wizard takes its place (phase 2).
-                    onEditMapping = null,
+                    // Only offered once the controller has an identity to save a profile against.
+                    onEditMapping = if (state.externalDevice?.mappingKey != null) {
+                        { viewModel.openMappingWizard() }
+                    } else {
+                        null
+                    },
+                    onTest = if (state.externalDevice?.mappingKey != null && state.enabled) {
+                        { viewModel.openControllerTest() }
+                    } else {
+                        null
+                    },
                     favorite = state.hasFavoriteExternal,
                     // Unpinning is always offered; pinning only a pad that is here and identifiable.
                     onToggleFavorite = if (
