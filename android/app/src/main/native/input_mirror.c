@@ -310,8 +310,9 @@ struct mirror_state {
     // entering mouse mode can release all of it (see enter_mouse_mode).
     unsigned char key_down[KEY_CNT];
     int abs_present[ABS_CNT];
-    int abs_neutral[ABS_CNT];
-    int abs_last[ABS_CNT];
+    int abs_neutral[ABS_CNT];         // the SOURCE's rest values, in the source's own units
+    int abs_neutral_target[ABS_CNT];  // the same rest values as the target must be told them
+    int abs_last[ABS_CNT];            // what the target was last told, in the target's units
 };
 
 // Stamp the heartbeat by rewriting the held-open file in place. The watchdog on the app side only
@@ -399,9 +400,9 @@ static void release_target_holds(struct mirror_state *s) {
         }
     }
     for (int code = 0; code < ABS_CNT; code++) {
-        if (s->abs_present[code] && s->abs_last[code] != s->abs_neutral[code]) {
-            emit_event(s->target_fd, EV_ABS, (unsigned short)code, s->abs_neutral[code]);
-            s->abs_last[code] = s->abs_neutral[code];
+        if (s->abs_present[code] && s->abs_last[code] != s->abs_neutral_target[code]) {
+            emit_event(s->target_fd, EV_ABS, (unsigned short)code, s->abs_neutral_target[code]);
+            s->abs_last[code] = s->abs_neutral_target[code];
         }
     }
     emit_event(s->target_fd, EV_SYN, SYN_REPORT, 0);
@@ -812,6 +813,17 @@ int main(int argc, char **argv) {
     // their ranges (a trigger reporting 0..255 into one expecting -32767..32767, say).
     query_axis_ranges(s.source_fd, s.source_axes);
     query_axis_ranges(s.target_fd, s.target_axes);
+
+    // Unbound axes are forwarded in the target's units (see mapping_apply), so what the target holds
+    // has to be compared and reset in those units too — otherwise entering mouse mode would "release"
+    // a stick by parking it at the source's raw centre, which on a 0..255 pad is far off-centre.
+    for (int code = 0; code < ABS_CNT; code++) {
+        if (s.abs_present[code]) {
+            s.abs_neutral_target[code] = mapping_scale_axis(&s.source_axes[code], &s.target_axes[code],
+                                                            s.abs_neutral[code], 0);
+            s.abs_last[code] = s.abs_neutral_target[code];
+        }
+    }
 
     // A config file, when present, is the authority; the command-line flags are only what to start
     // from if it is missing or unreadable. Reading it here also means a daemon restarted for an

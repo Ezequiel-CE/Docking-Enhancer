@@ -54,6 +54,7 @@ path.
 | T10 button→axis | A button bound to a stick direction arriving at partial deflection, or sticking at full. |
 | T11 capture expiry | A wizard that died mid-step leaving the pad permanently mute, with no way to revive it from the controller itself. |
 | T12 virtual mouse | The pointer failing to appear on Select+R3, the pad still driving the game while the cursor is up, or — worst — a uinput pointer outliving the daemon with nothing left to destroy it. |
+| T13 axis rescale | A pad read from its raw HID node (0..255 axes) reaching the target unscaled: buttons work, sticks and triggers look dead. |
 
 ## Measuring what the mirror costs
 
