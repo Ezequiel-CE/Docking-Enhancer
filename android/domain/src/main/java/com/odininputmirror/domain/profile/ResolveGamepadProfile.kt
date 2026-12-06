@@ -56,3 +56,13 @@ fun resolveGamepadProfile(
     if (real == null || read != real) return ResolvedProfile(ProfileSource.UnrecognisedLayout, null, null)
     return ResolvedProfile(ProfileSource.Database(name), mapping, read)
 }
+
+/** The controller card's line for where the profile in force came from (spec §4). */
+fun describeProfileSource(source: ProfileSource): String = when (source) {
+    ProfileSource.Firmware -> "Translated by the console"
+    ProfileSource.User -> "Your profile"
+    is ProfileSource.Database -> "Database: ${source.name}"
+    ProfileSource.StaleUser -> "Your profile was made for another layout — map again"
+    ProfileSource.UnrecognisedLayout -> "Unrecognised layout — map it"
+    ProfileSource.Unknown -> "Unknown controller — map it"
+}

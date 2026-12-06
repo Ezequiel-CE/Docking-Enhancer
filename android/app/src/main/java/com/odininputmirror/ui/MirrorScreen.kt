@@ -1,5 +1,7 @@
 package com.odininputmirror.ui
 
+import com.odininputmirror.domain.profile.ProfileSource
+import com.odininputmirror.domain.profile.describeProfileSource
 import android.content.Context
 import android.content.ContextWrapper
 import androidx.compose.foundation.background
@@ -294,14 +296,11 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
                     onClick = {
                         if (!state.busy && !state.hasFavoriteExternal) externalPickerOpen = true
                     },
-                    hasCustomMapping = (state.mappedControlCount ?: 0) > 0,
-                    hasSeededMapping = state.hasSeededMapping,
-                    // Only offered once the controller has an identity to save a mapping against.
-                    onEditMapping = if (state.externalDevice?.mappingKey != null) {
-                        { viewModel.openMappingEditor() }
-                    } else {
-                        null
-                    },
+                    hasCustomMapping = state.hasCustomizations,
+                    hasSeededMapping = state.profileSource is ProfileSource.Database,
+                    profileStatus = state.profileSource?.let(::describeProfileSource),
+                    // The old slot editor is retired; the guided wizard takes its place (phase 2).
+                    onEditMapping = null,
                     favorite = state.hasFavoriteExternal,
                     // Unpinning is always offered; pinning only a pad that is here and identifiable.
                     onToggleFavorite = if (

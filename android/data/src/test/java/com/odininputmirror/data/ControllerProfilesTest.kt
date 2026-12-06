@@ -1,0 +1,148 @@
+package com.odininputmirror.data
+
+import com.odininputmirror.domain.model.Binding
+import com.odininputmirror.domain.model.ControlRef
+import com.odininputmirror.domain.model.ControllerDevice
+import com.odininputmirror.domain.model.ControllerMapping
+import com.odininputmirror.domain.model.MappingKey
+import com.odininputmirror.domain.model.TargetTraits
+import com.odininputmirror.domain.model.odinFallbackTraits
+import com.odininputmirror.domain.profile.ControllerIdentity
+import com.odininputmirror.domain.profile.Layout
+import com.odininputmirror.domain.profile.ProfileSource
+import com.odininputmirror.domain.profile.Remaps
+import com.odininputmirror.domain.profile.SdlMapping
+import com.odininputmirror.domain.profile.UserProfile
+import com.odininputmirror.domain.repository.InputDeviceRepository
+import com.odininputmirror.domain.repository.MappingRepository
+import com.odininputmirror.domain.repository.ProfileRepository
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ControllerProfilesTest {
+    private val key = MappingKey("2dc8:3106")
+    private val identity = ControllerIdentity(3, 0x2dc8, 0x3106, 0x0110, "8BitDo Ultimate")
+    private val target = odinFallbackTraits()
+    private val targetLayout = Layout(target.keys, target.axes)
+    private val real = Layout(setOf(0x130, 0x131, 0x133, 0x134, 0x136, 0x137, 0x13a, 0x13b), setOf(0x00, 0x01, 0x10, 0x11))
+    private val dbLine = "03000000c82d00000631000010010000,8BitDo Ultimate,a:b1,b:b0,platform:Linux,"
+
+    private class FakeDevices(
+        var target: TargetTraits?,
+        var read: Layout?,
+        var real: Layout?,
+        val identity: ControllerIdentity?,
+    ) : InputDeviceRepository {
+        override fun getConnectedControllers(): List<ControllerDevice> = emptyList()
+        override fun targetTraits() = target
+        override fun sourceTraits(key: MappingKey) = real?.let { TargetTraits(it.keys, it.axes) }
+        override fun identity(key: MappingKey) = identity
+        override fun readNodeLayout(path: String) = read
+    }
+
+    private class FakeProfiles : ProfileRepository {
+        val users = mutableMapOf<MappingKey, List<UserProfile>>()
+        val remaps = mutableMapOf<MappingKey, Remaps>()
+        val migrated = mutableSetOf<MappingKey>()
+        override fun users(key: MappingKey) = users[key].orEmpty()
+        override fun saveUser(key: MappingKey, profile: UserProfile) {
+            users[key] = users[key].orEmpty().filter { it.fingerprint != profile.fingerprint } + profile
+        }
+        override fun clearUsers(key: MappingKey) { users.remove(key) }
+        override fun remaps(key: MappingKey) = remaps[key] ?: Remaps()
+        override fun saveRemaps(key: MappingKey, remaps: Remaps) { this.remaps[key] = remaps }
+        override fun isMigrated(key: MappingKey) = key in migrated
+        override fun markMigrated(key: MappingKey) { migrated += key }
+    }
+
+    private class FakeLegacy(var mapping: ControllerMapping = ControllerMapping(), var seeded: Boolean = false) : MappingRepository {
+        var cleared = false
+        override fun get(key: MappingKey) = mapping
+        override fun save(key: MappingKey, mapping: ControllerMapping) { this.mapping = mapping }
+        override fun clear(key: MappingKey) { mapping = ControllerMapping(); seeded = false; cleared = true }
+        override fun isSeeded(key: MappingKey) = seeded
+        override fun setSeeded(key: MappingKey, seeded: Boolean) { this.seeded = seeded }
+    }
+
+    private fun profiles(
+        devices: FakeDevices,
+        store: FakeProfiles = FakeProfiles(),
+        legacy: FakeLegacy = FakeLegacy(),
+        lines: List<String> = listOf(dbLine),
+    ) = ControllerProfiles({ lines.asSequence() }, devices, store, legacy)
+
+    @Test
+    fun databaseProfileOnTheRealLayout() {
+        val subject = profiles(FakeDevices(target, read = real, real = real, identity = identity))
+        val bindings = subject.bindingsFor(key, "/dev/input/event9").bindings.toSet()
+        assertEquals(
+            setOf(
+                Binding(ControlRef.button(0x131), ControlRef.button(0x130)),
+                Binding(ControlRef.button(0x130), ControlRef.button(0x131)),
+            ),
+            bindings,
+        )
+        assertEquals(ProfileSource.Database("8BitDo Ultimate"), subject.lastSource(key))
+    }
+
+    @Test
+    fun templateTwinIgnoresEvenALegacyHandMadeMapping() {
+        // The open bug: a hand-edited copy of the database default, read through a twin that already
+        // speaks the internal pad's layout. It must not translate a second time.
+        val legacy = FakeLegacy(ControllerMapping(listOf(Binding(ControlRef.button(0x131), ControlRef.button(0x130)))), seeded = false)
+        val subject = profiles(FakeDevices(target, read = targetLayout, real = real, identity = identity), legacy = legacy)
+        val bindings = subject.bindingsFor(key, "/dev/input/event9")
+        // Migrated as a preference (B acts as A), not as a hardware translation of the twin's codes.
+        assertEquals(listOf(Binding(ControlRef.button(0x131), ControlRef.button(0x130))), bindings.bindings)
+        assertEquals(ProfileSource.Firmware, subject.lastSource(key))
+    }
+
+    @Test
+    fun seededLegacyIsDroppedOnce() {
+        val store = FakeProfiles()
+        val legacy = FakeLegacy(ControllerMapping(listOf(Binding(ControlRef.button(0x131), ControlRef.button(0x130)))), seeded = true)
+        val subject = profiles(FakeDevices(target, read = real, real = real, identity = identity), store, legacy)
+        subject.bindingsFor(key, "/dev/input/event9")
+        assertTrue(legacy.cleared)
+        assertTrue(store.isMigrated(key))
+        assertTrue(store.users(key).isEmpty())
+    }
+
+    @Test
+    fun handMadeLegacyBecomesAUserProfileForTheReadLayout() {
+        val store = FakeProfiles()
+        val legacy = FakeLegacy(ControllerMapping(listOf(Binding(ControlRef.button(0x133), ControlRef.button(0x130)))))
+        val subject = profiles(FakeDevices(target, read = real, real = real, identity = identity), store, legacy)
+        subject.bindingsFor(key, "/dev/input/event9")
+        assertEquals("a:b2", store.users(key).single().mapping.format())
+        assertEquals(ProfileSource.User, subject.lastSource(key))
+    }
+
+    @Test
+    fun noReadableTargetForwardsUntouched() {
+        val subject = profiles(FakeDevices(null, read = real, real = real, identity = identity))
+        assertTrue(subject.bindingsFor(key, "/dev/input/event9").isEmpty)
+        assertNull(subject.lastSource(key))
+    }
+
+    @Test
+    fun migrationWaitsForReadableLayouts() {
+        val store = FakeProfiles()
+        val legacy = FakeLegacy(ControllerMapping(listOf(Binding(ControlRef.button(0x133), ControlRef.button(0x130)))))
+        profiles(FakeDevices(target, read = null, real = real, identity = identity), store, legacy).bindingsFor(key, "/x")
+        assertFalse(store.isMigrated(key))
+        assertFalse(legacy.cleared)
+    }
+
+    @Test
+    fun remapsApplyToRolesTheProfileDoesNotName() {
+        val store = FakeProfiles().apply { saveRemaps(key, Remaps.swapFaceButtons()) }
+        val subject = profiles(FakeDevices(target, read = real, real = real, identity = identity), store, lines = emptyList())
+        val byTarget = subject.bindingsFor(key, "/x").bindings.associate { it.target to it.source }
+        assertEquals(ControlRef.button(0x133), byTarget[ControlRef.button(0x134)])
+        assertEquals(ProfileSource.Unknown, subject.lastSource(key))
+    }
+}

@@ -472,19 +472,17 @@ class InputMirrorSupervisorService : Service() {
     }
 
     /**
-     * The mapping saved for whichever controller is about to be mirrored.
+     * The binding table for whichever controller is about to be mirrored.
      *
-     * Resolved here, from the device list, because the mapping belongs to the REAL controller and
-     * only the device list knows which real device is behind the source path — the source itself is
-     * the firmware's twin, whose identity every external pad shares.
+     * Keyed from the device list, because a profile belongs to the REAL controller and only the
+     * device list knows which real device is behind the source path — the source itself is the
+     * firmware's twin, whose identity every external pad shares. Resolved fresh on every push.
      */
     private fun mappingFor(devices: List<ControllerDevice>, sourcePath: String?): ControllerMapping {
+        if (sourcePath == null) return ControllerMapping()
         val key = devices.firstOrNull { it.path == sourcePath }?.mappingKey
             ?: return ControllerMapping()
-        // A pad the bundled database knows starts life already mapped; a pad the user has touched is
-        // left exactly as they saved it.
-        graph.seedDefaultMapping(key)
-        return graph.mappingRepository.get(key)
+        return graph.bindingsFor(key, sourcePath)
     }
 
     private fun startMirror(request: MirrorStartRequest): Boolean {

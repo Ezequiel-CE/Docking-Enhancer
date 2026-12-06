@@ -59,4 +59,16 @@ class SdlMappingTest {
         assertNull(SdlJoystickIndex.buttonIndexOf(0x132, keys))
         assertNull(SdlJoystickIndex.axisIndexOf(0x10, axes))
     }
+
+    @Test
+    fun buttonWalkStartsAtGamepadRangeAndWrapsToLowCodes() {
+        val keys = setOf(0x130, 0x131, 0x133, 0x134, 0x13a, 0x9e)
+        assertEquals(listOf(0x130, 0x131, 0x133, 0x134, 0x13a, 0x9e), SdlJoystickIndex.buttonCodes(keys))
+    }
+
+    @Test
+    fun axisWalkSkipsTheHatRange() {
+        val axes = setOf(0x00, 0x01, 0x02, 0x05, 0x09, 0x0a, 0x10, 0x11)
+        assertEquals(listOf(0x00, 0x01, 0x02, 0x05, 0x09, 0x0a), SdlJoystickIndex.axisCodes(axes))
+    }
 }

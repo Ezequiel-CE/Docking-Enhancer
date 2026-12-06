@@ -20,4 +20,9 @@ interface ProfileRepository {
     fun remaps(key: MappingKey): Remaps
 
     fun saveRemaps(key: MappingKey, remaps: Remaps)
+
+    /** True once this controller's old-editor mapping, if any, has been carried over. */
+    fun isMigrated(key: MappingKey): Boolean
+
+    fun markMigrated(key: MappingKey)
 }

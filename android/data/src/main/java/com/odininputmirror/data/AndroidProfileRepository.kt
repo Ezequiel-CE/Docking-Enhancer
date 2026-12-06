@@ -23,8 +23,10 @@ internal class AndroidProfileRepository(context: Context) : ProfileRepository {
 
     override fun saveRemaps(key: MappingKey, remaps: Remaps) = update(key) { it.copy(remaps = remaps) }
 
-    /** True once this controller has a record, migrated or made, so legacy data is never read again. */
-    fun hasRecord(key: MappingKey): Boolean = prefs.contains(keyOf(key))
+    // A record exists once anything was written, and migration writes one even when nothing moved.
+    override fun isMigrated(key: MappingKey): Boolean = prefs.contains(keyOf(key))
+
+    override fun markMigrated(key: MappingKey) = update(key) { it }
 
     private fun read(key: MappingKey): ProfileRecord = ProfileCodec.decode(prefs.getString(keyOf(key), null))
 

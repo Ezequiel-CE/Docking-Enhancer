@@ -1,11 +1,15 @@
 package com.odininputmirror.data
 
 import android.content.Context
+import com.odininputmirror.domain.model.ControllerMapping
+import com.odininputmirror.domain.model.MappingKey
+import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.domain.repository.DockStateRepository
 import com.odininputmirror.domain.repository.InputDeviceRepository
 import com.odininputmirror.domain.repository.MappingRepository
 import com.odininputmirror.domain.repository.MirrorProcessRepository
 import com.odininputmirror.domain.repository.MirrorSettingsRepository
+import com.odininputmirror.domain.repository.ProfileRepository
 import com.odininputmirror.domain.usecase.GetConnectedDevicesUseCase
 import com.odininputmirror.domain.usecase.GetMirrorStatusUseCase
 import com.odininputmirror.domain.usecase.ResolveAutoMirrorDecisionUseCase
@@ -41,7 +45,9 @@ class InputMirrorGraph private constructor(context: Context, forceDockMode: Bool
         files = files,
         shell = shell,
     )
+    // Read only to migrate what the old editor saved; ControllerProfiles clears it once carried over.
     val mappingRepository: MappingRepository = AndroidMappingRepository(appContext)
+    val profileRepository: ProfileRepository = AndroidProfileRepository(appContext)
     private val learnedHandheldStore = LearnedHandheldStore(appContext)
 
     val inputDeviceRepository: InputDeviceRepository = AndroidInputDeviceRepository(
@@ -59,20 +65,30 @@ class InputMirrorGraph private constructor(context: Context, forceDockMode: Bool
         onLearnedVendorChanged = learnedHandheldStore::setFirmwareVendor,
     )
 
-    // First-time defaults from the bundled SDL_GameControllerDB (see third-party/gamecontrollerdb).
-    // The asset is re-read per seeding because seeding happens at most once per new controller.
-    internal val defaultMappingSeeder = DefaultMappingSeeder(
+    // Profiles from the user, the bundled SDL_GameControllerDB (see third-party/gamecontrollerdb) or
+    // the firmware, resolved on every push. The asset is read at most once per controller.
+    private val controllerProfiles = ControllerProfiles(
         databaseLines = {
             appContext.assets.open("gamecontrollerdb.txt").bufferedReader().readLines().asSequence()
         },
         devices = inputDeviceRepository,
-        mappings = mappingRepository,
+        profiles = profileRepository,
+        legacy = mappingRepository,
+        warn = { AppLog.w("ControllerProfiles", it) },
     )
 
-    /** Seed a known controller's default mapping if the user has never mapped it. Safe to repeat. */
-    fun seedDefaultMapping(key: com.odininputmirror.domain.model.MappingKey) {
-        runCatching { defaultMappingSeeder.seedIfEmpty(key) }
-    }
+    /**
+     * The binding table for the controller behind [key], read through [sourcePath]. BLOCKS on /proc
+     * reads. Never throws: a failure forwards the pad untouched rather than refusing to mirror it.
+     */
+    fun bindingsFor(key: MappingKey, sourcePath: String): ControllerMapping =
+        runCatching { controllerProfiles.bindingsFor(key, sourcePath) }.getOrElse { failure ->
+            AppLog.w("ControllerProfiles", "Could not resolve a profile for ${key.value}", failure)
+            ControllerMapping()
+        }
+
+    /** Where the profile the last push used for [key] came from; null before any push. */
+    fun profileSource(key: MappingKey): ProfileSource? = controllerProfiles.lastSource(key)
 
     /**
      * The shareable diagnostics text: device, status, every input device, the kernel's view, the
@@ -113,7 +129,7 @@ class InputMirrorGraph private constructor(context: Context, forceDockMode: Bool
          * The supervisor service and the screen both need it, and building two was not free: each
          * carried its own [PServerExec] — hence its own cached binder and its own "does this device
          * answer" verdict, which costs a blocking transact to establish — and its own
-         * [DefaultMappingSeeder], whose cache of pads the database does not know could then disagree
+         * [ControllerProfiles], whose database cache and last resolved sources could then disagree
          * with the other's. One graph pays each of those once.
          *
          * [forceDockMode] is honoured from whoever builds it first. That is not a race in practice:

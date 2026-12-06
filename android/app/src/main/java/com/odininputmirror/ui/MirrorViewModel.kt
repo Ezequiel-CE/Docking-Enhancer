@@ -13,6 +13,7 @@ import com.odininputmirror.data.AppLog
 import com.odininputmirror.data.InputMirrorGraph
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.MappingKey
+import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.domain.model.MirrorStatus
 import com.odininputmirror.domain.model.findSavedControllerDevice
 import com.odininputmirror.domain.model.selectExternalController
@@ -44,11 +45,10 @@ data class MirrorUiState(
     val favoriteExternalId: String? = null,
     val favoriteExternalName: String? = null,
     val unsupported: Boolean = false,
-    // How many controls the external controller has captured, for the card. Null when it has no
-    // identity to key a mapping on.
-    val mappedControlCount: Int? = null,
-    // The external pad carries an untouched database default (as opposed to the user's own mapping).
-    val hasSeededMapping: Boolean = false,
+    // The user made something for the external pad: a profile of their own or a remap.
+    val hasCustomizations: Boolean = false,
+    // Where the external pad's profile came from, as the last push resolved it; null before one.
+    val profileSource: ProfileSource? = null,
     // The service is published but never answers (Odin 2 Mini). Distinct from absent, because
     // telling that owner their device "doesn't have it" would be flatly wrong.
     val serviceUnresponsive: Boolean = false,
@@ -82,7 +82,8 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         devices = graph.inputDeviceRepository,
         process = graph.processRepository,
         settings = graph.settingsRepository,
-        seedDefaultMapping = graph::seedDefaultMapping,
+        // The database is consulted live now; there is no default to seed.
+        seedDefaultMapping = {},
         scope = viewModelScope,
         // Fired once the editor has finished writing, so the card's badge reflects what was just
         // saved instead of waiting for a supervisor snapshot that a mapping edit never triggers.
@@ -210,25 +211,18 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 manualExternalId = status.manualExternalId,
                 favoriteExternalId = status.favoriteExternalId,
                 favoriteExternalName = status.favoriteExternalName,
-                // Database defaults deliberately do not count: the green border and CUSTOM MAPPING
+                // Database profiles deliberately do not count: the green border and CUSTOM MAPPING
                 // badge mean "the user made this", and a pad that merely matched its profile would
                 // otherwise wear them out of the box.
-                mappedControlCount = externalDevice?.mappingKey?.let(::mappedCountFor),
-                hasSeededMapping = externalDevice?.mappingKey?.let(::isSeededFor) ?: false,
+                hasCustomizations = externalDevice?.mappingKey?.let(::hasCustomizationsFor) ?: false,
+                profileSource = externalDevice?.mappingKey?.let(graph::profileSource),
                 message = buildStatusMessage(status, available),
             )
         }
     }
 
-    // Database defaults deliberately do not count as "mapped": the green border and CUSTOM MAPPING
-    // badge mean "the user made this", and a pad that merely matched its profile would otherwise
-    // wear them out of the box.
-    private fun mappedCountFor(key: MappingKey): Int? =
-        graph.mappingRepository.get(key).boundControlCount
-            .takeIf { it > 0 && !graph.mappingRepository.isSeeded(key) }
-
-    private fun isSeededFor(key: MappingKey): Boolean =
-        graph.mappingRepository.isSeeded(key) && !graph.mappingRepository.get(key).isEmpty
+    private fun hasCustomizationsFor(key: MappingKey): Boolean =
+        graph.profileRepository.users(key).isNotEmpty() || !graph.profileRepository.remaps(key).isEmpty
 
     /**
      * Recompute just the badge fields after the editor writes.
@@ -242,10 +236,10 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
     fun refreshMappingBadges() {
         viewModelScope.launch {
             val key = _state.value.externalDevice?.mappingKey ?: return@launch
-            val (count, seeded) = withContext(Dispatchers.IO) {
-                mappedCountFor(key) to isSeededFor(key)
+            val (custom, source) = withContext(Dispatchers.IO) {
+                hasCustomizationsFor(key) to graph.profileSource(key)
             }
-            _state.update { it.copy(mappedControlCount = count, hasSeededMapping = seeded) }
+            _state.update { it.copy(hasCustomizations = custom, profileSource = source) }
         }
     }
 

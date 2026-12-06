@@ -124,6 +124,8 @@ internal fun DeviceCard(
     hasCustomMapping: Boolean = false,
     // True when the controller carries an untouched database default instead: badge only, no green.
     hasSeededMapping: Boolean = false,
+    // Where the controller's profile came from ("Database: …", "Your profile"…); null hides the line.
+    profileStatus: String? = null,
     onEditMapping: (() -> Unit)? = null,
     // This card's controller is the pinned favourite: gold outline, and the star filled in.
     favorite: Boolean = false,
@@ -200,6 +202,16 @@ internal fun DeviceCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        if (profileStatus != null && selected) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = profileStatus,
+                color = Palette.textMuted,
+                fontSize = 11.sp,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
 
         if (hasActions) {
             Spacer(Modifier.height(12.dp))
