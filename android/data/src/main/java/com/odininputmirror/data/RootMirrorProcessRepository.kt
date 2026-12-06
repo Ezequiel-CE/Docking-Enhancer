@@ -26,6 +26,9 @@ internal class RootMirrorProcessRepository(
     private val sendCommand: (File, String) -> Boolean = ::writeControlCommand,
 ) : MirrorProcessRepository {
 
+    override fun isRunningBinaryCurrent(): Boolean =
+        runCatching { files.isInstalledBinaryCurrent() }.getOrDefault(true)
+
     override fun start(request: MirrorStartRequest) {
         val binary = files.ensureBinaryInstalled()
 

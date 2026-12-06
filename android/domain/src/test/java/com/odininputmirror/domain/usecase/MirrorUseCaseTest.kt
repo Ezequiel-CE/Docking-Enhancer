@@ -586,6 +586,36 @@ class MirrorUseCaseTest {
     }
 
     @Test
+    fun autoMirrorRestartsADaemonLeftOverFromBeforeAnAppUpdate() {
+        // Same pads, same nodes: only the daemon binary is stale. Without the restart, the fix the
+        // update shipped would not run until the next dock.
+        val settings = restartableSettings().copy(source = "/dev/input/event11", target = "/dev/input/event4")
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = reconnectedControllers(),
+            settings = settings,
+            mirrorRunning = true,
+            runningBinaryCurrent = false,
+        )
+
+        assertEquals(AutoMirrorDecision.Restart::class, decision::class)
+    }
+
+    @Test
+    fun autoMirrorWaitsOutTheThrottleBeforeRestartingAStaleDaemon() {
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = reconnectedControllers(),
+            settings = restartableSettings().copy(source = "/dev/input/event11", target = "/dev/input/event4"),
+            mirrorRunning = true,
+            restartAllowed = false,
+            runningBinaryCurrent = false,
+        )
+
+        assertEquals(AutoMirrorDecision.WaitingForRestartThrottle, decision)
+    }
+
+    @Test
     fun autoMirrorAlwaysPassesTheExternalsHideNode() {
         // Hiding the external is the default behaviour, not a toggle.
         val external = externalController(

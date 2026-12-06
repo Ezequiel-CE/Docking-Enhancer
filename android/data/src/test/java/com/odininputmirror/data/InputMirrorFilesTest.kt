@@ -3,6 +3,7 @@ package com.odininputmirror.data
 import java.io.ByteArrayInputStream
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
@@ -33,6 +34,29 @@ class InputMirrorFilesTest {
         val reinstalled = files.ensureBinaryInstalled()
 
         assertArrayEquals(asset, reinstalled.readBytes())
+    }
+
+    @Test
+    fun installedBinaryIsCurrentOnlyWhenItMatchesTheBundledAsset() {
+        val files = files()
+        assertFalse(files.isInstalledBinaryCurrent())  // nothing installed yet
+
+        files.ensureBinaryInstalled()
+        assertTrue(files.isInstalledBinaryCurrent())
+    }
+
+    @Test
+    fun aDaemonInstalledByAnOlderBuildIsNotCurrent() {
+        // What an app update leaves behind: the previous build's daemon, still the one running.
+        val binary = java.io.File(temp.root, "bin/input_mirror")
+        binary.parentFile!!.mkdirs()
+        binary.writeBytes("previous-build-daemon".toByteArray())
+
+        val files = files()
+        assertFalse(files.isInstalledBinaryCurrent())
+
+        files.ensureBinaryInstalled()
+        assertTrue(files.isInstalledBinaryCurrent())
     }
 
     @Test

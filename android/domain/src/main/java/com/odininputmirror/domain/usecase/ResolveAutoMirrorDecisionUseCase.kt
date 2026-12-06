@@ -15,6 +15,9 @@ class ResolveAutoMirrorDecisionUseCase {
         // Generation of the config the running daemon reports it has adopted; null when it hasn't
         // said yet (it has only just started) or cannot say (a daemon predating the ack).
         appliedGeneration: Long? = null,
+        // False when the running daemon is an older build than the one the app now ships (the app
+        // was updated under a running mirror). Only meaningful while [mirrorRunning].
+        runningBinaryCurrent: Boolean = true,
     ): AutoMirrorDecision {
         if (!dockActive) {
             return AutoMirrorDecision.StopForDock
@@ -66,7 +69,10 @@ class ResolveAutoMirrorDecisionUseCase {
             // node hidden at start that is no longer asked for — is usually that very node, now out
             // of /dev because we hid it.
             request.hideNodes.all { it in settings.startedHideNodes }
-        if (mirrorRunning && sameMirror) {
+        // A daemon left over from before an app update is the right mirror running the wrong code:
+        // whatever the update fixed in it would only arrive at the next dock. Restarting costs the
+        // second of visible controller a restart always does, once per update.
+        if (mirrorRunning && sameMirror && runningBinaryCurrent) {
             // The daemon re-reads its options on demand now, so a changed toggle needs a push, not a
             // restart — which is what spares the user the second of visible controller that
             // releasing the exclusive grab costs.

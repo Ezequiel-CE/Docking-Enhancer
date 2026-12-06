@@ -17,6 +17,13 @@ interface MirrorProcessRepository {
     /** Stop the mirror daemon. Throws when the backend could not deliver the stop command. */
     fun stop()
     fun isRunning(): Boolean
+
+    /**
+     * Whether the daemon binary a running mirror was launched from is the one this build ships.
+     * False after an app update that changed the daemon, while the previous version's daemon is still
+     * the one running. Defaults to true for backends that cannot tell.
+     */
+    fun isRunningBinaryCurrent(): Boolean = true
     fun clearProcessFiles()
 
     /**

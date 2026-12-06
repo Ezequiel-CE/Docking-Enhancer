@@ -248,6 +248,8 @@ class InputMirrorSupervisorService : Service() {
                     } else {
                         null
                     },
+                    runningBinaryCurrent = !mirrorRunning ||
+                        graph.processRepository.isRunningBinaryCurrent(),
                 )
 
                 logDecision(

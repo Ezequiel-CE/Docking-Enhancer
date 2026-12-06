@@ -85,6 +85,37 @@ internal class InputMirrorFiles(
         }
     }
 
+    // The bundled asset cannot change while the app runs (an update restarts the process), so it is
+    // hashed once. The installed copy is re-hashed only when its size or mtime moved.
+    private val assetSha: ByteArray by lazy { openBinaryAsset().use { it.sha256() } }
+    private var installedShaCache: Triple<Long, Long, ByteArray>? = null
+
+    /**
+     * Whether the installed daemon is the one this build bundles.
+     *
+     * Only a mirror START rewrites the installed copy, so it is also the binary the running daemon was
+     * launched from. After an app update the process restarts but the daemon, a root process of its
+     * own, keeps running: this is what tells the supervisor that the mirror on screen is still the
+     * previous version's, and has to be restarted to pick up the fix that update shipped.
+     */
+    fun isInstalledBinaryCurrent(): Boolean {
+        val target = File(File(filesDir, "bin"), "input_mirror")
+        if (!target.isFile) {
+            return false
+        }
+        val size = target.length()
+        val modified = target.lastModified()
+        val cached = installedShaCache
+        val installed = if (cached != null && cached.first == size && cached.second == modified) {
+            cached.third
+        } else {
+            val sha = runCatching { target.inputStream().use { it.sha256() } }.getOrNull() ?: return false
+            installedShaCache = Triple(size, modified, sha)
+            sha
+        }
+        return installed.contentEquals(assetSha)
+    }
+
     fun ensureBinaryInstalled(): File {
         val binDir = File(filesDir, "bin")
         if (!binDir.exists()) {
