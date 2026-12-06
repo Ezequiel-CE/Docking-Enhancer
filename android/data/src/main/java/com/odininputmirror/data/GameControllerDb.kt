@@ -6,6 +6,7 @@ import com.odininputmirror.domain.model.ControlRef
 import com.odininputmirror.domain.model.ControllerMapping
 import com.odininputmirror.domain.model.MappingSlot
 import com.odininputmirror.domain.model.SlotIcon
+import com.odininputmirror.domain.profile.SdlJoystickIndex
 
 /**
  * SDL_GameControllerDB, as a source of first-time defaults.
@@ -188,26 +189,4 @@ internal class GameControllerDb(private val lines: Sequence<String>) {
 
         private const val ABS_HAT0X = 0x10
     }
-}
-
-/**
- * SDL's Linux joystick numbering, reproduced over capability bitmasks.
- *
- * SDL walks the declared keys from `BTN_JOYSTICK` (0x120) to `KEY_MAX` and then from 0 up to
- * `BTN_JOYSTICK`, handing each declared code the next button index; axes are walked in `ABS_*`
- * order with the whole hat range skipped, because hats become `hN` values instead. Database indices
- * only mean anything through this exact walk.
- */
-internal object SdlJoystickIndex {
-    private const val BTN_JOYSTICK = 0x120
-    private const val KEY_MAX = 0x2ff
-    private const val ABS_HAT0X = 0x10
-    private const val ABS_HAT3Y = 0x17
-    private const val ABS_MAX = 0x3f
-
-    fun buttonCodes(keys: Set<Int>): List<Int> =
-        (BTN_JOYSTICK..KEY_MAX).filter { it in keys } + (0 until BTN_JOYSTICK).filter { it in keys }
-
-    fun axisCodes(axes: Set<Int>): List<Int> =
-        (0..ABS_MAX).filter { it in axes && it !in ABS_HAT0X..ABS_HAT3Y }
 }

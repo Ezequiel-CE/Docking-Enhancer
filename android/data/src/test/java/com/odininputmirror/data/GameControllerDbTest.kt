@@ -3,6 +3,7 @@ package com.odininputmirror.data
 import com.odininputmirror.domain.model.ControlRef
 import com.odininputmirror.domain.model.odinFallbackTraits
 import com.odininputmirror.domain.model.mappingSlots
+import com.odininputmirror.domain.profile.SdlJoystickIndex
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
