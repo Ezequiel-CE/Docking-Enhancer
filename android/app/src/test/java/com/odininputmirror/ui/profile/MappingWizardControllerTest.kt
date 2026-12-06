@@ -1,0 +1,168 @@
+package com.odininputmirror.ui.profile
+
+import com.odininputmirror.domain.model.CaptureKind
+import com.odininputmirror.domain.model.CaptureRead
+import com.odininputmirror.domain.model.CaptureResult
+import com.odininputmirror.domain.model.ControllerDevice
+import com.odininputmirror.domain.model.ControllerMapping
+import com.odininputmirror.domain.model.GamepadRole
+import com.odininputmirror.domain.model.MappingKey
+import com.odininputmirror.domain.model.MirrorSettings
+import com.odininputmirror.domain.model.MirrorStartRequest
+import com.odininputmirror.domain.model.TargetTraits
+import com.odininputmirror.domain.model.odinFallbackTraits
+import com.odininputmirror.domain.profile.Layout
+import com.odininputmirror.domain.profile.Remaps
+import com.odininputmirror.domain.profile.SdlSource
+import com.odininputmirror.domain.profile.UserProfile
+import com.odininputmirror.domain.repository.InputDeviceRepository
+import com.odininputmirror.domain.repository.MirrorProcessRepository
+import com.odininputmirror.domain.repository.MirrorSettingsRepository
+import com.odininputmirror.domain.repository.ProfileRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+class MappingWizardControllerTest {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val read = Layout(setOf(0x130, 0x131, 0x133, 0x134), setOf(0x00, 0x01))
+    private val key = MappingKey("2dc8:3106")
+
+    @Before
+    fun installMainDispatcher() = Dispatchers.setMain(Dispatchers.Unconfined)
+
+    @After
+    fun tearDown() {
+        scope.cancel()
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun pressAdvances() {
+        val process = FakeProcess()
+        val controller = controllerWith(process = process)
+        controller.openAndAwait()
+        process.deliver(CaptureResult.Button(0x131))
+        awaitUntil("the press never advanced the wizard") { controller.state.value.wizard.index == 1 }
+        assertEquals(SdlSource.Button(1), controller.state.value.wizard.captured[GamepadRole.A])
+    }
+
+    @Test
+    fun finishSavesWithReadFingerprintAndBumps() {
+        val process = FakeProcess()
+        val profiles = FakeProfiles()
+        val settings = FakeSettings()
+        val controller = controllerWith(process = process, profiles = profiles, settings = settings)
+        controller.openAndAwait()
+        process.deliver(CaptureResult.Button(0x131))
+        awaitUntil("never advanced") { controller.state.value.wizard.index == 1 }
+        controller.finishLeavingRest()
+        awaitUntil("never saved") { profiles.saved != null }
+        assertEquals("a:b1", profiles.saved!!.mapping.format())
+        assertEquals(read, profiles.saved!!.fingerprint)
+        awaitUntil("never bumped") { settings.bumps == 1 }
+    }
+
+    @Test
+    fun cancelWritesNothing() {
+        val process = FakeProcess()
+        val profiles = FakeProfiles()
+        val controller = controllerWith(process = process, profiles = profiles)
+        controller.openAndAwait()
+        process.deliver(CaptureResult.Button(0x131))
+        awaitUntil("never advanced") { controller.state.value.wizard.index == 1 }
+        controller.cancel()
+        Thread.sleep(200)
+        assertEquals(null, profiles.saved)
+        assertTrue("capture left open", process.calls.last() == "endCapture")
+    }
+
+    // ---- harness ----------------------------------------------------------------------------
+
+    private fun controllerWith(
+        process: FakeProcess = FakeProcess(),
+        profiles: FakeProfiles = FakeProfiles(),
+        settings: FakeSettings = FakeSettings(),
+    ) = MappingWizardController(
+        profiles = profiles,
+        devices = FakeDevices(odinFallbackTraits(), read),
+        process = process,
+        settings = settings,
+        scope = scope,
+    )
+
+    private fun MappingWizardController.openAndAwait() {
+        open("Test pad", key, startFrom = null)
+        awaitUntil("the wizard never opened") { state.value.open }
+    }
+
+    private fun awaitUntil(message: String, condition: () -> Boolean) {
+        val deadline = System.currentTimeMillis() + 5_000L
+        while (System.currentTimeMillis() < deadline) {
+            if (condition()) return
+            Thread.sleep(10L)
+        }
+        throw AssertionError(message)
+    }
+
+    private class FakeDevices(private val traits: TargetTraits, private val read: Layout) : InputDeviceRepository {
+        override fun getConnectedControllers(): List<ControllerDevice> = emptyList()
+        override fun targetTraits() = traits
+        override fun readNodeLayout(path: String) = read
+    }
+
+    private class FakeProfiles : ProfileRepository {
+        @Volatile var saved: UserProfile? = null
+        override fun users(key: MappingKey) = listOfNotNull(saved)
+        override fun saveUser(key: MappingKey, profile: UserProfile) { saved = profile }
+        override fun clearUsers(key: MappingKey) { saved = null }
+        override fun remaps(key: MappingKey) = Remaps()
+        override fun saveRemaps(key: MappingKey, remaps: Remaps) = Unit
+        override fun isMigrated(key: MappingKey) = true
+        override fun markMigrated(key: MappingKey) = Unit
+    }
+
+    private class FakeSettings : MirrorSettingsRepository {
+        @Volatile var bumps = 0
+        override fun getSettings() = MirrorSettings(source = "/dev/input/event9")
+        override fun saveStarted(request: MirrorStartRequest, startedAt: Long) = Unit
+        override fun setExpectedRunning(expectedRunning: Boolean) = Unit
+        override fun setHomeAsBackEnabled(enabled: Boolean) = Unit
+        override fun setComboHoldKillAppEnabled(enabled: Boolean) = Unit
+        override fun setVirtualMouseEnabled(enabled: Boolean) = Unit
+        override fun setAutoMirrorEnabled(enabled: Boolean) = Unit
+        override fun setManualInternalController(guid: String?) = Unit
+        override fun setManualExternalController(guid: String?, name: String?, id: String?) = Unit
+        override fun setFavoriteExternalController(id: String?, name: String?) = Unit
+        override fun bumpConfigGeneration() { bumps++ }
+    }
+
+    private class FakeProcess : MirrorProcessRepository {
+        val calls: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
+        @Volatile private var pending: CaptureResult? = null
+        fun deliver(result: CaptureResult) { pending = result }
+        override fun readCaptures(offset: Long): CaptureRead {
+            val next = pending ?: return CaptureRead(offset = offset)
+            pending = null
+            return CaptureRead(results = listOf(next), offset = offset + 1)
+        }
+        override fun clearCaptures() { calls += "clearCaptures" }
+        override fun beginCapture(kind: CaptureKind): Boolean { calls += "beginCapture"; return true }
+        override fun endCapture(): Boolean { calls += "endCapture"; return true }
+        override fun start(request: MirrorStartRequest) = Unit
+        override fun stop() = Unit
+        override fun isRunning() = true
+        override fun clearProcessFiles() = Unit
+        override fun healOrphanedHideNodes() = Unit
+        override fun applyLiveSettings(settings: MirrorSettings, mapping: ControllerMapping) = true
+        override fun appliedConfigGeneration(): Long? = 0L
+    }
+}

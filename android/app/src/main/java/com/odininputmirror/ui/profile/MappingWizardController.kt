@@ -1,0 +1,205 @@
+package com.odininputmirror.ui.profile
+
+import com.odininputmirror.domain.model.CaptureKind
+import com.odininputmirror.domain.model.MappingKey
+import com.odininputmirror.domain.model.mappingSlots
+import com.odininputmirror.domain.profile.Layout
+import com.odininputmirror.domain.profile.MappingWizard
+import com.odininputmirror.domain.profile.SdlMapping
+import com.odininputmirror.domain.profile.UserProfile
+import com.odininputmirror.domain.profile.WizardState
+import com.odininputmirror.domain.profile.WizardStep
+import com.odininputmirror.domain.profile.WizardVerdict
+import com.odininputmirror.domain.profile.wizardSteps
+import com.odininputmirror.domain.repository.InputDeviceRepository
+import com.odininputmirror.domain.repository.MirrorProcessRepository
+import com.odininputmirror.domain.repository.MirrorSettingsRepository
+import com.odininputmirror.domain.repository.ProfileRepository
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+data class WizardUiState(
+    val open: Boolean = false,
+    val controllerName: String = "",
+    val steps: List<WizardStep> = emptyList(),
+    val wizard: WizardState = WizardState(),
+    /** Shown instead of the steps when the wizard cannot run (no mirror, unreadable pads). */
+    val blocker: String? = null,
+    /** Set once the profile has been written, so the screen can move on to the test view. */
+    val saved: Boolean = false,
+) {
+    val current: WizardStep? get() = steps.getOrNull(wizard.index)
+}
+
+/**
+ * Drives the guided mapping: one role at a time, each filled by a press the daemon captures.
+ *
+ * Every press comes from the daemon, because while the mirror runs the controller is grabbed and its
+ * node unlinked: the app never sees it. The rules — what a press becomes, what is refused — live in
+ * [MappingWizard]; this only moves presses in and the result out.
+ */
+class MappingWizardController(
+    private val profiles: ProfileRepository,
+    private val devices: InputDeviceRepository,
+    private val process: MirrorProcessRepository,
+    private val settings: MirrorSettingsRepository,
+    private val scope: CoroutineScope,
+    /** Called after the profile is written, so whatever displays it can catch up. */
+    private val onSaved: () -> Unit = {},
+) {
+    private val _state = MutableStateFlow(WizardUiState())
+    val state: StateFlow<WizardUiState> = _state.asStateFlow()
+
+    private var wizard: MappingWizard? = null
+    private var read: Layout? = null
+    private var key: MappingKey? = null
+    private var poller: Job? = null
+
+    fun open(controllerName: String, key: MappingKey, startFrom: SdlMapping?) {
+        if (_state.value.open) return
+        this.key = key
+        scope.launch {
+            val (traits, layout) = withContext(Dispatchers.IO) {
+                val source = settings.getSettings().source
+                devices.targetTraits() to source?.let { runCatching { devices.readNodeLayout(it) }.getOrNull() }
+            }
+            if (traits == null || layout == null) {
+                _state.value = WizardUiState(open = true, controllerName = controllerName, blocker = NOT_READABLE)
+                return@launch
+            }
+            val steps = wizardSteps(mappingSlots(traits))
+            val built = MappingWizard(steps, layout, startFrom)
+            wizard = built
+            read = layout
+            _state.value = WizardUiState(open = true, controllerName = controllerName, steps = steps, wizard = built.start())
+            listen()
+        }
+    }
+
+    fun skip() = move { it.skip(_state.value.wizard) }
+
+    fun back() = move { it.back(_state.value.wizard) }
+
+    /** Jump to one role, for "fix this profile". */
+    fun goTo(index: Int) = move { _state.value.wizard.copy(index = index.coerceIn(0, it.steps.size), notice = null) }
+
+    /** Save what has been captured so far; roles never reached are forwarded as the pad reports. */
+    fun finishLeavingRest() {
+        val built = wizard ?: return
+        val layout = read ?: return
+        val profileKey = key ?: return
+        stopListening()
+        val mapping = built.finish(_state.value.wizard)
+        scope.launch(Dispatchers.IO) {
+            process.endCapture()
+            // One unit: a cancel between the save and the bump would store a profile the daemon never
+            // hears about until something unrelated restarts it.
+            withContext(NonCancellable) {
+                if (mapping.entries.isNotEmpty()) {
+                    profiles.saveUser(profileKey, UserProfile(mapping, layout))
+                    settings.bumpConfigGeneration()
+                }
+            }
+            withContext(Dispatchers.Main) {
+                _state.update { it.copy(saved = true) }
+                onSaved()
+            }
+        }
+    }
+
+    /** Leave without writing anything. */
+    fun cancel() {
+        stopListening()
+        scope.launch(Dispatchers.IO) { process.endCapture() }
+        reset()
+    }
+
+    /** Close after a save (the screen has moved on). */
+    fun close() {
+        stopListening()
+        reset()
+    }
+
+    private fun reset() {
+        wizard = null
+        read = null
+        key = null
+        _state.value = WizardUiState()
+    }
+
+    private fun move(change: (MappingWizard) -> WizardState) {
+        val built = wizard ?: return
+        _state.update { it.copy(wizard = change(built)) }
+        if (_state.value.wizard.done) finishLeavingRest() else listen()
+    }
+
+    /**
+     * Open a capture and poll its log until the current step is filled.
+     *
+     * Opening and polling are one coroutine so the log is cleared before anything reads it: as two,
+     * a press left over from the previous step could fill the next one.
+     */
+    private fun listen() {
+        poller?.cancel()
+        poller = scope.launch(Dispatchers.IO) {
+            process.clearCaptures()
+            var offset = 0L
+            if (!process.beginCapture(CaptureKind.BUTTON)) {
+                withContext(Dispatchers.Main) { _state.update { it.copy(blocker = MIRROR_NOT_RUNNING) } }
+                return@launch
+            }
+            while (isActive) {
+                val read = process.readCaptures(offset)
+                offset = read.offset
+                val result = read.results.firstOrNull()
+                if (result != null) {
+                    val built = wizard ?: return@launch
+                    val outcome = built.accept(_state.value.wizard, result)
+                    withContext(Dispatchers.Main) { _state.update { it.copy(wizard = outcome.state) } }
+                    when (outcome.verdict) {
+                        WizardVerdict.ACCEPTED -> {
+                            if (outcome.state.done) {
+                                withContext(Dispatchers.Main) { finishLeavingRest() }
+                                return@launch
+                            }
+                            // The daemon latched on this press: reopen for the next step.
+                            process.clearCaptures()
+                            offset = 0L
+                            process.beginCapture(CaptureKind.BUTTON)
+                        }
+                        WizardVerdict.REFUSED -> {
+                            process.clearCaptures()
+                            offset = 0L
+                            process.beginCapture(CaptureKind.BUTTON)
+                        }
+                        WizardVerdict.IGNORED -> Unit
+                    }
+                }
+                delay(POLL_INTERVAL_MS)
+            }
+        }
+    }
+
+    private fun stopListening() {
+        poller?.cancel()
+        poller = null
+    }
+
+    private companion object {
+        const val POLL_INTERVAL_MS = 80L
+        const val MIRROR_NOT_RUNNING =
+            "The mirror isn't running, so the controller can't be read. Dock with the controller connected and try again."
+        const val NOT_READABLE =
+            "The controllers can't be read right now. Make sure the mirror is running with this controller, then try again."
+    }
+}
