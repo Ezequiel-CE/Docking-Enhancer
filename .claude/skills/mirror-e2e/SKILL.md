@@ -59,6 +59,7 @@ path.
 | T15 Nintendo layout | The face-button swap ignoring the app's `--nintendo-layout`, so a handheld whose Nintendo mode the daemon does not know by id gets A and B the wrong way round. |
 | T16 hide vendor | The daemon still trusting a fixed list of handheld vendors, so a new handheld's twins are never hidden — or hiding the built-in pad itself, which carries that same vendor. |
 | T17 axis rescale | A pad read from its raw HID node (0..255 axes) reaching the target unscaled: buttons work, sticks and triggers look dead. |
+| T18 layout bridge | An xpad or DualShock read from its own node (right stick on RX/RY, triggers on Z/RZ) reaching a HID-layout pad code for code: right stick dead, triggers driving the right stick. |
 
 ## Measuring what the mirror costs
 

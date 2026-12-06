@@ -286,6 +286,79 @@ static void unbound_axes_are_rescaled_to_the_target(void) {
 #undef APPLY
 }
 
+// An xpad or a DualShock read from its own node uses the kernel layout (right stick RX/RY, triggers
+// Z/RZ); the built-in pad uses the HID one (right stick Z/RZ, triggers BRAKE/GAS). Copied code for
+// code, the right stick went nowhere and the triggers drove the right stick.
+static void a_kernel_layout_pad_is_bridged_to_a_hid_target(void) {
+    struct axis_range src[ABS_CNT];
+    struct axis_range tgt[ABS_CNT];
+    memset(src, 0, sizeof(src));
+    memset(tgt, 0, sizeof(tgt));
+    src[ABS_X] = (struct axis_range){1, -32768, 32767, 0};
+    src[ABS_RX] = (struct axis_range){1, -32768, 32767, 0};
+    src[ABS_RY] = (struct axis_range){1, -32768, 32767, 0};
+    src[ABS_Z] = (struct axis_range){1, 0, 255, 0};
+    src[ABS_RZ] = (struct axis_range){1, 0, 255, 0};
+    tgt[ABS_X] = (struct axis_range){1, -32767, 32767, 0};
+    tgt[ABS_Z] = (struct axis_range){1, -32767, 32767, 0};
+    tgt[ABS_RZ] = (struct axis_range){1, -32767, 32767, 0};
+    tgt[ABS_BRAKE] = (struct axis_range){1, 0, 32767, 0};
+    tgt[ABS_GAS] = (struct axis_range){1, 0, 32767, 0};
+
+    struct mapping_table table;
+    memset(&table, 0, sizeof(table));
+    struct input_event in;
+    struct input_event out[MAX_MAPPED_EVENTS];
+    int bound = 0;
+    memset(&in, 0, sizeof(in));
+    in.type = EV_ABS;
+#define APPLY(code_, value_) \
+    (in.code = (code_), in.value = (value_), \
+     mapping_apply(&table, src, tgt, &in, out, MAX_MAPPED_EVENTS, &bound))
+
+    CHECK(APPLY(ABS_RX, 32767) == 1 && out[0].code == ABS_Z && out[0].value == 32767);
+    CHECK(APPLY(ABS_RY, -32768) == 1 && out[0].code == ABS_RZ && out[0].value == -32767);
+    CHECK(APPLY(ABS_Z, 255) == 1 && out[0].code == ABS_BRAKE && out[0].value == 32767);
+    CHECK(APPLY(ABS_RZ, 255) == 1 && out[0].code == ABS_GAS && out[0].value == 32767);
+    CHECK(APPLY(ABS_X, 1000) == 1 && out[0].code == ABS_X);
+
+    // The other way round: a HID pad into a kernel-layout target.
+    CHECK(mapping_unbound_axis_route(tgt, src, ABS_Z) == ABS_RX);
+    CHECK(mapping_unbound_axis_route(tgt, src, ABS_GAS) == ABS_RZ);
+    // Same layout on both sides: identity, which is the republished twin's case.
+    CHECK(mapping_unbound_axis_route(tgt, tgt, ABS_Z) == ABS_Z);
+    CHECK(mapping_unbound_axis_route(src, src, ABS_RX) == ABS_RX);
+    // A trigger with no home on the target is dropped, never landed on the right stick.
+    tgt[ABS_BRAKE].present = 0;
+    CHECK(APPLY(ABS_Z, 255) == 0);
+#undef APPLY
+}
+
+// A HID pad that has not sent a report yet reads 0 on every axis: the far end of a 0..255 stick.
+static void a_stick_sampled_at_its_limit_rests_in_the_middle(void) {
+    struct axis_range hid[ABS_CNT];
+    memset(hid, 0, sizeof(hid));
+    hid[ABS_X] = (struct axis_range){1, 0, 255, 0};
+    hid[ABS_Y] = (struct axis_range){1, 0, 255, 128};
+    hid[ABS_Z] = (struct axis_range){1, 0, 255, 0};     // right stick on a HID pad
+    hid[ABS_RZ] = (struct axis_range){1, 0, 255, 0};
+    hid[ABS_GAS] = (struct axis_range){1, 0, 255, 0};   // trigger: its minimum IS its rest
+    settle_stick_rests(hid);
+    CHECK(hid[ABS_X].rest == 127);
+    CHECK(hid[ABS_Y].rest == 128);
+    CHECK(hid[ABS_Z].rest == 127 && hid[ABS_RZ].rest == 127);
+    CHECK(hid[ABS_GAS].rest == 0);
+
+    struct axis_range xpad[ABS_CNT];
+    memset(xpad, 0, sizeof(xpad));
+    xpad[ABS_RX] = (struct axis_range){1, -32768, 32767, -32768};
+    xpad[ABS_RY] = (struct axis_range){1, -32768, 32767, 0};
+    xpad[ABS_Z] = (struct axis_range){1, 0, 255, 0};    // trigger on a kernel-layout pad
+    settle_stick_rests(xpad);
+    CHECK(xpad[ABS_RX].rest == 0);
+    CHECK(xpad[ABS_Z].rest == 0);
+}
+
 int main(void) {
     run_command = record_command;
     struct {
@@ -302,6 +375,8 @@ int main(void) {
         {"exit removes only its own files", exit_removes_only_its_own_files},
         {"heal restores only evdev nodes", heal_restores_only_evdev_nodes},
         {"unbound axes are rescaled to the target", unbound_axes_are_rescaled_to_the_target},
+        {"a kernel-layout pad is bridged to a HID target", a_kernel_layout_pad_is_bridged_to_a_hid_target},
+        {"a stick sampled at its limit rests in the middle", a_stick_sampled_at_its_limit_rests_in_the_middle},
     };
     size_t count = sizeof(tests) / sizeof(tests[0]);
     for (size_t i = 0; i < count; i++) {

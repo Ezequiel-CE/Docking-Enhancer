@@ -244,6 +244,33 @@ static int open_heartbeat_file(const char *heartbeat_file_path, int create) {
     return fd;
 }
 
+/*
+ * Put a stick whose sampled rest sits at one end of its travel back in the middle.
+ *
+ * The kernel only learns an axis's position from the pad's reports, and a plain HID pad that has not
+ * sent one yet (just plugged in, the mirror starting straight away) reads 0 on every axis. On a
+ * 0..255 stick that is the far end, not the centre: a binding measuring "how far is this pushed" from
+ * there sees the untouched stick at half deflection one way and none of the other, and the mapping
+ * wizard sees a stick pushed before anyone touches it. A real stick never rests at its limit, so a
+ * stick axis found there is reset to mid-travel. Triggers are left alone: resting at the minimum is
+ * exactly what they do. Which codes are sticks depends on the layout: Z/RZ are the right stick only
+ * on a pad without RX/RY, and its triggers otherwise.
+ */
+static void settle_stick_rests(struct axis_range *axes) {
+    int z_is_stick = !(axes[ABS_RX].present && axes[ABS_RY].present);
+    static const unsigned short sticks[] = { ABS_X, ABS_Y, ABS_RX, ABS_RY, ABS_Z, ABS_RZ };
+    for (size_t i = 0; i < sizeof(sticks) / sizeof(sticks[0]); i++) {
+        unsigned short code = sticks[i];
+        if ((code == ABS_Z || code == ABS_RZ) && !z_is_stick) {
+            continue;
+        }
+        struct axis_range *a = &axes[code];
+        if (a->present && (a->rest == a->minimum || a->rest == a->maximum)) {
+            a->rest = (int)(((long long)a->minimum + (long long)a->maximum) / 2);
+        }
+    }
+}
+
 // Record every absolute axis a device declares, with its travel, so a remapped axis can be rescaled
 // between the two controllers. Asked once per device at startup: the source is grabbed straight
 // afterwards, and neither device's ranges change while it is connected.
@@ -275,6 +302,7 @@ static void query_axis_ranges(int fd, struct axis_range *out) {
             out[code].rest = resting;
         }
     }
+    settle_stick_rests(out);
 }
 
 // All state carried across mirror-loop iterations: the fds, the option flags, and the runtime state

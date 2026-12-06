@@ -164,23 +164,85 @@ static int rescale_axis(const struct binding *b,
 }
 
 /*
- * An event no binding claims: same control, same code, but an axis is moved into the target's units.
+ * Which of the two gamepad axis layouts a device speaks.
+ *
+ * The kernel's own gamepad convention (xpad, hid-playstation, hid-nintendo, ...) puts the right stick
+ * on ABS_RX/ABS_RY and the triggers on ABS_Z/ABS_RZ. Plain HID pads, and the Odin's built-in pad,
+ * put the right stick on ABS_Z/ABS_RZ and the triggers on ABS_BRAKE/ABS_GAS. Both declare ABS_Z and
+ * ABS_RZ, so the same code means a trigger on one and a stick on the other.
+ */
+enum axis_layout { LAYOUT_OTHER = 0, LAYOUT_KERNEL, LAYOUT_HID };
+
+static enum axis_layout axis_layout_of(const struct axis_range *axes) {
+    if (axes[ABS_RX].present && axes[ABS_RY].present) {
+        return LAYOUT_KERNEL;
+    }
+    if (axes[ABS_Z].present && axes[ABS_RZ].present) {
+        return LAYOUT_HID;
+    }
+    return LAYOUT_OTHER;
+}
+
+int mapping_unbound_axis_route(const struct axis_range *source,
+                               const struct axis_range *target,
+                               unsigned short code) {
+    if (code >= ABS_CNT) {
+        return code;
+    }
+    enum axis_layout from = axis_layout_of(source);
+    enum axis_layout to = axis_layout_of(target);
+    int routed = code;
+    if (from == LAYOUT_KERNEL && to == LAYOUT_HID) {
+        switch (code) {
+            case ABS_RX: routed = ABS_Z; break;
+            case ABS_RY: routed = ABS_RZ; break;
+            case ABS_Z: routed = ABS_BRAKE; break;  // left trigger
+            case ABS_RZ: routed = ABS_GAS; break;   // right trigger
+            default: break;
+        }
+    } else if (from == LAYOUT_HID && to == LAYOUT_KERNEL) {
+        switch (code) {
+            case ABS_Z: routed = ABS_RX; break;
+            case ABS_RZ: routed = ABS_RY; break;
+            case ABS_BRAKE: routed = ABS_Z; break;
+            case ABS_GAS: routed = ABS_RZ; break;
+            default: break;
+        }
+    }
+    if (routed != code && !target[routed].present) {
+        // The control has no home on the target. Dropping it beats the identity, which in a
+        // crossed layout would land a trigger on a stick.
+        return -1;
+    }
+    return routed;
+}
+
+/*
+ * An event no binding claims: same control, moved into the target's layout and units.
  *
  * Copying the raw value used to be enough because the source was nearly always the firmware's own
- * republished copy of the pad, which already speaks the internal controller's ranges. A pad the
- * firmware does not republish is read from its real HID node instead, and that one reports whatever
- * the vendor chose — 0..255 sticks, say, into a target expecting -32768..32767. Written raw, full
- * deflection landed under 1% of the target's travel: the buttons worked and the sticks and triggers
- * looked dead. When both ranges agree this is an exact identity, so the republished case is untouched.
+ * republished copy of the pad, which already speaks the internal controller's layout and ranges. A
+ * pad the firmware does not republish is read from its real node instead, and that one reports
+ * whatever its driver chose — 0..255 sticks into a target expecting -32768..32767, or (for an xpad
+ * or a DualShock) the right stick on RX/RY, which the built-in pad does not even have, and the
+ * triggers on Z/RZ, which the built-in pad reads as its right stick. Written raw, the buttons worked
+ * and the sticks and triggers looked dead or crossed. When source and target agree, this is an exact
+ * identity, so the republished case is untouched. Returns 0 when the event has nowhere to go.
  */
-static void forward_unbound(const struct axis_range *source,
-                            const struct axis_range *target,
-                            const struct input_event *in,
-                            struct input_event *out) {
+static int forward_unbound(const struct axis_range *source,
+                           const struct axis_range *target,
+                           const struct input_event *in,
+                           struct input_event *out) {
     *out = *in;
     if (in->type == EV_ABS && in->code < ABS_CNT) {
-        out->value = mapping_scale_axis(&source[in->code], &target[in->code], in->value, 0);
+        int code = mapping_unbound_axis_route(source, target, in->code);
+        if (code < 0) {
+            return 0;
+        }
+        out->code = (unsigned short)code;
+        out->value = mapping_scale_axis(&source[in->code], &target[code], in->value, 0);
     }
+    return 1;
 }
 
 // Resolve one binding. Returns how many events it produced (0 or 1). `out` has room for at least one.
@@ -252,8 +314,7 @@ int mapping_apply(struct mapping_table *table,
         return 0;
     }
     if (table->count == 0 || (in->type != EV_KEY && in->type != EV_ABS)) {
-        forward_unbound(source, target, in, &out[0]);
-        return 1;
+        return forward_unbound(source, target, in, &out[0]);
     }
 
     int matched = 0;
@@ -269,8 +330,7 @@ int mapping_apply(struct mapping_table *table,
     // Untouched is the default on purpose: it is what makes a control the user skipped in the wizard
     // go on working exactly as it did, instead of going dead because nobody named it.
     if (!matched) {
-        forward_unbound(source, target, in, &out[0]);
-        return 1;
+        return forward_unbound(source, target, in, &out[0]);
     }
     if (bound != NULL) {
         *bound = 1;

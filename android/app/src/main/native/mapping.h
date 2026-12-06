@@ -51,10 +51,10 @@ void mapping_load(struct mapping_table *table, const struct binding *entries, in
  * Resolve one event from the source controller into what the target should be told.
  *
  * Writes up to `max_out` events into `out` and returns how many. An event no binding names is copied
- * through under its own code (returns 1) — that is what makes an unmapped control keep working. An
- * axis among those is still rescaled from the source's range to the target's, which is an identity
- * when the two agree. A bound event
- * that changes nothing returns 0: an analog source sends a stream of values, and a button target only
+ * through (returns 1) — that is what makes an unmapped control keep working. An axis among those is
+ * still moved into the target's layout and range (see mapping_unbound_axis_route), an identity when
+ * the two devices agree, and returns 0 if the target has no counterpart for it. A bound event that
+ * changes nothing returns 0 too: an analog source sends a stream of values, and a button target only
  * wants the two transitions in it.
  *
  * `bound` (optional) reports whether a binding claimed this event. Callers need it because a binding
@@ -74,5 +74,15 @@ int mapping_apply(struct mapping_table *table,
  * unchanged when either side has no usable range, and exactly `value` when the two ranges are equal.
  */
 int mapping_scale_axis(const struct axis_range *from, const struct axis_range *to, int value, int flip);
+
+/**
+ * Where an unbound source axis goes on the target: `code` itself when both devices use the same axis
+ * layout, the matching code when one uses the kernel's gamepad layout (right stick on RX/RY, triggers
+ * on Z/RZ) and the other the HID one (right stick on Z/RZ, triggers on BRAKE/GAS), or -1 when the
+ * control has no counterpart on the target.
+ */
+int mapping_unbound_axis_route(const struct axis_range *source,
+                               const struct axis_range *target,
+                               unsigned short code);
 
 #endif  // MAPPING_H

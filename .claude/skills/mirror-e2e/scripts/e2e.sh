@@ -837,6 +837,46 @@ fi
 exec 5>&-
 rm -f $NARROWFIFO $TMP/narrow.path $TMP/t13.out
 
+# --- T18: a kernel-layout pad is bridged onto a HID-layout target ---------------------------------
+# An xpad or a DualShock read from its own node puts the right stick on RX/RY and the triggers on
+# Z/RZ; the Odin's built-in pad has no RX/RY and reads Z/RZ as its right stick. Copied code for code,
+# the right stick went dead and the triggers moved the right stick.
+
+echo ""
+echo "=== T18: un pad con layout del kernel se traduce al layout HID del target ==="
+
+HIDFIFO=$TMP/hid.fifo
+mkfifo $HIDFIFO
+$VPAD --name "E2E HID Target" --vendor 0x2020 --product 0x0112 --layout hid \
+    --path-file $TMP/hid.path < $HIDFIFO &
+exec 5> $HIDFIFO
+wait_for_file $TMP/hid.path
+HIDDST=$(cat $TMP/hid.path)
+
+if [ -z "$HIDDST" ]; then
+    bad "se creo el target con layout HID"
+else
+    start_mirror "$SRC" "$HIDDST" --heartbeat-file $HEART
+    getevent -l "$HIDDST" > $TMP/t18.out 2>&1 &
+    T18=$!
+    sleep 0.4
+    # Distinct values per control, so a hit can only have come from the axis it is meant to.
+    echo "abs 3 12345" >&3; echo "syn" >&3   # ABS_RX: right stick X
+    echo "abs 2 23456" >&3; echo "syn" >&3   # ABS_Z: left trigger
+    sleep 0.5
+    kill $T18 2>/dev/null
+    expect_contains $TMP/t18.out "ABS_Z.*00003039" "el stick derecho (RX) llega como el stick derecho del target (Z)"
+    expect_contains $TMP/t18.out "ABS_BRAKE.*00005ba0" "el gatillo izquierdo (Z) llega como el gatillo del target (BRAKE)"
+    if grep -q "ABS_Z.*00005ba0" $TMP/t18.out 2>/dev/null; then
+        bad "el gatillo movio el stick derecho"
+    else
+        ok "el gatillo no mueve el stick derecho"
+    fi
+    stop_mirror
+fi
+exec 5>&-
+rm -f $HIDFIFO $TMP/hid.path $TMP/t18.out
+
 # --- teardown ------------------------------------------------------------------------------------
 
 echo ""
