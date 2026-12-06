@@ -167,16 +167,20 @@ unchanged.
 
 ### 8. Identity and storage
 
-- Key: bus + vendor + product of the real pad (bus added: USB and Bluetooth layouts differ).
-- Stored per key: the user profile (SDL line + fingerprint) and the remap list, in a versioned JSON
-  record. No compiled bindings are stored.
+- Key: vendor + product of the real pad, as before. USB and Bluetooth layouts are kept apart by
+  storing one user profile **per fingerprint** under that key; resolution picks the one whose
+  fingerprint is the node the daemon reads. (Revised during implementation: same outcome as adding
+  the bus to the key, without re-keying stored data.)
+- Stored per key: the user profiles (SDL mapping + fingerprint) and the remap list, in a small
+  versioned text record. No compiled bindings are stored.
 - Export copies the profile as a full GameControllerDB line; import accepts one and takes the
   current read node's fingerprint.
 
 ### 9. UI on the main screen
 
-The controller card shows the "Shown as" line from §4, with "Map controller" (wizard), "Test", and
-"Remap buttons" (§7). The "custom mapping" badge means a user profile or any remap exists.
+The controller card shows the "Shown as" line from §4, with "Map controls" (the wizard, prefilled
+with the profile in force so Skip keeps what works) and "Test & remap", a hub with the live test
+view, "Remap buttons" (§7), and copy/paste of the profile as a database line. The "custom mapping" badge means a user profile or any remap exists.
 
 ### 10. Migration
 
