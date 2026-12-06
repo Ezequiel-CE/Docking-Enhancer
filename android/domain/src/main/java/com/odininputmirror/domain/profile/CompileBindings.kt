@@ -1,0 +1,67 @@
+package com.odininputmirror.domain.profile
+
+import com.odininputmirror.domain.model.Binding
+import com.odininputmirror.domain.model.ControlKind
+import com.odininputmirror.domain.model.ControlRef
+import com.odininputmirror.domain.model.ControllerMapping
+import com.odininputmirror.domain.model.GamepadRole
+import com.odininputmirror.domain.model.MappingSlot
+
+/**
+ * The daemon's binding table for a profile and the user's remaps, on this target's slots.
+ *
+ * Recomputed on every push and never stored: a derived table saved to disk is exactly what went stale
+ * in the old seeding. A binding whose source already is its target is left out, so an identity
+ * profile with no remaps compiles to nothing and the daemon forwards everything untouched.
+ */
+fun compileBindings(
+    sources: Map<GamepadRole, ControlRef>,
+    slots: List<MappingSlot>,
+    remaps: Remaps,
+): ControllerMapping {
+    val bindings = mutableListOf<Binding>()
+    for ((role, source) in sources) {
+        val wanted = remaps.map[role] ?: RoleTarget(role)
+        // A remap onto a role this target lacks lands nowhere; the role keeps its own place instead.
+        val targets = landing(source, wanted, slots).ifEmpty { landing(source, RoleTarget(role), slots) }
+        targets.filter { it.source != it.target }.forEach { bindings += it }
+    }
+    return ControllerMapping(bindings)
+}
+
+/**
+ * The sources an identity profile stands for: every slot's own target. Lets remaps work on a pad
+ * that needs no translation, and compiles to nothing on its own.
+ */
+fun identitySources(slots: List<MappingSlot>): Map<GamepadRole, ControlRef> {
+    val sources = mutableMapOf<GamepadRole, ControlRef>()
+    for (slot in slots) {
+        sources[slot.role] = if (slot.role.isStick) ControlRef.axis(slot.target.code) else slot.target
+    }
+    return sources
+}
+
+private fun landing(source: ControlRef, wanted: RoleTarget, slots: List<MappingSlot>): List<Binding> {
+    val candidates = slots.filter { it.role == wanted.role }
+    if (candidates.isEmpty()) return emptyList()
+    if (!wanted.role.isStick) {
+        return listOf(Binding(asHalf(source), candidates.first().target))
+    }
+    if (wanted.direction != 0) {
+        val slot = candidates.firstOrNull { it.roleDirection == wanted.direction } ?: return emptyList()
+        return listOf(Binding(asHalf(source), slot.target))
+    }
+    // A whole stick role: a whole source axis splits into its two halves, oriented by the source's
+    // direction; anything else drives the positive half, full deflection one way.
+    if (source.kind == ControlKind.AXIS) {
+        return candidates.map { slot ->
+            Binding(ControlRef.half(source.code, source.direction * slot.roleDirection), slot.target)
+        }
+    }
+    val positive = candidates.firstOrNull { it.roleDirection > 0 } ?: return emptyList()
+    return listOf(Binding(source, positive.target))
+}
+
+// A whole axis landing on a single slot drives it with the half its orientation points to.
+private fun asHalf(source: ControlRef): ControlRef =
+    if (source.kind == ControlKind.AXIS) ControlRef.half(source.code, source.direction) else source
