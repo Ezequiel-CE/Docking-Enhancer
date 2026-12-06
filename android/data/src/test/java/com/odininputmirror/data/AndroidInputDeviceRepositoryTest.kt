@@ -36,6 +36,17 @@ class AndroidInputDeviceRepositoryTest {
     }
 
     @Test
+    fun parseProcInputBlockReadsVersion() {
+        val block = """
+            I: Bus=0005 Vendor=2dc8 Product=301c Version=0111
+            N: Name="8BitDo Ultimate 2C Wireless"
+            H: Handlers=event9
+        """.trimIndent()
+
+        assertEquals(0x0111, repository.parseProcInputBlock(block)?.version)
+    }
+
+    @Test
     fun parseProcInputBlockReturnsNullWhenIdentityLineMissing() {
         val block = """
             N: Name="Orphan device"

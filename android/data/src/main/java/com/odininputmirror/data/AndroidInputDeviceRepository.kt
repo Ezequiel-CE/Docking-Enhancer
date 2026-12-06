@@ -4,6 +4,8 @@ import android.view.InputDevice
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.model.TargetTraits
+import com.odininputmirror.domain.profile.ControllerIdentity
+import com.odininputmirror.domain.profile.Layout
 import com.odininputmirror.domain.repository.InputDeviceRepository
 import java.io.File
 
@@ -68,6 +70,23 @@ internal class AndroidInputDeviceRepository(
     }
 
     override fun twinTraits(key: MappingKey): TargetTraits? = twinTraits(key, readProcEntries())
+
+    // The real pad's own /proc entry, which keeps its bus, version and name while its node is hidden.
+    override fun identity(key: MappingKey): ControllerIdentity? {
+        val entries = readProcEntries()
+        val firmwareVendors = handheldSnapshot(entries).firmwareVendors
+        val entry = entries.firstOrNull {
+            it.vendorId !in firmwareVendors && it.vendorId != 0 && MappingKey.of(it.vendorId, it.productId) == key
+        } ?: return null
+        return ControllerIdentity(entry.bus, entry.vendorId, entry.productId, entry.version, entry.name)
+    }
+
+    // What the daemon actually reads: the twin when the firmware republished the pad, else the pad.
+    override fun readNodeLayout(path: String): Layout? {
+        val entry = readProcEntries().firstOrNull { it.path == path } ?: return null
+        if (entry.keyBits.isEmpty() && entry.absBits.isEmpty()) return null
+        return Layout(keys = entry.keyBits, axes = entry.absBits)
+    }
 
     // The twin is a firmware-vendor node under the real pad's name, and not the built-in pad. With
     // two pads of one name, the pairing by creation order says which twin is this pad's.
@@ -408,7 +427,7 @@ internal class AndroidInputDeviceRepository(
     }
 
     internal fun parseProcInputBlock(block: String): ProcInputEntry? {
-        val identityMatch = Regex("I: Bus=([0-9A-Fa-f]+) Vendor=([0-9A-Fa-f]+) Product=([0-9A-Fa-f]+)")
+        val identityMatch = Regex("I: Bus=([0-9A-Fa-f]+) Vendor=([0-9A-Fa-f]+) Product=([0-9A-Fa-f]+)(?: Version=([0-9A-Fa-f]+))?")
             .find(block)
             ?: return null
         val name = Regex("N: Name=\"([^\"]+)\"").find(block)?.groupValues?.getOrNull(1) ?: return null
@@ -429,6 +448,7 @@ internal class AndroidInputDeviceRepository(
             bus = identityMatch.groupValues[1].toInt(16),
             vendorId = identityMatch.groupValues[2].toInt(16),
             productId = identityMatch.groupValues[3].toInt(16),
+            version = identityMatch.groupValues[4].toIntOrNull(16) ?: 0,
             keyBits = capabilityBits(block, "KEY"),
             absBits = capabilityBits(block, "ABS"),
             phys = phys,
@@ -467,6 +487,7 @@ internal class AndroidInputDeviceRepository(
         val bus: Int,
         val vendorId: Int,
         val productId: Int,
+        val version: Int = 0,
         val keyBits: Set<Int> = emptySet(),
         val absBits: Set<Int> = emptySet(),
         val phys: String = "",

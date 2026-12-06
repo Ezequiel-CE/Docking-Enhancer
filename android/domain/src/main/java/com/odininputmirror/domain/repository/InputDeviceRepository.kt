@@ -3,6 +3,8 @@ package com.odininputmirror.domain.repository
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.model.TargetTraits
+import com.odininputmirror.domain.profile.ControllerIdentity
+import com.odininputmirror.domain.profile.Layout
 
 interface InputDeviceRepository {
     fun getConnectedControllers(): List<ControllerDevice>
@@ -27,4 +29,10 @@ interface InputDeviceRepository {
      * republish pads, a phone, a pad the firmware left on its own node).
      */
     fun twinTraits(key: MappingKey): TargetTraits? = null
+
+    /** Bus, ids, version and name of the REAL controller behind this key, for database matching. */
+    fun identity(key: MappingKey): ControllerIdentity? = null
+
+    /** The capability sets of the node at [path] — the one the daemon reads — or null if unreadable. */
+    fun readNodeLayout(path: String): Layout? = null
 }
