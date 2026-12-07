@@ -1,7 +1,5 @@
 package com.odininputmirror.ui
 
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.os.Build
@@ -16,13 +14,9 @@ import com.odininputmirror.data.InputMirrorGraph
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.profile.ProfileSource
-import com.odininputmirror.domain.profile.Remaps
-import com.odininputmirror.domain.profile.UserProfile
 import com.odininputmirror.domain.model.GamepadRole
 import com.odininputmirror.domain.profile.acceptsProfiles
 import com.odininputmirror.domain.profile.isCustomized
-import com.odininputmirror.domain.profile.exportLine
-import com.odininputmirror.domain.profile.importLine
 import com.odininputmirror.ui.profile.ControllerTestController
 import com.odininputmirror.ui.profile.MappingWizardController
 import com.odininputmirror.ui.profile.RemapController
@@ -124,6 +118,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         val key = device.mappingKey ?: return
         controllerTest.open(device.name)
         remapEditor.open(device.name, key)
+        refreshSavedProfiles(key)
     }
 
     fun closeControllerSetup() {
@@ -183,69 +178,56 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         controllerTest.say(if (changed) "Saved. Try it: the pad lights up with the new mapping." else "Nothing was pressed, so nothing changed.")
     }
 
-    /** Copy the profile in force as a GameControllerDB line, to share or contribute. */
-    fun exportProfile() {
-        val key = _state.value.externalDevice?.mappingKey ?: return
+    /** The controller's saved profiles, for the Profiles panel. */
+    private val _savedProfiles = MutableStateFlow(SavedProfilesUi())
+    val savedProfiles: StateFlow<SavedProfilesUi> = _savedProfiles.asStateFlow()
+
+    private fun refreshSavedProfiles(key: MappingKey) {
         viewModelScope.launch {
-            val line = withContext(Dispatchers.IO) {
-                val mapping = graph.currentProfile(key)?.mapping
-                val identity = graph.inputDeviceRepository.identity(key)
-                if (mapping != null && identity != null) exportLine(identity, mapping) else null
+            val ui = withContext(Dispatchers.IO) {
+                SavedProfilesUi(graph.profileRepository.savedProfiles(key), graph.profileRepository.activeProfile(key))
             }
-            if (line == null) {
-                controllerTest.say("There is no profile to copy: this controller is used as it reports.")
-                return@launch
-            }
-            val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-            clipboard.setPrimaryClip(ClipData.newPlainText("Controller profile", line))
-            controllerTest.say("Profile copied as a database line.")
+            _savedProfiles.value = ui
         }
     }
 
-    /** Use a pasted GameControllerDB line as this controller's profile, for the layout it shows now. */
-    fun importProfile() {
+    /** Put a saved profile in force, or with null go back to Default; saved profiles are kept. */
+    fun useProfile(name: String?) {
         val key = _state.value.externalDevice?.mappingKey ?: return
-        val clipboard = appContext.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-        val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(appContext)?.toString()
-        if (!acceptsProfiles(graph.profileSource(key))) {
-            controllerTest.say(FIRMWARE_TRANSLATES)
-            return
-        }
-        val mapping = text?.let(::importLine)
-        if (mapping == null) {
-            controllerTest.say("The clipboard doesn't hold a Linux GameControllerDB line.")
-            return
-        }
         viewModelScope.launch {
-            val saved = withContext(Dispatchers.IO) {
-                val layout = graph.settingsRepository.getSettings().source
-                    ?.let { graph.inputDeviceRepository.readNodeLayout(it) }
-                    ?: return@withContext false
-                graph.profileRepository.saveUser(key, UserProfile(mapping, layout))
+            withContext(Dispatchers.IO) {
+                graph.profileRepository.useProfile(key, name)
                 graph.settingsRepository.bumpConfigGeneration()
-                true
             }
+            remapEditor.reload()
+            refreshSavedProfiles(key)
             controllerTest.say(
-                if (saved) "Profile pasted and applied." else "The controller can't be read right now; start the mirror and try again.",
+                if (name == null) "Using Default: the controller works as the console first detected it." else "Using $name.",
             )
             refreshMappingBadges()
         }
     }
 
-    /**
-     * Put this pad back exactly as the console first detected it: drop the user's own profiles
-     * and every remap, handing it back to the database or the firmware.
-     */
-    fun resetToDefault() {
+    /** Keep the bindings in force as a profile called [name]; it becomes the active one. */
+    fun saveProfileAs(name: String) {
+        val key = _state.value.externalDevice?.mappingKey ?: return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { graph.profileRepository.saveProfileAs(key, name) }
+            refreshSavedProfiles(key)
+            controllerTest.say("Saved as $name. Changes you make now are kept in it.")
+        }
+    }
+
+    fun deleteProfile(name: String) {
         val key = _state.value.externalDevice?.mappingKey ?: return
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                graph.profileRepository.clearUsers(key)
-                graph.profileRepository.saveRemaps(key, Remaps())
+                graph.profileRepository.deleteProfile(key, name)
                 graph.settingsRepository.bumpConfigGeneration()
             }
             remapEditor.reload()
-            controllerTest.say("Back to default: the controller works as the console first detected it.")
+            refreshSavedProfiles(key)
+            controllerTest.say("$name deleted.")
             refreshMappingBadges()
         }
     }
@@ -644,6 +626,5 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
     }
 }
 
-private const val FIRMWARE_TRANSLATES =
-    "The console already translates this controller, so a pasted profile would not apply. " +
-        "Use Map all buttons or change buttons from the list instead."
+/** The saved profiles of the controller being set up, and which one is in force (null: Default). */
+data class SavedProfilesUi(val names: List<String> = emptyList(), val active: String? = null)

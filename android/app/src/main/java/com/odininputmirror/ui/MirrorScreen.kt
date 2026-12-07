@@ -71,6 +71,7 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
     val wizardState by viewModel.mappingWizard.state.collectAsStateWithLifecycle()
     val testState by viewModel.controllerTest.state.collectAsStateWithLifecycle()
     val remapState by viewModel.remapEditor.state.collectAsStateWithLifecycle()
+    val savedProfiles by viewModel.savedProfiles.collectAsStateWithLifecycle()
     // Above the early returns: it has to survive the main screen leaving composition while Settings
     // is up, and so does the note to give the gear its focus back on the way out.
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
@@ -101,6 +102,7 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
             test = testState,
             wizard = wizardState,
             remap = remapState,
+            profiles = savedProfiles,
             profileStatus = listOfNotNull(
                 state.profileSource?.let(::describeProfileSource),
                 if (state.migrationLost > 0) MIGRATION_LOST_NOTE else null,
@@ -118,9 +120,9 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
                     onClearRemap = { viewModel.remapEditor.clear(it) },
                     onPreset = { viewModel.remapEditor.applyPreset(it) },
                     onResetRemaps = { viewModel.remapEditor.reset() },
-                    onCopy = { viewModel.exportProfile() },
-                    onPaste = { viewModel.importProfile() },
-                    onResetToDefault = { viewModel.resetToDefault() },
+                    onUseProfile = { viewModel.useProfile(it) },
+                    onSaveProfileAs = { viewModel.saveProfileAs(it) },
+                    onDeleteProfile = { viewModel.deleteProfile(it) },
                     onClose = { viewModel.closeControllerSetup() },
                 )
             },

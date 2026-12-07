@@ -17,7 +17,7 @@ internal class AndroidProfileRepository(context: Context) : ProfileRepository {
 
     override fun saveUser(key: MappingKey, profile: UserProfile) = update(key) { it.withUser(profile) }
 
-    override fun clearUsers(key: MappingKey) = update(key) { it.copy(users = emptyList(), lost = 0) }
+    override fun clearUsers(key: MappingKey) = update(key) { it.withoutUsers() }
 
     override fun remaps(key: MappingKey): Remaps = read(key).remaps
 
@@ -29,6 +29,16 @@ internal class AndroidProfileRepository(context: Context) : ProfileRepository {
     override fun markMigrated(key: MappingKey, lost: Int) = update(key) { it.copy(lost = lost) }
 
     override fun migrationLost(key: MappingKey): Int = read(key).lost
+
+    override fun savedProfiles(key: MappingKey): List<String> = read(key).saved.map { it.name }
+
+    override fun activeProfile(key: MappingKey): String? = read(key).active
+
+    override fun saveProfileAs(key: MappingKey, name: String) = update(key) { it.saveAs(name) }
+
+    override fun useProfile(key: MappingKey, name: String?) = update(key) { it.use(name) }
+
+    override fun deleteProfile(key: MappingKey, name: String) = update(key) { it.delete(name) }
 
     private fun read(key: MappingKey): ProfileRecord = ProfileCodec.decode(prefs.getString(keyOf(key), null))
 
