@@ -1,6 +1,7 @@
 package com.odininputmirror.ui.profile
 
 import com.odininputmirror.domain.model.CaptureKind
+import com.odininputmirror.domain.model.GamepadRole
 import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.model.mappingSlots
 import com.odininputmirror.domain.profile.Layout
@@ -37,6 +38,8 @@ data class WizardUiState(
     val blocker: String? = null,
     /** Set once the profile has been written, so the screen can move on to the test view. */
     val saved: Boolean = false,
+    /** Mapping one control only: one press saves, and Skip leaves. */
+    val single: Boolean = false,
 ) {
     val current: WizardStep? get() = steps.getOrNull(wizard.index)
 }
@@ -65,7 +68,10 @@ class MappingWizardController(
     private var key: MappingKey? = null
     private var poller: Job? = null
 
-    fun open(controllerName: String, key: MappingKey, startFrom: SdlMapping?) {
+    /**
+     * Start mapping. With [only], just that role is asked for, and its first accepted press saves.
+     */
+    fun open(controllerName: String, key: MappingKey, startFrom: SdlMapping?, only: GamepadRole? = null) {
         if (_state.value.open) return
         this.key = key
         scope.launch {
@@ -79,9 +85,20 @@ class MappingWizardController(
             }
             val steps = wizardSteps(mappingSlots(traits))
             val built = MappingWizard(steps, layout, startFrom)
+            val index = if (only == null) 0 else steps.indexOfFirst { it.role == only }
+            if (index < 0) {
+                _state.value = WizardUiState(open = true, controllerName = controllerName, blocker = NOT_MAPPABLE)
+                return@launch
+            }
             wizard = built
             read = layout
-            _state.value = WizardUiState(open = true, controllerName = controllerName, steps = steps, wizard = built.start())
+            _state.value = WizardUiState(
+                open = true,
+                controllerName = controllerName,
+                steps = steps,
+                wizard = built.start().copy(index = index),
+                single = only != null,
+            )
             listen()
         }
     }
@@ -92,9 +109,13 @@ class MappingWizardController(
         _state.value = WizardUiState(open = true, controllerName = controllerName, blocker = message)
     }
 
-    fun skip() = move { it.skip(_state.value.wizard) }
+    fun skip() {
+        if (_state.value.single) cancel() else move { it.skip(_state.value.wizard) }
+    }
 
-    fun back() = move { it.back(_state.value.wizard) }
+    fun back() {
+        if (!_state.value.single) move { it.back(_state.value.wizard) }
+    }
 
     /** Jump to one role, for "fix this profile". */
     fun goTo(index: Int) = move { _state.value.wizard.copy(index = index.coerceIn(0, it.steps.size), notice = null) }
@@ -131,6 +152,13 @@ class MappingWizardController(
         stopListening()
         scope.launch(Dispatchers.IO) { process.endCapture() }
         reset()
+    }
+
+    /** [cancel], returning once the daemon has dropped the capture, so a monitor can follow safely. */
+    suspend fun cancelAndWait() {
+        stopListening()
+        reset()
+        withContext(Dispatchers.IO) { process.endCapture() }
     }
 
     /** Close after a save (the screen has moved on). */
@@ -177,7 +205,7 @@ class MappingWizardController(
                     withContext(Dispatchers.Main) { _state.update { it.copy(wizard = outcome.state) } }
                     when (outcome.verdict) {
                         WizardVerdict.ACCEPTED -> {
-                            if (outcome.state.done) {
+                            if (outcome.state.done || _state.value.single) {
                                 withContext(Dispatchers.Main) { finishLeavingRest() }
                                 return@launch
                             }
@@ -208,6 +236,7 @@ class MappingWizardController(
         const val POLL_INTERVAL_MS = 80L
         const val MIRROR_NOT_RUNNING =
             "The mirror isn't running, so the controller can't be read. Dock with the controller connected and try again."
+        const val NOT_MAPPABLE = "This control can't be mapped on its own."
         const val NOT_READABLE =
             "The controllers can't be read right now. Make sure the mirror is running with this controller, then try again."
     }

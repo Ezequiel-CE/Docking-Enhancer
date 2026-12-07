@@ -1,8 +1,7 @@
 package com.odininputmirror.ui
 
-import com.odininputmirror.ui.profile.ControllerTestScreen
-import com.odininputmirror.ui.profile.MappingWizardScreen
-import com.odininputmirror.ui.profile.RemapScreen
+import com.odininputmirror.ui.profile.ControllerSetupActions
+import com.odininputmirror.ui.profile.ControllerSetupScreen
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.domain.profile.describeProfileSource
 import android.content.Context
@@ -91,46 +90,41 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
         return
     }
 
-    // A whole screen rather than an overlay: mapping is the only thing happening while it is open,
-    // and the controller is answering it instead of driving whatever would show through behind.
-    if (wizardState.open) {
-        // A saved profile goes straight to the test view: checking it is the obvious next thing.
-        LaunchedEffect(wizardState.saved) {
-            if (wizardState.saved) {
-                viewModel.mappingWizard.close()
-                viewModel.openControllerTest()
-            }
-        }
-        MappingWizardScreen(
-            state = wizardState,
-            onBack = { viewModel.mappingWizard.back() },
-            onSkip = { viewModel.mappingWizard.skip() },
-            onFinish = { viewModel.mappingWizard.finishLeavingRest() },
-            onCancel = { viewModel.mappingWizard.cancel() },
-        )
-        return
-    }
-    if (remapState.open) {
-        RemapScreen(
-            state = remapState,
-            onPickRow = { viewModel.remapEditor.startPicking(it) },
-            onPick = { viewModel.remapEditor.pick(it) },
-            onCancelPick = { viewModel.remapEditor.cancelPicking() },
-            onPreset = { viewModel.remapEditor.applyPreset(it) },
-            onReset = { viewModel.remapEditor.reset() },
-            onClose = { viewModel.remapEditor.close() },
-        )
-        return
-    }
+    // A whole screen rather than an overlay: the pad, its mapping and its remaps are the only thing
+    // happening while it is open, and the controller is answering it rather than driving the UI behind.
     if (testState.open) {
-        ControllerTestScreen(
-            state = testState,
-            onMap = { viewModel.openMappingWizard() },
-            onRemap = { viewModel.openRemapEditor() },
-            onCopy = { viewModel.exportProfile() },
-            onPaste = { viewModel.importProfile() },
-            onForget = { viewModel.forgetProfile() },
-            onClose = { viewModel.controllerTest.close() },
+        // A saved mapping goes straight back to the live pad: trying it is the obvious next thing.
+        LaunchedEffect(wizardState.saved) {
+            if (wizardState.saved) viewModel.mappingSaved()
+        }
+        ControllerSetupScreen(
+            test = testState,
+            wizard = wizardState,
+            remap = remapState,
+            profileStatus = listOfNotNull(
+                state.profileSource?.let(::describeProfileSource),
+                if (state.migrationLost > 0) MIGRATION_LOST_NOTE else null,
+            ).joinToString("\n").ifEmpty { null },
+            actions = remember(viewModel) {
+                ControllerSetupActions(
+                    onMapAll = { viewModel.mapControls() },
+                    onMapOne = { viewModel.mapControls(only = it) },
+                    onSkip = { viewModel.mappingWizard.skip() },
+                    onBack = { viewModel.mappingWizard.back() },
+                    onFinishMapping = { viewModel.mappingWizard.finishLeavingRest() },
+                    onCancelMapping = { viewModel.cancelMapping() },
+                    onPickRow = { viewModel.remapEditor.startPicking(it) },
+                    onPick = { viewModel.remapEditor.pick(it) },
+                    onCancelPick = { viewModel.remapEditor.cancelPicking() },
+                    onClearRemap = { viewModel.remapEditor.clear(it) },
+                    onPreset = { viewModel.remapEditor.applyPreset(it) },
+                    onResetRemaps = { viewModel.remapEditor.reset() },
+                    onCopy = { viewModel.exportProfile() },
+                    onPaste = { viewModel.importProfile() },
+                    onForget = { viewModel.forgetProfile() },
+                    onClose = { viewModel.closeControllerSetup() },
+                )
+            },
         )
         return
     }
@@ -340,14 +334,7 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
                     ).joinToString("\n").ifEmpty { null },
                     // Only offered once the controller has an identity to save a profile against.
                     onEditMapping = if (state.externalDevice?.mappingKey != null) {
-                        { viewModel.openMappingWizard() }
-                    } else {
-                        null
-                    },
-                    // The hub for checking and remapping; the test half says so itself when there is
-                    // no running mirror to test through, while remapping works either way.
-                    onTest = if (state.externalDevice?.mappingKey != null) {
-                        { viewModel.openControllerTest() }
+                        { viewModel.openControllerSetup() }
                     } else {
                         null
                     },

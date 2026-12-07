@@ -127,8 +127,6 @@ internal fun DeviceCard(
     // Where the controller's profile came from ("Database: …", "Your profile"…); null hides the line.
     profileStatus: String? = null,
     onEditMapping: (() -> Unit)? = null,
-    // Opens the live test view; null hides the button (no mirror running to test through).
-    onTest: (() -> Unit)? = null,
     // This card's controller is the pinned favourite: gold outline, and the star filled in.
     favorite: Boolean = false,
     // Null hides the star (the local card, or an external card with nothing to pin).
@@ -219,25 +217,15 @@ internal fun DeviceCard(
             Spacer(Modifier.height(12.dp))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (showMapping) {
-                    // The only way into the wizard, so the D-pad has to be able to land on it.
+                    // The only way into the controller setup, so the D-pad has to be able to land on it.
                     CardAction(
-                        text = if (hasCustomMapping) "Edit mapping" else "Map controls",
+                        text = "Set up controls",
                         ink = Palette.custom,
                         fill = Palette.customSoft,
                         active = hasCustomMapping,
                         onClick = { onEditMapping?.invoke() },
                         focusRequester = firstActionFocus,
                         // Up returns to the card only when it can take focus (a pinned card can't).
-                        up = if (onClick != null) cardFocus else FocusRequester.Default,
-                    )
-                }
-                if (showMapping && onTest != null) {
-                    CardAction(
-                        text = "Test & remap",
-                        ink = Palette.accent,
-                        fill = Palette.accentSoft,
-                        active = false,
-                        onClick = onTest,
                         up = if (onClick != null) cardFocus else FocusRequester.Default,
                     )
                 }

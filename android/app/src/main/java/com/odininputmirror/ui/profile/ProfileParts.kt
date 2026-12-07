@@ -68,14 +68,7 @@ internal fun glyphFor(icon: SlotIcon): String = when (icon) {
  */
 @Composable
 internal fun ControlGlyph(icon: SlotIcon, size: Dp = 30.dp, fontSize: TextUnit = 26.sp, lit: Boolean = false) {
-    val colour = when {
-        lit -> Palette.accent
-        icon == SlotIcon.A -> Color(0xFF6CC24A)
-        icon == SlotIcon.B -> Color(0xFFE5484D)
-        icon == SlotIcon.X -> Color(0xFF3E7BFA)
-        icon == SlotIcon.Y -> Color(0xFFF2C037)
-        else -> Palette.textSecondary
-    }
+    val colour = if (lit) Palette.accent else printedColour(icon)
     Box(
         modifier = Modifier
             .size(size)
@@ -85,6 +78,15 @@ internal fun ControlGlyph(icon: SlotIcon, size: Dp = 30.dp, fontSize: TextUnit =
     ) {
         Text(glyphFor(icon), color = colour, fontFamily = promptFontFamily(), fontSize = fontSize)
     }
+}
+
+/** The colour a control is printed in: the face buttons keep theirs, everything else is one ink. */
+internal fun printedColour(icon: SlotIcon): Color = when (icon) {
+    SlotIcon.A -> Color(0xFF6CC24A)
+    SlotIcon.B -> Color(0xFFE5484D)
+    SlotIcon.X -> Color(0xFF3E7BFA)
+    SlotIcon.Y -> Color(0xFFF2C037)
+    else -> Palette.textSecondary
 }
 
 /** A D-pad-reachable button for the profile screens. */

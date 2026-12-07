@@ -54,6 +54,15 @@ class RemapControllerTest {
     }
 
     @Test
+    fun aPickIsSavedRightAwaySoTheMirrorUsesIt() {
+        openAndAwait()
+        controller.startPicking(GamepadRole.A)
+        controller.pick(RoleTarget(GamepadRole.B))
+        awaitUntil { settings.bumps == 1 }
+        assertEquals(RoleTarget(GamepadRole.B), profiles.remaps(key).targetOf(GamepadRole.A))
+    }
+
+    @Test
     fun presetReplacesAllAndResetClears() {
         openAndAwait()
         controller.startPicking(GamepadRole.START)

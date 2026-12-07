@@ -72,31 +72,53 @@ class RemapController(
 
     fun cancelPicking() = _state.update { it.copy(picking = null) }
 
-    fun pick(target: RoleTarget) = _state.update { state ->
-        val role = state.picking ?: return@update state
-        state.copy(remaps = state.remaps.with(role, target), picking = null)
+    fun pick(target: RoleTarget) {
+        _state.update { state ->
+            val role = state.picking ?: return@update state
+            state.copy(remaps = state.remaps.with(role, target), picking = null)
+        }
+        persist()
     }
 
-    fun applyPreset(preset: Remaps) = _state.update { it.copy(remaps = preset, picking = null) }
+    /** Make [role] act as itself again. */
+    fun clear(role: GamepadRole) {
+        _state.update { it.copy(remaps = it.remaps.with(role, RoleTarget(role)), picking = null) }
+        persist()
+    }
 
-    fun reset() = _state.update { it.copy(remaps = Remaps(), picking = null) }
+    fun applyPreset(preset: Remaps) {
+        _state.update { it.copy(remaps = preset, picking = null) }
+        persist()
+    }
 
-    /** Leave, writing the remaps if they changed. */
+    fun reset() {
+        _state.update { it.copy(remaps = Remaps(), picking = null) }
+        persist()
+    }
+
+    /** Leave. Every change was already written as it was made. */
     fun close() {
-        val profileKey = key
+        persist()
+        key = null
+        _state.value = RemapUiState()
+    }
+
+    /**
+     * Write the remaps as soon as they change, so the mirror applies them while the setup screen is
+     * still open and the live view shows the result straight away.
+     */
+    private fun persist() {
+        val profileKey = key ?: return
         val remaps = _state.value.remaps
-        val changed = remaps != openedWith
+        if (remaps == openedWith) return
+        openedWith = remaps
         scope.launch(Dispatchers.IO) {
-            if (profileKey != null && changed) {
-                withContext(NonCancellable) {
-                    profiles.saveRemaps(profileKey, remaps)
-                    settings.bumpConfigGeneration()
-                }
+            withContext(NonCancellable) {
+                profiles.saveRemaps(profileKey, remaps)
+                settings.bumpConfigGeneration()
             }
             withContext(Dispatchers.Main) { onSaved() }
         }
-        key = null
-        _state.value = RemapUiState()
     }
 
     private companion object {

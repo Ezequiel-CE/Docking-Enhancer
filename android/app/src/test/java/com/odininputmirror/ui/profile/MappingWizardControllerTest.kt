@@ -95,6 +95,30 @@ class MappingWizardControllerTest {
         assertTrue("capture left open", process.calls.last() == "endCapture")
     }
 
+    @Test
+    fun mappingOneControlSavesAfterOnePress() {
+        val process = FakeProcess()
+        val profiles = FakeProfiles()
+        val controller = controllerWith(process = process, profiles = profiles)
+        controller.open("Test pad", key, startFrom = null, only = GamepadRole.X)
+        awaitUntil("the wizard never opened") { controller.state.value.open }
+        assertEquals(GamepadRole.X, controller.state.value.current?.role)
+        process.deliver(CaptureResult.Button(0x134))
+        awaitUntil("one press never saved") { controller.state.value.saved }
+        assertEquals(setOf(GamepadRole.X), profiles.saved?.mapping?.entries?.keys)
+    }
+
+    @Test
+    fun skippingTheOnlyControlLeavesWithoutSaving() {
+        val profiles = FakeProfiles()
+        val controller = controllerWith(profiles = profiles)
+        controller.open("Test pad", key, startFrom = null, only = GamepadRole.X)
+        awaitUntil("the wizard never opened") { controller.state.value.open }
+        controller.skip()
+        awaitUntil("skip did not leave") { !controller.state.value.open }
+        assertEquals(null, profiles.saved)
+    }
+
     // ---- harness ----------------------------------------------------------------------------
 
     private fun controllerWith(

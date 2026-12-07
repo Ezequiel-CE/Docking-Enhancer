@@ -17,6 +17,7 @@ import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.domain.profile.UserProfile
+import com.odininputmirror.domain.model.GamepadRole
 import com.odininputmirror.domain.profile.acceptsProfiles
 import com.odininputmirror.domain.profile.isCustomized
 import com.odininputmirror.domain.profile.exportLine
@@ -107,13 +108,6 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         onSaved = ::refreshMappingBadges,
     )
 
-    fun openRemapEditor() {
-        val device = _state.value.externalDevice ?: return
-        val key = device.mappingKey ?: return
-        controllerTest.close()
-        remapEditor.open(device.name, key)
-    }
-
     val controllerTest = ControllerTestController(
         devices = graph.inputDeviceRepository,
         process = graph.processRepository,
@@ -121,21 +115,57 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
     )
 
     /**
-     * Open the guided mapping, prefilled with the profile in force (the user's or the database's), so
-     * Skip keeps what already works and only the wrong controls need a press.
+     * Open the controller setup: the pad live, its remaps, and mapping, all on one screen. Remaps are
+     * written as they are made, so the live view shows each change straight away.
      */
-    fun openMappingWizard() {
+    fun openControllerSetup() {
         val device = _state.value.externalDevice ?: return
         val key = device.mappingKey ?: return
-        controllerTest.close()
+        controllerTest.open(device.name)
+        remapEditor.open(device.name, key)
+    }
+
+    fun closeControllerSetup() {
+        viewModelScope.launch {
+            if (mappingWizard.state.value.open) mappingWizard.cancelAndWait()
+            controllerTest.close()
+            remapEditor.close()
+        }
+    }
+
+    /**
+     * Map every control ([only] null) or one, on the setup screen. Prefilled with the profile in
+     * force (the user's or the database's), so skipping keeps what already works.
+     */
+    fun mapControls(only: GamepadRole? = null) {
+        val device = _state.value.externalDevice ?: return
+        val key = device.mappingKey ?: return
+        if (mappingWizard.state.value.open) return
         viewModelScope.launch {
             val current = withContext(Dispatchers.IO) { graph.currentProfile(key) }
             if (!acceptsProfiles(current?.source)) {
-                mappingWizard.openBlocked(device.name, FIRMWARE_TRANSLATES)
+                controllerTest.say(FIRMWARE_TRANSLATES)
                 return@launch
             }
-            mappingWizard.open(device.name, key, startFrom = current?.mapping)
+            // The daemon has one log: the live view's echo stops before a capture starts.
+            controllerTest.pause()
+            mappingWizard.open(device.name, key, startFrom = current?.mapping, only = only)
         }
+    }
+
+    fun cancelMapping() {
+        viewModelScope.launch {
+            mappingWizard.cancelAndWait()
+            controllerTest.resume()
+        }
+    }
+
+    /** The wizard wrote its profile: back to the live view, which now shows it. */
+    fun mappingSaved() {
+        val changed = mappingWizard.state.value.wizard.changed
+        mappingWizard.close()
+        controllerTest.resume()
+        controllerTest.say(if (changed) "Saved. Try it: the pad lights up with the new mapping." else "Nothing was pressed, so nothing changed.")
     }
 
     /** Copy the profile in force as a GameControllerDB line, to share or contribute. */
@@ -198,11 +228,6 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
             controllerTest.say("Your profile was removed. The database or the console decides from the next update.")
             refreshMappingBadges()
         }
-    }
-
-    fun openControllerTest() {
-        val device = _state.value.externalDevice ?: return
-        controllerTest.open(device.name)
     }
 
     init {
