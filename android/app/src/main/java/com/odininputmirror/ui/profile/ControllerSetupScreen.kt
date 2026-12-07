@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.wrapContentHeight
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -176,25 +177,32 @@ fun ControllerSetupScreen(
                 }
                 Spacer(Modifier.width(24.dp))
                 // Scrolls rather than cuts: the handheld's screen is short, and a button pushed below
-                // the edge is a button the user never finds.
-                Column(
-                    modifier = Modifier
-                        .weight(0.42f)
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(Palette.surface)
-                        .verticalScroll(rememberScrollState())
-                        .padding(20.dp),
+                // the edge is a button the user never finds. The card hugs its content instead of
+                // stretching to full height and leaving empty space under short panels; it still
+                // scrolls when taller.
+                Box(
+                    modifier = Modifier.weight(0.42f).fillMaxHeight(),
+                    contentAlignment = Alignment.TopStart,
                 ) {
-                    when {
-                        mapping -> MappingPanel(wizard, test.slots, actions, panelFocus)
-                        picking != null -> ChoicePanel(picking, remap, test.slots, actions, panelFocus)
-                        panel == Panel.PRESETS -> PresetsPanel(actions, panelFocus) { panel = Panel.CONTROLS }
-                        panel == Panel.PROFILE -> ProfilePanel(test.message, actions, panelFocus) { panel = Panel.CONTROLS }
-                        panel == Panel.ACTIONS -> ActionsPanel(test, remap, selected, actions, panelFocus) { panel = Panel.CONTROLS }
-                        else -> ControlList(test, remap, selected, panelFocus, onSelect = { selected = it }) {
-                            selected = it
-                            panel = Panel.ACTIONS
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .wrapContentHeight()
+                            .clip(RoundedCornerShape(18.dp))
+                            .background(Palette.surface)
+                            .verticalScroll(rememberScrollState())
+                            .padding(20.dp),
+                    ) {
+                        when {
+                            mapping -> MappingPanel(wizard, test.slots, actions, panelFocus)
+                            picking != null -> ChoicePanel(picking, remap, test.slots, actions, panelFocus)
+                            panel == Panel.PRESETS -> PresetsPanel(actions, panelFocus) { panel = Panel.CONTROLS }
+                            panel == Panel.PROFILE -> ProfilePanel(test.message, actions, panelFocus) { panel = Panel.CONTROLS }
+                            panel == Panel.ACTIONS -> ActionsPanel(test, remap, selected, actions, panelFocus) { panel = Panel.CONTROLS }
+                            else -> ControlList(test, remap, selected, panelFocus, onSelect = { selected = it }) {
+                                selected = it
+                                panel = Panel.ACTIONS
+                            }
                         }
                     }
                 }
