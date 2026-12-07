@@ -197,7 +197,8 @@ Reproduce it with the e2e suite's `latency.sh`.
   are resolved by GUID first and path second.
 - Controller GUIDs derive from vendor + product only, so two identical controllers of the same model
   share a GUID and can't be told apart.
-- "Home as Back" injects a framework-level Back key. Apps reading controllers directly via evdev
+- "Home as Back" injects a framework-level Back key, on the release of a press shorter than 700 ms;
+  a longer hold (how many pads power off) sends nothing. Apps reading controllers directly via evdev
   (some emulators) may not react to it.
 - While hidden, the external pad is invisible to everything — it stays connected at the transport
   level (still paired in Bluetooth settings, still enumerated over USB) but is no longer an input

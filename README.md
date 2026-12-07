@@ -44,7 +44,7 @@ It runs without root, using a privileged service the stock firmware already ship
   button slots, and untouched controls keep working. Pads the bundled
   [SDL database](third-party/gamecontrollerdb/NOTICE.md) knows arrive already mapped
 - **Virtual mouse** — Select + R3 turns the pad into a pointer for tapping through Android UI
-- **Home as Back**, and **Select + Start** (3s) to close the current app
+- **Home as Back** (a tap; holding Home to power the pad off sends nothing), and **Select + Start** (3s) to close the current app
 - **Nintendo layout aware** — swaps A/B and X/Y when targeting the Odin's Nintendo profile
 - **Gamepad-navigable UI** — set it up without touching the screen
 - **Settings & diagnostics** — the ⚙ gear shows whether the status notification is allowed and

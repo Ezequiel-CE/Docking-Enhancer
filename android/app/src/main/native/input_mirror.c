@@ -38,6 +38,12 @@ static const int HEARTBEAT_MISSING_LIMIT = 5;
 // command it occasionally asks for.
 static const long long MOUSE_TOGGLE_HOLD_MS = 500;
 
+// Home-as-Back sends Back only for a press shorter than this. Holding Home is how many pads power
+// off (8BitDo ~3 s), and that hold ends in a release, either the user letting go or the one the
+// kernel synthesises as the pad drops off. A tap is well under half a second, so this leaves room
+// for a slow tap while staying far below any power-off hold.
+static const long long HOME_AS_BACK_MAX_PRESS_MS = 700;
+
 /*
  * When the built-in pad is in a Nintendo-layout mode we remap the four face buttons of a mirrored
  * external controller to match: A and B (south/east) are swapped, and X and Y (north/west) are
@@ -329,6 +335,7 @@ struct mirror_state {
     // mid-hold keeps swallowing that press to completion instead of handing the target a release
     // for a key it never saw go down.
     int home_swallowed;
+    long long home_pressed_at_ms;  // when that swallowed press went down
 
     // Select+Start "close app" combo.
     int select_pressed;
@@ -686,8 +693,9 @@ static void reset_combos(struct mirror_state *s) {
 }
 
 // Home-as-Back: swallow the Home button entirely (press, repeat and release) so the target never
-// sees a Home-down without its up, and inject Back once, on release. Returns 1 if the event was
-// consumed (must not be forwarded).
+// sees a Home-down without its up, and inject Back once, on the release of a short press. A long
+// hold (powering the pad off) sends nothing. Returns 1 if the event was consumed (must not be
+// forwarded).
 static int handle_home_as_back(struct mirror_state *s, const struct input_event *ev) {
     if (ev->type != EV_KEY || !is_home_button(ev->code)) {
         return 0;
@@ -698,11 +706,20 @@ static int handle_home_as_back(struct mirror_state *s, const struct input_event 
     if (!s->home_as_back && !s->home_swallowed) {
         return 0;
     }
+    // The mirror image: a press the target already saw (the setting came on mid-hold) must reach
+    // the target's release too, or Home stays stuck down there.
+    if (!s->home_swallowed && ev->value != 1) {
+        return 0;
+    }
     if (ev->value == 1) {
         s->home_swallowed = 1;
+        s->home_pressed_at_ms = now_ms();
     } else if (ev->value == 0) {
+        int short_press = now_ms() - s->home_pressed_at_ms < HOME_AS_BACK_MAX_PRESS_MS;
         s->home_swallowed = 0;
-        run_command("input keyevent 4");
+        if (short_press) {
+            run_command("input keyevent 4");
+        }
     }
     return 1;
 }
