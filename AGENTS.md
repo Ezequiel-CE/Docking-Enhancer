@@ -33,8 +33,12 @@
   Both use the NDK's `windows-x86_64` toolchain, so they run on Windows only.
 - Needs a physical handheld exposing `PServerBinder`. **There is no emulator path**: no such service,
   no internal controller node to write into, and no external pad to grab.
-- `FORCE_DOCK_MODE_FOR_DEV` in `android/app/build.gradle` makes a debug build behave as if docked, so
-  the mirror runs without an external display. Set it back to `false` before committing.
+- `FORCE_DOCK_MODE_FOR_DEV` makes a debug build behave as if docked, so the mirror runs without an
+  external display. Set it with `-PforceDock=true` on the Gradle command; `build.gradle` stays `false`.
+- **Development installs use the forced-dock debug build by default.** Whenever a debug APK is built
+  to install on the handheld during development, build it with
+  `.\android\gradlew.bat -p .\android :app:assembleDebug -PforceDock=true`, unless the user says
+  explicitly not to (e.g. to test real dock detection). Standing request from the user, 2026-12-07.
 - Debug and release are signed with different keys, so switching between them forces an uninstall,
   which wipes settings (`allowBackup="false"`). Expect to re-enable the toggles afterwards; only
   `autoMirrorEnabled` defaults back to true.
