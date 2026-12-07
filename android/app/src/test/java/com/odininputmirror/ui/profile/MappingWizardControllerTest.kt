@@ -256,15 +256,21 @@ class MappingWizardControllerTest {
     private class FakeProcess : MirrorProcessRepository {
         val calls: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
         @Volatile private var pending: CaptureResult? = null
-        fun deliver(result: CaptureResult) { pending = result }
+        @Volatile private var capturing = false
+        /** Waits for an open capture: a press sent before it would be wiped by the clear that opens it. */
+        fun deliver(result: CaptureResult) {
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (!capturing && System.currentTimeMillis() < deadline) Thread.sleep(5L)
+            pending = result
+        }
         override fun readCaptures(offset: Long): CaptureRead {
             val next = pending ?: return CaptureRead(offset = offset)
             pending = null
             return CaptureRead(results = listOf(next), offset = offset + 1)
         }
-        override fun clearCaptures() { calls += "clearCaptures"; pending = null }
-        override fun beginCapture(kind: CaptureKind): Boolean { calls += "beginCapture"; return true }
-        override fun endCapture(): Boolean { calls += "endCapture"; return true }
+        override fun clearCaptures() { calls += "clearCaptures"; capturing = false; pending = null }
+        override fun beginCapture(kind: CaptureKind): Boolean { calls += "beginCapture"; capturing = true; return true }
+        override fun endCapture(): Boolean { calls += "endCapture"; capturing = false; return true }
         override fun start(request: MirrorStartRequest) = Unit
         override fun stop() = Unit
         override fun isRunning() = true

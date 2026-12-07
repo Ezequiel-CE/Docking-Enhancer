@@ -14,6 +14,7 @@ import com.odininputmirror.data.InputMirrorGraph
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.profile.ProfileSource
+import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.model.GamepadRole
 import com.odininputmirror.domain.profile.acceptsProfiles
 import com.odininputmirror.domain.profile.isCustomized
@@ -118,7 +119,6 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         val key = device.mappingKey ?: return
         controllerTest.open(device.name)
         remapEditor.open(device.name, key)
-        refreshSavedProfiles(key)
     }
 
     fun closeControllerSetup() {
@@ -178,56 +178,20 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         controllerTest.say(if (changed) "Saved. Try it: the pad lights up with the new mapping." else "Nothing was pressed, so nothing changed.")
     }
 
-    /** The controller's saved profiles, for the Profiles panel. */
-    private val _savedProfiles = MutableStateFlow(SavedProfilesUi())
-    val savedProfiles: StateFlow<SavedProfilesUi> = _savedProfiles.asStateFlow()
-
-    private fun refreshSavedProfiles(key: MappingKey) {
-        viewModelScope.launch {
-            val ui = withContext(Dispatchers.IO) {
-                SavedProfilesUi(graph.profileRepository.savedProfiles(key), graph.profileRepository.activeProfile(key))
-            }
-            _savedProfiles.value = ui
-        }
-    }
-
-    /** Put a saved profile in force, or with null go back to Default; saved profiles are kept. */
-    fun useProfile(name: String?) {
+    /**
+     * Put this pad back exactly as the console first detected it: drop the user's own profiles
+     * and every remap, handing it back to the database or the firmware.
+     */
+    fun resetToDefault() {
         val key = _state.value.externalDevice?.mappingKey ?: return
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
-                graph.profileRepository.useProfile(key, name)
+                graph.profileRepository.clearUsers(key)
+                graph.profileRepository.saveRemaps(key, Remaps())
                 graph.settingsRepository.bumpConfigGeneration()
             }
             remapEditor.reload()
-            refreshSavedProfiles(key)
-            controllerTest.say(
-                if (name == null) "Using Default: the controller works as the console first detected it." else "Using $name.",
-            )
-            refreshMappingBadges()
-        }
-    }
-
-    /** Keep the bindings in force as a profile called [name]; it becomes the active one. */
-    fun saveProfileAs(name: String) {
-        val key = _state.value.externalDevice?.mappingKey ?: return
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) { graph.profileRepository.saveProfileAs(key, name) }
-            refreshSavedProfiles(key)
-            controllerTest.say("Saved as $name. Changes you make now are kept in it.")
-        }
-    }
-
-    fun deleteProfile(name: String) {
-        val key = _state.value.externalDevice?.mappingKey ?: return
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                graph.profileRepository.deleteProfile(key, name)
-                graph.settingsRepository.bumpConfigGeneration()
-            }
-            remapEditor.reload()
-            refreshSavedProfiles(key)
-            controllerTest.say("$name deleted.")
+            controllerTest.say("Back to default: the controller works as the console first detected it.")
             refreshMappingBadges()
         }
     }
@@ -625,6 +589,3 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         }
     }
 }
-
-/** The saved profiles of the controller being set up, and which one is in force (null: Default). */
-data class SavedProfilesUi(val names: List<String> = emptyList(), val active: String? = null)

@@ -30,47 +30,6 @@ class ProfileCodecTest {
         assertEquals(0, record.withRemaps(Remaps.swapFaceButtons()).lost)
     }
 
-    private val gcUser = UserProfile(SdlMapping.parseFields(listOf("a:b2")), Layout(setOf(0x130, 0x131, 0x132), emptySet()))
-
-    @Test
-    fun savedProfilesRoundTrip() {
-        val record = ProfileRecord(remaps = Remaps.swapFaceButtons())
-            .saveAs("GameCube")
-            .withUser(gcUser)
-            .saveAs("Wii")
-        assertEquals(record, ProfileCodec.decode(ProfileCodec.encode(record)))
-        assertEquals(listOf("GameCube", "Wii"), record.saved.map { it.name })
-        assertEquals("Wii", record.active)
-    }
-
-    @Test
-    fun usingAProfilePutsItInForceAndDefaultClearsWhatIsInForceOnly() {
-        val record = ProfileRecord(remaps = Remaps.swapFaceButtons()).saveAs("GameCube")
-        val default = record.use(null)
-        assertEquals(Remaps(), default.remaps)
-        assertEquals(null, default.active)
-        assertEquals(listOf("GameCube"), default.saved.map { it.name })
-        val back = default.use("GameCube")
-        assertEquals(Remaps.swapFaceButtons(), back.remaps)
-        assertEquals("GameCube", back.active)
-    }
-
-    @Test
-    fun changesWhileAProfileIsActiveAreKeptInIt() {
-        val record = ProfileRecord().saveAs("GameCube").withRemaps(Remaps.dpadAsLeftStick()).withUser(gcUser)
-        val kept = record.use(null).use("GameCube")
-        assertEquals(Remaps.dpadAsLeftStick(), kept.remaps)
-        assertEquals(listOf(gcUser), kept.users)
-    }
-
-    @Test
-    fun deletingTheActiveProfileGoesBackToDefault() {
-        val record = ProfileRecord(remaps = Remaps.swapFaceButtons()).saveAs("GameCube").delete("GameCube")
-        assertEquals(emptyList<String>(), record.saved.map { it.name })
-        assertEquals(null, record.active)
-        assertEquals(Remaps(), record.remaps)
-    }
-
     @Test
     fun garbageDecodesToEmpty() {
         assertEquals(ProfileRecord(), ProfileCodec.decode("not a record"))

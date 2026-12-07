@@ -51,11 +51,10 @@ import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.profile.RoleTarget
 import com.odininputmirror.domain.profile.describeChoice
 import com.odininputmirror.domain.profile.roleLabel
-import com.odininputmirror.ui.SavedProfilesUi
 import com.odininputmirror.ui.theme.Palette
 
 /** What the side panel is showing when no mapping and no choice list owns it. */
-private enum class Panel { CONTROLS, ACTIONS, PRESETS, PROFILE, NAMING }
+private enum class Panel { CONTROLS, ACTIONS, PRESETS }
 
 /** Everything the setup screen can ask for. */
 class ControllerSetupActions(
@@ -69,17 +68,14 @@ class ControllerSetupActions(
     val onCancelPick: () -> Unit,
     val onClearRemap: (GamepadRole) -> Unit,
     val onPreset: (Remaps) -> Unit,
-    val onResetRemaps: () -> Unit,
-    val onUseProfile: (String?) -> Unit,
-    val onSaveProfileAs: (String) -> Unit,
-    val onDeleteProfile: (String) -> Unit,
+    val onResetToDefault: () -> Unit,
     val onClose: () -> Unit,
 )
 
 /**
  * One place for everything about the external controller: the pad drawn live (what the console
  * receives lights up), and beside it a panel for whichever control is selected — what it acts as,
- * change that, or map it — plus guided mapping of every control, presets, and the profile itself.
+ * change that, or map it — plus guided mapping of every control, presets, and a reset to how the console first detected it.
  *
  * Mapping runs on this same screen: the drawn pad points at the control to press, so the user never
  * loses sight of the pad they are setting up.
@@ -89,7 +85,6 @@ fun ControllerSetupScreen(
     test: TestUiState,
     wizard: WizardUiState,
     remap: RemapUiState,
-    profiles: SavedProfilesUi,
     profileStatus: String?,
     actions: ControllerSetupActions,
 ) {
@@ -110,7 +105,6 @@ fun ControllerSetupScreen(
             mapping -> actions.onCancelMapping()
             picking != null -> actions.onCancelPick()
             panel == Panel.ACTIONS -> panel = Panel.CONTROLS
-            panel == Panel.NAMING -> panel = Panel.PROFILE
             panel != Panel.CONTROLS -> panel = Panel.CONTROLS
             // Nothing else: while the pad is live its own B arrives here as Back, and testing B must
             // not close the screen. Close is one press up.
@@ -183,7 +177,7 @@ fun ControllerSetupScreen(
                                 }
                             },
                             marked = if (mapping) capturedIcons else remappedIcons,
-                            selected = if (mapping || panel == Panel.PRESETS || panel == Panel.PROFILE || panel == Panel.NAMING) null else selected,
+                            selected = if (mapping || panel == Panel.PRESETS) null else selected,
                         )
                     }
                 }
@@ -209,17 +203,6 @@ fun ControllerSetupScreen(
                             mapping -> MappingPanel(wizard, test.slots, actions, panelFocus)
                             picking != null -> ChoicePanel(picking, remap, test.slots, actions, panelFocus)
                             panel == Panel.PRESETS -> PresetsPanel(actions, panelFocus) { panel = Panel.CONTROLS }
-                            panel == Panel.PROFILE -> ProfilePanel(
-                                profiles,
-                                test.message,
-                                actions,
-                                panelFocus,
-                                onSaveNew = { panel = Panel.NAMING },
-                            ) { panel = Panel.CONTROLS }
-                            panel == Panel.NAMING -> NamingPanel(profiles, panelFocus, onPick = { name ->
-                                actions.onSaveProfileAs(name)
-                                panel = Panel.PROFILE
-                            }) { panel = Panel.PROFILE }
                             panel == Panel.ACTIONS -> ActionsPanel(test, remap, selected, actions, panelFocus) { panel = Panel.CONTROLS }
                             else -> ControlList(test, remap, selected, panelFocus, onSelect = { selected = it }) {
                                 selected = it
@@ -237,10 +220,10 @@ fun ControllerSetupScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    ProfileButton("Test", Palette.surface, { testing = true })
                     ProfileButton("Map all buttons", Palette.surface, actions.onMapAll)
+                    ProfileButton("Test", Palette.surface, { testing = true })
                     ProfileButton("Presets", Palette.surface, { panel = Panel.PRESETS })
-                    ProfileButton("Profile", Palette.surface, { panel = Panel.PROFILE })
+                    ProfileButton("Reset to default", Palette.dangerSoft, actions.onResetToDefault)
                 }
             }
         }
@@ -580,104 +563,8 @@ private fun PresetsPanel(actions: ControllerSetupActions, focus: FocusRequester,
         buttons = listOf(
             GridButton("Swap A/B, X/Y", Palette.screen) { actions.onPreset(Remaps.swapFaceButtons()); onDone() },
             GridButton("D-pad as stick", Palette.screen) { actions.onPreset(Remaps.dpadAsLeftStick()); onDone() },
-            GridButton("Clear all", Palette.dangerSoft) { actions.onResetRemaps(); onDone() },
             GridButton("Back", Palette.screen, onDone),
         ),
-        focus = focus,
-    )
-}
-
-/** Names to pick from: typing a name with a controller is a chore nobody needs. */
-private val PROFILE_NAMES = listOf(
-    "GameCube", "Wii", "N64", "SNES", "PlayStation", "Xbox",
-    "Arcade", "Fighting", "Racing", "Custom 1", "Custom 2", "Custom 3",
-)
-
-/**
- * The controller's profiles: Default (as the console detects it) and the ones the user saved. The
- * one in force is marked; picking another puts it in force, and any change made while a saved one is
- * in force is kept in it.
- */
-@Composable
-private fun ProfilePanel(
-    profiles: SavedProfilesUi,
-    message: String?,
-    actions: ControllerSetupActions,
-    focus: FocusRequester,
-    onSaveNew: () -> Unit,
-    onDone: () -> Unit,
-) {
-    PanelTitle("Profiles")
-    Spacer(Modifier.height(10.dp))
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        (listOf<String?>(null) + profiles.names).forEachIndexed { index, name ->
-            ProfileRow(
-                name = name ?: "Default",
-                inUse = name == profiles.active,
-                onClick = { actions.onUseProfile(name) },
-                modifier = if (index == 0) Modifier.anchoredBy(focus) else Modifier,
-            )
-        }
-    }
-    Spacer(Modifier.height(12.dp))
-    ButtonGrid(
-        buttons = buildList {
-            if (profiles.names.size < PROFILE_NAMES.size) add(GridButton("Save as new", Palette.screen, onSaveNew))
-            profiles.active?.let { active -> add(GridButton("Delete $active", Palette.dangerSoft) { actions.onDeleteProfile(active) }) }
-            add(GridButton("Back", Palette.screen, onDone))
-        },
-        focus = remember { FocusRequester() },
-    )
-    message?.let {
-        Spacer(Modifier.height(10.dp))
-        PanelNote(it)
-    }
-}
-
-@Composable
-private fun ProfileRow(name: String, inUse: Boolean, onClick: () -> Unit, modifier: Modifier) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (focused) Palette.focusBg else Palette.screen)
-            .border(
-                width = if (focused || inUse) 2.dp else 1.dp,
-                color = when {
-                    focused -> Palette.focus
-                    inUse -> Palette.custom
-                    else -> Palette.border
-                },
-                shape = RoundedCornerShape(10.dp),
-            )
-            .clickable(interactionSource = interaction, indication = null) { onClick() }
-            .padding(horizontal = 14.dp, vertical = 9.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(name, color = Palette.textPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
-        if (inUse) Text("In use", color = Palette.custom, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-    }
-}
-
-/** Pick a name for a new profile from the ones not taken yet. */
-@Composable
-private fun NamingPanel(
-    profiles: SavedProfilesUi,
-    focus: FocusRequester,
-    onPick: (String) -> Unit,
-    onCancel: () -> Unit,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) { PanelTitle("Save as") }
-        ProfileButton("Cancel", Palette.screen, onCancel)
-    }
-    Spacer(Modifier.height(4.dp))
-    PanelNote("Saves the buttons as they are now.")
-    Spacer(Modifier.height(12.dp))
-    ButtonGrid(
-        buttons = PROFILE_NAMES.filter { it !in profiles.names }.map { name -> GridButton(name, Palette.screen) { onPick(name) } },
         focus = focus,
     )
 }
