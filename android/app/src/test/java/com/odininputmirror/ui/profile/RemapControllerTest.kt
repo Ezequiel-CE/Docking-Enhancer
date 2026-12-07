@@ -5,6 +5,7 @@ import com.odininputmirror.domain.model.GamepadRole
 import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
+import com.odininputmirror.domain.model.TargetTraits
 import com.odininputmirror.domain.model.odinFallbackTraits
 import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.profile.RoleTarget
@@ -86,6 +87,59 @@ class RemapControllerTest {
         assertEquals(Remaps.dpadAsLeftStick(), profiles.remaps(key))
     }
 
+    @Test
+    fun clearingOneRowKeepsTheOtherRemapsAndSavesThem() {
+        openAndAwait()
+        controller.applyPreset(Remaps.swapFaceButtons())
+        awaitUntil { settings.bumps == 1 }
+        controller.clear(GamepadRole.A)
+        awaitUntil { settings.bumps == 2 }
+        assertEquals(setOf(GamepadRole.B, GamepadRole.X, GamepadRole.Y), profiles.stored.map.keys)
+        assertEquals(RoleTarget(GamepadRole.A), profiles.stored.targetOf(GamepadRole.A))
+    }
+
+    @Test
+    fun aPresetReplacesRemapsSavedBeforeTheScreenOpened() {
+        profiles.stored = Remaps().with(GamepadRole.START, RoleTarget(GamepadRole.BACK))
+        openAndAwait()
+        assertEquals(profiles.stored, controller.state.value.remaps)
+        controller.applyPreset(Remaps.dpadAsLeftStick())
+        awaitUntil { settings.bumps == 1 }
+        assertEquals(Remaps.dpadAsLeftStick(), profiles.stored)
+    }
+
+    @Test
+    fun reloadAfterAnOutsideResetShowsDefaultsAndWritesNothing() {
+        profiles.stored = Remaps.swapFaceButtons()
+        openAndAwait()
+        profiles.stored = Remaps() // reset to default, done by the view model
+        controller.reload()
+        awaitUntil { controller.state.value.remaps.isEmpty }
+        controller.close()
+        Thread.sleep(200)
+        assertEquals(0, settings.bumps)
+        assertTrue(profiles.stored.isEmpty)
+    }
+
+    @Test
+    fun pickingItselfOnARowWithNoRemapWritesNothing() {
+        openAndAwait()
+        controller.startPicking(GamepadRole.A)
+        controller.pick(RoleTarget(GamepadRole.A))
+        Thread.sleep(200)
+        assertEquals(0, settings.bumps)
+        assertEquals(null, controller.state.value.picking)
+    }
+
+    @Test
+    fun anUnreadableTargetShowsTheBlockerAndNoRows() {
+        val blocked = RemapController(profiles, FakeDevices(traits = null), settings, scope)
+        blocked.open("Pad", key)
+        awaitUntil { blocked.state.value.open }
+        assertTrue(blocked.state.value.blocker != null)
+        assertTrue(blocked.state.value.rows.isEmpty())
+    }
+
     private fun awaitUntil(condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 5_000L
         while (System.currentTimeMillis() < deadline) {
@@ -95,9 +149,9 @@ class RemapControllerTest {
         throw AssertionError("condition never held")
     }
 
-    private class FakeDevices : InputDeviceRepository {
+    private class FakeDevices(private val traits: TargetTraits? = odinFallbackTraits()) : InputDeviceRepository {
         override fun getConnectedControllers(): List<ControllerDevice> = emptyList()
-        override fun targetTraits() = odinFallbackTraits()
+        override fun targetTraits() = traits
     }
 
     private class FakeProfiles : ProfileRepository {

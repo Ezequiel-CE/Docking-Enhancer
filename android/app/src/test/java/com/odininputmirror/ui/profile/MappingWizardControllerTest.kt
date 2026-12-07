@@ -30,6 +30,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
+import org.junit.Ignore
 import org.junit.Test
 
 class MappingWizardControllerTest {
@@ -189,6 +190,66 @@ class MappingWizardControllerTest {
         assertEquals(false, GamepadRole.B in controller.state.value.wizard.captured)
     }
 
+    @Test
+    fun timingOutOnTheLastStepSavesWhatWasPressed() {
+        val process = FakeProcess()
+        val profiles = FakeProfiles()
+        val controller = controllerWith(process = process, profiles = profiles, stepTimeoutMs = 400L)
+        controller.openAndAwait()
+        process.deliver(CaptureResult.Button(0x131))
+        awaitUntil("the press never advanced the wizard") { controller.state.value.wizard.index == 1 }
+        controller.goTo(controller.state.value.steps.size - 1)
+        awaitUntil("the last step never timed out into a save") { controller.state.value.saved }
+        assertEquals("a:b1", profiles.saved?.mapping?.format())
+    }
+
+    @Ignore("BUG: MappingWizardController.listen reads only the first result of a poll; a press behind an ignored one is lost")
+    @Test
+    fun aPressBehindAnIgnoredResultInTheSameReadIsNotLost() {
+        val process = FakeProcess()
+        val controller = controllerWith(process = process)
+        controller.openAndAwait()
+        process.deliverAll(CaptureResult.Forwarded(1, 0x130, 1), CaptureResult.Button(0x131))
+        awaitUntil("the press behind the echo was dropped") { controller.state.value.wizard.index == 1 }
+    }
+
+    @Test
+    fun anAnalogAndADigitalTriggerArrivingTogetherFillOnlyTheirOwnStep() {
+        // A trigger with both an axis and an end-of-travel button reports both for one pull.
+        val withTriggers = Layout(read.keys + 0x138, read.axes + 0x02)
+        val process = FakeProcess()
+        val controller = controllerWith(process = process, read = withTriggers)
+        controller.openAndAwait()
+        val lt = controller.state.value.steps.indexOfFirst { it.role == GamepadRole.LEFTTRIGGER }
+        controller.goTo(lt)
+        process.deliverAll(CaptureResult.AxisButton(0x02, 1), CaptureResult.Button(0x138))
+        awaitUntil("the trigger never filled its step") { controller.state.value.wizard.index == lt + 1 }
+        awaitUntil("never stopped settling") { !controller.state.value.settling }
+        Thread.sleep(300)
+        val wizard = controller.state.value.wizard
+        assertEquals(lt + 1, wizard.index)
+        assertEquals(SdlSource.Axis(2, half = 1), wizard.captured[GamepadRole.LEFTTRIGGER])
+        assertEquals(false, GamepadRole.RIGHTTRIGGER in wizard.captured)
+    }
+
+    @Test
+    fun aMirrorThatRefusesTheCaptureShowsTheBlocker() {
+        val process = FakeProcess().apply { refuseCapture = true }
+        val controller = controllerWith(process = process)
+        controller.openAndAwait()
+        awaitUntil("the refusal was never shown") { controller.state.value.blocker != null }
+        assertEquals(0, controller.state.value.wizard.index)
+    }
+
+    @Test
+    fun aStickCannotBeRemappedOnItsOwn() {
+        val controller = controllerWith()
+        controller.open("Test pad", key, startFrom = null, only = GamepadRole.LEFTX, asRemaps = true)
+        awaitUntil("the wizard never opened") { controller.state.value.open }
+        assertTrue(controller.state.value.blocker != null)
+        assertTrue(controller.state.value.steps.isEmpty())
+    }
+
     // ---- harness ----------------------------------------------------------------------------
 
     private fun controllerWith(
@@ -196,6 +257,7 @@ class MappingWizardControllerTest {
         profiles: FakeProfiles = FakeProfiles(),
         settings: FakeSettings = FakeSettings(),
         stepTimeoutMs: Long = 60_000L,
+        read: Layout = this.read,
     ) = MappingWizardController(
         profiles = profiles,
         devices = FakeDevices(odinFallbackTraits(), read),
@@ -255,21 +317,34 @@ class MappingWizardControllerTest {
 
     private class FakeProcess : MirrorProcessRepository {
         val calls: MutableList<String> = java.util.Collections.synchronizedList(mutableListOf())
-        @Volatile private var pending: CaptureResult? = null
+        @Volatile private var pending: List<CaptureResult>? = null
         @Volatile private var capturing = false
+        /** Makes the daemon refuse to open a capture, as it does when the mirror is not running. */
+        @Volatile var refuseCapture = false
         /** Waits for an open capture: a press sent before it would be wiped by the clear that opens it. */
         fun deliver(result: CaptureResult) {
             val deadline = System.currentTimeMillis() + 5_000L
             while (!capturing && System.currentTimeMillis() < deadline) Thread.sleep(5L)
-            pending = result
+            pending = listOf(result)
+        }
+        /** Several results landing in the log between two polls, read back in one go. */
+        fun deliverAll(vararg results: CaptureResult) {
+            val deadline = System.currentTimeMillis() + 5_000L
+            while (!capturing && System.currentTimeMillis() < deadline) Thread.sleep(5L)
+            pending = results.toList()
         }
         override fun readCaptures(offset: Long): CaptureRead {
             val next = pending ?: return CaptureRead(offset = offset)
             pending = null
-            return CaptureRead(results = listOf(next), offset = offset + 1)
+            return CaptureRead(results = next, offset = offset + next.size)
         }
         override fun clearCaptures() { calls += "clearCaptures"; capturing = false; pending = null }
-        override fun beginCapture(kind: CaptureKind): Boolean { calls += "beginCapture"; capturing = true; return true }
+        override fun beginCapture(kind: CaptureKind): Boolean {
+            calls += "beginCapture"
+            if (refuseCapture) return false
+            capturing = true
+            return true
+        }
         override fun endCapture(): Boolean { calls += "endCapture"; capturing = false; return true }
         override fun start(request: MirrorStartRequest) = Unit
         override fun stop() = Unit
