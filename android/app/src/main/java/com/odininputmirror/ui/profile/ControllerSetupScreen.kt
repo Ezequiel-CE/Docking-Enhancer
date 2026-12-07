@@ -2,6 +2,9 @@ package com.odininputmirror.ui.profile
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -90,7 +93,13 @@ fun ControllerSetupScreen(
 ) {
     var panel by remember { mutableStateOf(Panel.CONTROLS) }
     var selected by remember { mutableStateOf(SlotIcon.A) }
+    var testing by remember { mutableStateOf(false) }
     val panelFocus = remember { FocusRequester() }
+
+    if (testing) {
+        PadTestView(test, onLeave = { testing = false })
+        return
+    }
 
     val mapping = wizard.open
     val picking = remap.picking
@@ -112,7 +121,7 @@ fun ControllerSetupScreen(
         picking != null -> "pick:$picking"
         else -> panel.name
     }
-    AnchorFocus(panelFocus, panelMode to test.slots.size, enabled = test.slots.isNotEmpty() || mapping)
+    AnchorFocus(panelFocus, Triple(panelMode, test.slots.size, testing), enabled = test.slots.isNotEmpty() || mapping)
 
     val step = wizard.current
     // While the last press settles the next control is not listened for yet, so it is not offered.
@@ -167,7 +176,6 @@ fun ControllerSetupScreen(
                                 when {
                                     icon in promptIcons -> SpotState.PROMPT
                                     mapping -> SpotState.DIMMED
-                                    icon in test.lit -> SpotState.LIT
                                     else -> SpotState.IDLE
                                 }
                             },
@@ -216,6 +224,7 @@ fun ControllerSetupScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    ProfileButton("Test", Palette.surface, { testing = true })
                     ProfileButton("Map all buttons", Palette.surface, actions.onMapAll)
                     ProfileButton("Presets", Palette.surface, { panel = Panel.PRESETS })
                     ProfileButton("Profile", Palette.surface, { panel = Panel.PROFILE })
@@ -244,7 +253,7 @@ private fun ControlList(
     }
     PanelNote(
         test.blocker ?: test.message
-            ?: "Press anything to see it light up. Pick a control to change it.",
+            ?: "Pick a control to change it. Use Test to try the controller.",
     )
     Spacer(Modifier.height(12.dp))
     val anchor = if (test.slots.any { it.icon == selected }) selected else test.slots.first().icon
@@ -594,4 +603,61 @@ private fun ProfilePanel(
 @Composable
 private fun PanelNote(text: String) {
     Text(text, color = Palette.textSecondary, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 3)
+}
+
+
+/**
+ * The controller and nothing else, lit as the console receives each press. Every key is swallowed
+ * here, so testing B or the D-pad cannot leave or move anything; the way out is a chord nobody
+ * presses by accident while trying buttons: both stick clicks at once.
+ */
+@Composable
+private fun PadTestView(test: TestUiState, onLeave: () -> Unit) {
+    val focus = remember { FocusRequester() }
+    AnchorFocus(focus, Unit)
+    BackHandler { /* B from the pad under test arrives as Back: it is a test press, not a request to leave. */ }
+    LaunchedEffect(test.lit) {
+        if (SlotIcon.LEFT_STICK_CLICK in test.lit && SlotIcon.RIGHT_STICK_CLICK in test.lit) onLeave()
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Palette.screen)
+            .focusRequester(focus)
+            .onPreviewKeyEvent { true }
+            .focusable(),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .padding(horizontal = 28.dp, vertical = 18.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                "Press L3 and R3 together to leave",
+                color = Palette.textSecondary,
+                fontSize = 15.sp,
+            )
+            Spacer(Modifier.height(12.dp))
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
+                val blocker = test.blocker
+                if (blocker != null || test.slots.isEmpty()) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        PanelNote(blocker ?: "Reading the controller…")
+                        Spacer(Modifier.height(12.dp))
+                        // Nothing lights without the mirror, so the chord can't be seen either.
+                        ProfileButton("Close", Palette.surface, onLeave)
+                    }
+                } else {
+                    PadDiagram(
+                        icons = test.slots.map { it.icon },
+                        stateOf = { icon -> if (icon in test.lit) SpotState.LIT else SpotState.IDLE },
+                        marked = emptySet(),
+                        selected = null,
+                    )
+                }
+            }
+        }
+    }
 }
