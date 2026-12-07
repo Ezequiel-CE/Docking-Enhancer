@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.wrapContentHeight
@@ -416,16 +417,24 @@ private fun MappingPanel(
         }
     }
     Spacer(Modifier.height(16.dp))
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        ControlGlyph(step.icon, size = 56.dp, fontSize = 46.sp)
-        Spacer(Modifier.width(14.dp))
-        Column {
-            if (wizard.settling) {
-                // Without this the next prompt showed while presses were still being ignored, and a
-                // quick press looked like it had been refused.
-                Text("Got it. Let go…", color = Palette.custom, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                Text("Next: ${step.prompt}", color = Palette.textMuted, fontSize = 13.sp)
-            } else {
+    // While the last press settles, the whole row says so and nothing of the next control shows:
+    // showing it read as "let go of THAT one", the control not yet mapped.
+    if (wizard.settling) {
+        Row(modifier = Modifier.height(56.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier.size(56.dp).clip(RoundedCornerShape(50)).background(Palette.customSoft),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("✓", color = Palette.custom, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.width(14.dp))
+            Text("Got it. Let go…", color = Palette.custom, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        }
+    } else {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ControlGlyph(step.icon, size = 56.dp, fontSize = 46.sp)
+            Spacer(Modifier.width(14.dp))
+            Column {
                 Text(step.prompt, color = Palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
                 Text(
                     when {
