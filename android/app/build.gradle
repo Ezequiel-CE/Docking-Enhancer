@@ -57,7 +57,11 @@ android {
 
     buildTypes {
         debug {
-            buildConfigField "boolean", "FORCE_DOCK_MODE_FOR_DEV", "false"
+            // `-PforceDock=true` builds a debug APK that behaves as docked, for development
+            // installs on a handheld with no display attached. Off unless asked, so the file never
+            // has to be edited (and reverted) to get one.
+            def forceDock = (project.findProperty("forceDock") ?: "false").toString().toBoolean()
+            buildConfigField "boolean", "FORCE_DOCK_MODE_FOR_DEV", forceDock ? "true" : "false"
         }
 
         release {
