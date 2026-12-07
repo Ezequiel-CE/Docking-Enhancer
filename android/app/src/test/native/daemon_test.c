@@ -436,6 +436,71 @@ static void control_parses_monitor_commands(void) {
     close(fds[1]);
 }
 
+static int home(struct mirror_state *s, int value) {
+    struct input_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = EV_KEY;
+    ev.code = BTN_MODE;
+    ev.value = value;
+    return handle_home_as_back(s, &ev);
+}
+
+static void a_short_home_press_sends_back(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    s.home_as_back = 1;
+    commands_run = 0;
+
+    CHECK(home(&s, 1) == 1);
+    CHECK(commands_run == 0);  // nothing on the way down
+    CHECK(home(&s, 0) == 1);
+    CHECK(commands_run == 1);
+}
+
+// Holding Home is how many pads power off (8BitDo: ~3 s). The release that ends that hold, or the one
+// the kernel synthesises when the pad drops off, must not turn into a Back.
+static void a_long_home_hold_sends_nothing(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    s.home_as_back = 1;
+    commands_run = 0;
+
+    CHECK(home(&s, 1) == 1);
+    s.home_pressed_at_ms -= HOME_AS_BACK_MAX_PRESS_MS + 1;
+    CHECK(home(&s, 2) == 1);  // autorepeat while held is swallowed too
+    CHECK(home(&s, 0) == 1);
+    CHECK(commands_run == 0);
+    CHECK(s.home_swallowed == 0);
+
+    // The next tap is a fresh press, not tainted by the hold before it.
+    CHECK(home(&s, 1) == 1);
+    CHECK(home(&s, 0) == 1);
+    CHECK(commands_run == 1);
+}
+
+static void home_passes_through_when_the_setting_is_off(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    commands_run = 0;
+
+    CHECK(home(&s, 1) == 0);
+    CHECK(home(&s, 0) == 0);
+    CHECK(commands_run == 0);
+}
+
+// Turned on mid-hold: the target saw Home go down, so it must see it come up, and no Back follows.
+static void a_home_press_the_target_saw_is_released_there(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    commands_run = 0;
+
+    CHECK(home(&s, 1) == 0);
+    s.home_as_back = 1;
+    CHECK(home(&s, 2) == 0);
+    CHECK(home(&s, 0) == 0);
+    CHECK(commands_run == 0);
+}
+
 int main(void) {
     run_command = record_command;
     struct {
@@ -457,6 +522,10 @@ int main(void) {
         {"monitor echoes forwarded events", monitor_echoes_forwarded_events},
         {"monitor expires and yields to capture", monitor_expires_and_yields_to_capture},
         {"control parses monitor commands", control_parses_monitor_commands},
+        {"a short home press sends back", a_short_home_press_sends_back},
+        {"a long home hold sends nothing", a_long_home_hold_sends_nothing},
+        {"home passes through when the setting is off", home_passes_through_when_the_setting_is_off},
+        {"a home press the target saw is released there", a_home_press_the_target_saw_is_released_there},
     };
     size_t count = sizeof(tests) / sizeof(tests[0]);
     for (size_t i = 0; i < count; i++) {
