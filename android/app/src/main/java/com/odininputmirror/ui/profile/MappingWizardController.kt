@@ -253,7 +253,10 @@ class MappingWizardController(
                                 withContext(Dispatchers.Main) { finishLeavingRest() }
                                 return@launch
                             }
-                            // The daemon latched on this press: reopen for the next step.
+                            // The daemon latched on this press. Let the control settle before reopening:
+                            // a trigger sends its axis first and its digital button at the end of the
+                            // travel, and that tail would otherwise answer the next step.
+                            delay(SETTLE_MS)
                             process.clearCaptures()
                             offset = 0L
                             process.beginCapture(CaptureKind.BUTTON)
@@ -281,6 +284,7 @@ class MappingWizardController(
     private companion object {
         const val POLL_INTERVAL_MS = 80L
         const val STEP_TIMEOUT_MS = 8_000L
+        const val SETTLE_MS = 1_000L
         const val MIRROR_NOT_RUNNING =
             "The mirror isn't running, so the controller can't be read. Dock with the controller connected and try again."
         const val NOT_MAPPABLE = "This control can't be mapped on its own."

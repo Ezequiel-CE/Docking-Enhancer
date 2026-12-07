@@ -150,6 +150,21 @@ class MappingWizardControllerTest {
         assertEquals(RoleTarget(GamepadRole.A), profiles.remapsSaved?.targetOf(GamepadRole.B))
     }
 
+    @Test
+    fun theTailOfAnAcceptedPressDoesNotFillTheNextStep() {
+        // A trigger reports its axis first and its digital button at the end of its travel: the
+        // second event must not answer the step after the one the first answered.
+        val process = FakeProcess()
+        val controller = controllerWith(process = process)
+        controller.openAndAwait()
+        process.deliver(CaptureResult.Button(0x131))
+        awaitUntil("the press never advanced the wizard") { controller.state.value.wizard.index == 1 }
+        Thread.sleep(100)
+        process.deliver(CaptureResult.Button(0x130))
+        Thread.sleep(1_500)
+        assertEquals(1, controller.state.value.wizard.index)
+    }
+
     // ---- harness ----------------------------------------------------------------------------
 
     private fun controllerWith(
@@ -223,7 +238,7 @@ class MappingWizardControllerTest {
             pending = null
             return CaptureRead(results = listOf(next), offset = offset + 1)
         }
-        override fun clearCaptures() { calls += "clearCaptures" }
+        override fun clearCaptures() { calls += "clearCaptures"; pending = null }
         override fun beginCapture(kind: CaptureKind): Boolean { calls += "beginCapture"; return true }
         override fun endCapture(): Boolean { calls += "endCapture"; return true }
         override fun start(request: MirrorStartRequest) = Unit
