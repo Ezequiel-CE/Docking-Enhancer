@@ -108,7 +108,6 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
             actions = remember(viewModel) {
                 ControllerSetupActions(
                     onMapAll = { viewModel.mapControls() },
-                    onMapOne = { viewModel.mapControls(only = it) },
                     onSkip = { viewModel.mappingWizard.skip() },
                     onBack = { viewModel.mappingWizard.back() },
                     onFinishMapping = { viewModel.mappingWizard.finishLeavingRest() },

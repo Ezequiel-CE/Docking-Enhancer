@@ -55,7 +55,6 @@ private enum class Panel { CONTROLS, ACTIONS, PRESETS, PROFILE }
 /** Everything the setup screen can ask for. */
 class ControllerSetupActions(
     val onMapAll: () -> Unit,
-    val onMapOne: (GamepadRole) -> Unit,
     val onSkip: () -> Unit,
     val onBack: () -> Unit,
     val onFinishMapping: () -> Unit,
@@ -359,7 +358,6 @@ private fun ActionsPanel(
     ButtonGrid(
         buttons = buildList {
             if (!role.isStick && remap.rows.contains(role)) add(GridButton("Change", Palette.screen) { actions.onPickRow(role) })
-            if (test.blocker == null) add(GridButton("Map it", Palette.screen) { actions.onMapOne(role) })
             if (remapped) add(GridButton("Reset", Palette.screen) { actions.onClearRemap(role) })
             add(GridButton("Back", Palette.screen, onDone))
         },
