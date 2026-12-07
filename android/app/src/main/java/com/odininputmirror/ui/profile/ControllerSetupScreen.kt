@@ -67,7 +67,7 @@ class ControllerSetupActions(
     val onResetRemaps: () -> Unit,
     val onCopy: () -> Unit,
     val onPaste: () -> Unit,
-    val onForget: () -> Unit,
+    val onResetToDefault: () -> Unit,
     val onClose: () -> Unit,
 )
 
@@ -554,13 +554,13 @@ private fun ProfilePanel(
 ) {
     PanelTitle("Profile")
     Spacer(Modifier.height(4.dp))
-    PanelNote("Share it as a GameControllerDB line, or paste one.")
+    PanelNote("Share it as a GameControllerDB line, paste one, or go back to how the console first detected it.")
     Spacer(Modifier.height(14.dp))
     ButtonGrid(
         buttons = listOf(
             GridButton("Copy", Palette.screen, actions.onCopy),
             GridButton("Paste", Palette.screen, actions.onPaste),
-            GridButton("Forget mine", Palette.dangerSoft, actions.onForget),
+            GridButton("Reset to default", Palette.dangerSoft, actions.onResetToDefault),
             GridButton("Back", Palette.screen, onDone),
         ),
         focus = focus,

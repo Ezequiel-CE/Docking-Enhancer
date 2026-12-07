@@ -16,6 +16,7 @@ import com.odininputmirror.data.InputMirrorGraph
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.profile.ProfileSource
+import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.profile.UserProfile
 import com.odininputmirror.domain.model.GamepadRole
 import com.odininputmirror.domain.profile.acceptsProfiles
@@ -231,15 +232,20 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         }
     }
 
-    /** Drop the user's own profiles for this pad, handing it back to the database or the firmware. */
-    fun forgetProfile() {
+    /**
+     * Put this pad back exactly as the console first detected it: drop the user's own profiles
+     * and every remap, handing it back to the database or the firmware.
+     */
+    fun resetToDefault() {
         val key = _state.value.externalDevice?.mappingKey ?: return
         viewModelScope.launch {
             withContext(Dispatchers.IO) {
                 graph.profileRepository.clearUsers(key)
+                graph.profileRepository.saveRemaps(key, Remaps())
                 graph.settingsRepository.bumpConfigGeneration()
             }
-            controllerTest.say("Your profile was removed. The database or the console decides from the next update.")
+            remapEditor.reload()
+            controllerTest.say("Back to default: the controller works as the console first detected it.")
             refreshMappingBadges()
         }
     }

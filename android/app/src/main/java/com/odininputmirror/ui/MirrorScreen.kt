@@ -120,7 +120,7 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
                     onResetRemaps = { viewModel.remapEditor.reset() },
                     onCopy = { viewModel.exportProfile() },
                     onPaste = { viewModel.importProfile() },
-                    onForget = { viewModel.forgetProfile() },
+                    onResetToDefault = { viewModel.resetToDefault() },
                     onClose = { viewModel.closeControllerSetup() },
                 )
             },
