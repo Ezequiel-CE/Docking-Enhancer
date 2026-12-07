@@ -46,6 +46,8 @@ data class WizardUiState(
     val secondsLeft: Int = 0,
     /** A press was just taken and the next step is not listening yet: the user should let go. */
     val settling: Boolean = false,
+    /** The press being settled skipped its step (it repeated a control already set) rather than set it. */
+    val settlingSkip: Boolean = false,
 ) {
     val current: WizardStep? get() = steps.getOrNull(wizard.index)
 }
@@ -267,6 +269,21 @@ class MappingWizardController(
                             stepStarted = System.currentTimeMillis()
                         }
                         WizardVerdict.REFUSED -> {
+                            // Pressing a control already set this session skips the step: the
+                            // external pad is busy answering prompts and cannot reach a Skip button.
+                            if (!_state.value.single && outcome.repeatOf != null) {
+                                withContext(Dispatchers.Main) {
+                                    _state.update {
+                                        it.copy(settling = true, settlingSkip = true, wizard = it.wizard.copy(notice = null))
+                                    }
+                                }
+                                delay(SETTLE_MS)
+                                withContext(Dispatchers.Main) {
+                                    _state.update { it.copy(settling = false, settlingSkip = false) }
+                                    skip()
+                                }
+                                return@launch
+                            }
                             process.clearCaptures()
                             offset = 0L
                             process.beginCapture(CaptureKind.BUTTON)

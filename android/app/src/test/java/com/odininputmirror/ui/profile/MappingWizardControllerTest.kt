@@ -176,6 +176,19 @@ class MappingWizardControllerTest {
         assertEquals(1, controller.state.value.wizard.index)
     }
 
+    @Test
+    fun pressingAControlAlreadySetSkipsTheStep() {
+        val process = FakeProcess()
+        val controller = controllerWith(process = process)
+        controller.openAndAwait()
+        process.deliver(CaptureResult.Button(0x131))
+        awaitUntil("the press never advanced the wizard") { controller.state.value.wizard.index == 1 }
+        awaitUntil("never stopped settling") { !controller.state.value.settling }
+        process.deliver(CaptureResult.Button(0x131))
+        awaitUntil("the repeat never skipped") { controller.state.value.wizard.index == 2 }
+        assertEquals(false, GamepadRole.B in controller.state.value.wizard.captured)
+    }
+
     // ---- harness ----------------------------------------------------------------------------
 
     private fun controllerWith(

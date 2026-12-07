@@ -428,7 +428,12 @@ private fun MappingPanel(
                 Text("✓", color = Palette.custom, fontSize = 30.sp, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.width(14.dp))
-            Text("Got it. Let go…", color = Palette.custom, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                if (wizard.settlingSkip) "Skipped. Let go…" else "Got it. Let go…",
+                color = Palette.custom,
+                fontSize = 17.sp,
+                fontWeight = FontWeight.SemiBold,
+            )
         }
     } else {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -453,20 +458,18 @@ private fun MappingPanel(
         Text(it, color = Palette.danger, fontSize = 13.sp, maxLines = 2)
     }
     Spacer(Modifier.height(16.dp))
-    // These answer to the handheld's own pad or the screen: the external pad is answering the prompt.
-    ButtonGrid(
-        buttons = if (wizard.single) {
-            listOf(GridButton("Cancel", Palette.dangerSoft, actions.onCancelMapping))
-        } else {
-            listOf(
-                GridButton("Skip", Palette.screen, actions.onSkip),
-                GridButton("Back", Palette.screen, actions.onBack),
-                GridButton("Save", Palette.accentSoft, actions.onFinishMapping),
-                GridButton("Cancel", Palette.dangerSoft, actions.onCancelMapping),
-            )
-        },
-        focus = focus,
-    )
+    if (wizard.single) {
+        ButtonGrid(listOf(GridButton("Cancel", Palette.dangerSoft, actions.onCancelMapping)), focus)
+    } else {
+        // No buttons here: while mapping, every press on the controller is an answer, so it could
+        // never reach one. The controller drives it instead, and it saves on its own at the end.
+        Text(
+            "To skip, press a button you already set, or wait. Saves by itself after the last one.",
+            color = Palette.textMuted,
+            fontSize = 13.sp,
+            lineHeight = 17.sp,
+        )
+    }
 }
 
 /**

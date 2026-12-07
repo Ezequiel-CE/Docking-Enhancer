@@ -124,6 +124,14 @@ class MappingWizardTest {
     }
 
     @Test
+    fun aRepeatedPressSaysWhichRoleHasIt() {
+        // The screen uses this to treat a repeat as "skip": the external pad has no other way to.
+        val wizard = MappingWizard(wizardSteps(slots), read, null)
+        val first = wizard.accept(wizard.start(), CaptureResult.Button(0x130)).state
+        assertEquals(GamepadRole.A, wizard.accept(first, CaptureResult.Button(0x130)).repeatOf)
+    }
+
+    @Test
     fun nothingPressedMeansNothingChanged() {
         val prefilled = MappingWizard(wizardSteps(slots), read, SdlMapping.parseFields(listOf("a:b1")))
         var state = prefilled.start()

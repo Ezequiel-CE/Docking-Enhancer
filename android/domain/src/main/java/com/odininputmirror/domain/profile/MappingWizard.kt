@@ -26,7 +26,12 @@ data class WizardState(
     val changed: Boolean get() = fresh.isNotEmpty()
 }
 
-data class WizardOutcome(val state: WizardState, val verdict: WizardVerdict)
+data class WizardOutcome(
+    val state: WizardState,
+    val verdict: WizardVerdict,
+    /** For a press refused because this session already set it for another role: that role. */
+    val repeatOf: GamepadRole? = null,
+)
 
 // The order the controls sit on a pad, so the user's hand moves across it once.
 private val STEP_ORDER = listOf(
@@ -112,7 +117,7 @@ class MappingWizard(
         // otherwise never be fixed, each refused for holding the other's control).
         val owner = state.captured.entries.firstOrNull { (role, taken) -> role != step.role && sameControl(taken, source) }
         if (owner != null && owner.key in state.fresh) {
-            return WizardOutcome(state.copy(notice = "That control is already ${roleLabel(owner.key)}"), WizardVerdict.REFUSED)
+            return WizardOutcome(state.copy(notice = "That control is already ${roleLabel(owner.key)}"), WizardVerdict.REFUSED, owner.key)
         }
         val captured = (if (owner != null) state.captured - owner.key else state.captured) + (step.role to source)
         return WizardOutcome(
