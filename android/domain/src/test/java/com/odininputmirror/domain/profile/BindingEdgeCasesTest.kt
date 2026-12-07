@@ -10,7 +10,6 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
-import org.junit.Ignore
 import org.junit.Test
 
 /** Edge cases of remaps, compilation and the wizard that the per-feature tests leave out. */
@@ -111,7 +110,6 @@ class BindingEdgeCasesTest {
         return wizard to wizard.start().copy(index = index)
     }
 
-    @Ignore("BUG: two halves of one non-hat axis are refused as the same control (MappingWizard.sameControl)")
     @Test
     fun aDpadReportedOnOnePlainAxisMapsBothDirections() {
         // Many generic pads report the d-pad as a plain axis per direction pair (`dpup:-a5,dpdown:+a5`
@@ -125,7 +123,6 @@ class BindingEdgeCasesTest {
         assertEquals(SdlSource.Axis(5, half = 1), down.state.captured[GamepadRole.DPDOWN])
     }
 
-    @Ignore("BUG: triggers sharing one axis (+a2/-a2) are refused as the same control (MappingWizard.sameControl)")
     @Test
     fun triggersSharingOneAxisMapBothTriggers() {
         val (wizard, start) = wizardAt(GamepadRole.LEFTTRIGGER, axisPad)
@@ -136,8 +133,26 @@ class BindingEdgeCasesTest {
     }
 
     @Test
+    fun theSameHalfPressedForASecondRoleIsStillARepeat() {
+        val (wizard, start) = wizardAt(GamepadRole.DPUP, axisPad)
+        val up = wizard.accept(start, CaptureResult.AxisButton(0x07, -1))
+        val again = wizard.accept(up.state, CaptureResult.AxisButton(0x07, -1))
+        assertEquals(WizardVerdict.REFUSED, again.verdict)
+        assertEquals(GamepadRole.DPUP, again.repeatOf)
+    }
+
+    @Test
+    fun aHalfOfAnAxisAStickAlreadyUsesIsARepeat() {
+        val (wizard, start) = wizardAt(GamepadRole.LEFTX, axisPad)
+        val stick = wizard.accept(start, CaptureResult.AxisButton(0x00, 1))
+        val dpad = wizard.accept(stick.state.copy(index = wizard.steps.indexOfFirst { it.role == GamepadRole.DPUP }), CaptureResult.AxisButton(0x00, -1))
+        assertEquals(WizardVerdict.REFUSED, dpad.verdict)
+        assertEquals(GamepadRole.LEFTX, dpad.repeatOf)
+    }
+
+    @Test
     fun aStickAxisIsStillOneControlWhicheverWayItIsPushed() {
-        // The reason sameControl ignores halves: a stick step must not take an axis already used.
+        // A whole axis covers both halves: a stick step must not take an axis already used.
         val (wizard, start) = wizardAt(GamepadRole.LEFTX, axisPad)
         val x = wizard.accept(start, CaptureResult.AxisButton(0x00, 1))
         val again = wizard.accept(x.state, CaptureResult.AxisButton(0x00, -1))

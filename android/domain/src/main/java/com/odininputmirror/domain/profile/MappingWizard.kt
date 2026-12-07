@@ -157,9 +157,11 @@ class MappingWizard(
         return SdlSource.Hat(offset / 2, mask)
     }
 
-    // An axis is one control whichever half or orientation a role reads it with.
+    // A whole axis (a stick role) is one control whichever way it is pushed, and it covers both of
+    // its halves. Two halves are two controls: a d-pad on -a1/+a1, or triggers sharing one axis.
     private fun sameControl(a: SdlSource, b: SdlSource): Boolean = when {
-        a is SdlSource.Axis && b is SdlSource.Axis -> a.index == b.index
+        a is SdlSource.Axis && b is SdlSource.Axis ->
+            a.index == b.index && (a.half == 0 || b.half == 0 || a.half == b.half)
         else -> a == b
     }
 
