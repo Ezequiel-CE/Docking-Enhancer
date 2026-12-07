@@ -142,7 +142,15 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         val key = device.mappingKey ?: return
         if (mappingWizard.state.value.open) return
         viewModelScope.launch {
-            val current = withContext(Dispatchers.IO) { graph.currentProfile(key) }
+            val current = withContext(Dispatchers.IO) {
+                // Only the supervisor's pushes record what is in force; right after the app starts
+                // there may not have been one yet. Resolve now rather than guess, because guessing
+                // "a profile applies" on a pad the console translates would save one that never does.
+                graph.currentProfile(key) ?: graph.settingsRepository.getSettings().source?.let { source ->
+                    graph.bindingsFor(key, source)
+                    graph.currentProfile(key)
+                }
+            }
             // A pad the console already translates can't take a profile; what is pressed becomes
             // remaps instead, which is what the user meant by pressing it.
             val asRemaps = !acceptsProfiles(current?.source)

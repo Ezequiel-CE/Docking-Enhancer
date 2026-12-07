@@ -139,7 +139,7 @@ fun ControllerSetupScreen(
                     Text(
                         test.controllerName,
                         color = Palette.textPrimary,
-                        fontSize = 22.sp,
+                        fontSize = 20.sp,
                         fontWeight = FontWeight.Bold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -154,7 +154,7 @@ fun ControllerSetupScreen(
 
             Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
                 Box(
-                    modifier = Modifier.weight(0.63f).fillMaxHeight(),
+                    modifier = Modifier.weight(0.58f).fillMaxHeight(),
                     contentAlignment = Alignment.Center,
                 ) {
                     if (test.slots.isEmpty()) {
@@ -180,7 +180,7 @@ fun ControllerSetupScreen(
                 // the edge is a button the user never finds.
                 Column(
                     modifier = Modifier
-                        .weight(0.37f)
+                        .weight(0.42f)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(18.dp))
                         .background(Palette.surface)
@@ -189,7 +189,7 @@ fun ControllerSetupScreen(
                 ) {
                     when {
                         mapping -> MappingPanel(wizard, test.slots, actions, panelFocus)
-                        picking != null -> ChoicePanel(picking, remap, actions, panelFocus)
+                        picking != null -> ChoicePanel(picking, remap, test.slots, actions, panelFocus)
                         panel == Panel.PRESETS -> PresetsPanel(actions, panelFocus) { panel = Panel.CONTROLS }
                         panel == Panel.PROFILE -> ProfilePanel(test.message, actions, panelFocus) { panel = Panel.CONTROLS }
                         panel == Panel.ACTIONS -> ActionsPanel(test, remap, selected, actions, panelFocus) { panel = Panel.CONTROLS }
@@ -236,7 +236,7 @@ private fun ControlList(
     }
     PanelNote(
         test.blocker ?: test.message
-            ?: "Press anything on your controller to see it light up. Pick a control below to change it.",
+            ?: "Press anything to see it light up. Pick a control to change it.",
     )
     Spacer(Modifier.height(12.dp))
     val anchor = if (test.slots.any { it.icon == selected }) selected else test.slots.first().icon
@@ -289,6 +289,38 @@ private fun ControlRow(
     }
 }
 
+/** A button for [ButtonGrid]. */
+private class GridButton(val text: String, val fill: Color, val onClick: () -> Unit)
+
+/**
+ * Panel actions two to a row. Stacked one per line they ran off the bottom of the handheld's short
+ * screen; side by side every panel fits without scrolling.
+ */
+@Composable
+private fun ButtonGrid(buttons: List<GridButton>, focus: FocusRequester) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        buttons.chunked(2).forEachIndexed { row, pair ->
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                pair.forEachIndexed { column, button ->
+                    val first = row == 0 && column == 0
+                    ProfileButton(
+                        button.text,
+                        button.fill,
+                        button.onClick,
+                        (if (first) Modifier.anchoredBy(focus) else Modifier).weight(1f),
+                    )
+                }
+                if (pair.size == 1) Spacer(Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PanelTitle(text: String) {
+    Text(text, color = Palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+}
+
 /** One control, opened: what it acts as, and the ways to change it. */
 @Composable
 private fun ActionsPanel(
@@ -305,10 +337,10 @@ private fun ActionsPanel(
     val remapped = target != RoleTarget(role)
 
     Row(verticalAlignment = Alignment.CenterVertically) {
-        ControlGlyph(slot.icon, size = 56.dp, fontSize = 46.sp)
-        Spacer(Modifier.width(14.dp))
+        ControlGlyph(slot.icon, size = 48.dp, fontSize = 40.sp)
+        Spacer(Modifier.width(12.dp))
         Column {
-            Text(slot.label, color = Palette.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+            PanelTitle(slot.label)
             Text(
                 if (remapped) "Acts as ${describeChoice(target)}" else "Acts as itself",
                 color = if (remapped) Palette.custom else Palette.textMuted,
@@ -316,27 +348,22 @@ private fun ActionsPanel(
             )
         }
     }
-    Spacer(Modifier.height(18.dp))
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        var first = true
-        fun firstOne(): Modifier = if (first) { first = false; Modifier.anchoredBy(focus) } else Modifier
-        if (!role.isStick && remap.rows.contains(role)) {
-            ProfileButton("Change what it does", Palette.screen, { actions.onPickRow(role) }, firstOne().fillMaxWidth())
-        }
-        if (test.blocker == null) {
-            ProfileButton("Map this control", Palette.screen, { actions.onMapOne(role) }, firstOne().fillMaxWidth())
-        }
-        if (remapped) {
-            ProfileButton("Make it act as itself", Palette.screen, { actions.onClearRemap(role) }, firstOne().fillMaxWidth())
-        }
-        ProfileButton("Back", Palette.screen, onDone, firstOne().fillMaxWidth())
-    }
+    Spacer(Modifier.height(16.dp))
+    ButtonGrid(
+        buttons = buildList {
+            if (!role.isStick && remap.rows.contains(role)) add(GridButton("Change", Palette.screen) { actions.onPickRow(role) })
+            if (test.blocker == null) add(GridButton("Map it", Palette.screen) { actions.onMapOne(role) })
+            if (remapped) add(GridButton("Reset", Palette.screen) { actions.onClearRemap(role) })
+            add(GridButton("Back", Palette.screen, onDone))
+        },
+        focus = focus,
+    )
     if (role.isStick) {
         Spacer(Modifier.height(10.dp))
-        Text("Sticks swap places with a preset.", color = Palette.textMuted, fontSize = 13.sp)
+        PanelNote("Sticks swap with a preset.")
     }
     test.message?.let {
-        Spacer(Modifier.height(12.dp))
+        Spacer(Modifier.height(10.dp))
         PanelNote(it)
     }
 }
@@ -353,8 +380,8 @@ private fun MappingPanel(
     val step = wizard.current
     if (blocker != null) {
         PanelNote(blocker)
-        Spacer(Modifier.height(18.dp))
-        ProfileButton("Close", Palette.screen, actions.onCancelMapping, Modifier.fillMaxWidth().anchoredBy(focus))
+        Spacer(Modifier.height(16.dp))
+        ButtonGrid(listOf(GridButton("Close", Palette.screen, actions.onCancelMapping)), focus)
         return
     }
     if (step == null) {
@@ -362,22 +389,14 @@ private fun MappingPanel(
         return
     }
     val label = slots.firstOrNull { it.icon == step.icon }?.label ?: roleLabel(step.role)
-    Text(
-        if (wizard.single) "Map $label" else "Map all buttons",
-        color = Palette.textPrimary,
-        fontSize = 18.sp,
-        fontWeight = FontWeight.SemiBold,
-    )
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { PanelTitle(if (wizard.single) "Map $label" else "Map all buttons") }
+        if (!wizard.single) {
+            Text("${wizard.wizard.index + 1} / ${wizard.steps.size}", color = Palette.textMuted, fontSize = 13.sp)
+        }
+    }
     if (!wizard.single) {
-        Spacer(Modifier.height(4.dp))
-        Text(
-            "Press each button as it is asked for. Anything left alone keeps working as now.",
-            color = Palette.textMuted,
-            fontSize = 13.sp,
-        )
         Spacer(Modifier.height(8.dp))
-        Text("${wizard.wizard.index + 1} of ${wizard.steps.size}", color = Palette.textMuted, fontSize = 13.sp)
-        Spacer(Modifier.height(6.dp))
         LinearProgressIndicator(
             progress = { wizard.wizard.index.toFloat() / wizard.steps.size.coerceAtLeast(1) },
             modifier = Modifier.fillMaxWidth(),
@@ -385,89 +404,133 @@ private fun MappingPanel(
             trackColor = Palette.screen,
         )
     }
-    Spacer(Modifier.height(18.dp))
+    Spacer(Modifier.height(16.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
         ControlGlyph(step.icon, size = 56.dp, fontSize = 46.sp)
         Spacer(Modifier.width(14.dp))
-        Text("${step.prompt} on your controller", color = Palette.textPrimary, fontSize = 17.sp)
-    }
-    Spacer(Modifier.height(8.dp))
-    Text(
-        when {
-            wizard.single -> "The first press is saved. Stops in ${wizard.secondsLeft} s if nothing is pressed."
-            step.role in wizard.wizard.captured ->
-                "Set. Press another control to change it. Moves on in ${wizard.secondsLeft} s and keeps it."
-            else -> "Not set yet. Moves on in ${wizard.secondsLeft} s if nothing is pressed."
-        },
-        color = Palette.textMuted,
-        fontSize = 13.sp,
-    )
-    wizard.wizard.notice?.let {
-        Spacer(Modifier.height(8.dp))
-        Text(it, color = Palette.danger, fontSize = 14.sp)
-    }
-    Spacer(Modifier.height(18.dp))
-    // These answer to the handheld's own pad: the external one is busy answering the prompt.
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        if (wizard.single) {
-            ProfileButton("Cancel", Palette.dangerSoft, actions.onCancelMapping, Modifier.fillMaxWidth().anchoredBy(focus))
-        } else {
-            ProfileButton("Skip", Palette.screen, actions.onSkip, Modifier.fillMaxWidth().anchoredBy(focus))
-            ProfileButton("Back", Palette.screen, actions.onBack, Modifier.fillMaxWidth())
-            ProfileButton("Save and finish", Palette.accentSoft, actions.onFinishMapping, Modifier.fillMaxWidth())
-            ProfileButton("Cancel", Palette.dangerSoft, actions.onCancelMapping, Modifier.fillMaxWidth())
+        Column {
+            Text(step.prompt, color = Palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            Text(
+                when {
+                    step.role in wizard.wizard.captured -> "Set. Next in ${wizard.secondsLeft} s"
+                    wizard.single -> "Stops in ${wizard.secondsLeft} s"
+                    else -> "Skips in ${wizard.secondsLeft} s"
+                },
+                color = Palette.textMuted,
+                fontSize = 13.sp,
+            )
         }
     }
+    wizard.wizard.notice?.let {
+        Spacer(Modifier.height(8.dp))
+        Text(it, color = Palette.danger, fontSize = 13.sp, maxLines = 2)
+    }
+    Spacer(Modifier.height(16.dp))
+    // These answer to the handheld's own pad or the screen: the external pad is answering the prompt.
+    ButtonGrid(
+        buttons = if (wizard.single) {
+            listOf(GridButton("Cancel", Palette.dangerSoft, actions.onCancelMapping))
+        } else {
+            listOf(
+                GridButton("Skip", Palette.screen, actions.onSkip),
+                GridButton("Back", Palette.screen, actions.onBack),
+                GridButton("Save", Palette.accentSoft, actions.onFinishMapping),
+                GridButton("Cancel", Palette.dangerSoft, actions.onCancelMapping),
+            )
+        },
+        focus = focus,
+    )
 }
 
-/** What a control can act as. */
+/**
+ * What a control can act as, drawn as the controls themselves: as words, twenty-odd choices took
+ * several screens; as glyphs they fit in a few rows.
+ */
 @Composable
 private fun ChoicePanel(
     role: GamepadRole,
     remap: RemapUiState,
+    slots: List<MappingSlot>,
     actions: ControllerSetupActions,
     focus: FocusRequester,
 ) {
-    Text("${roleLabel(role)} acts as", color = Palette.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+    val current = remap.remaps.targetOf(role)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(Modifier.weight(1f)) { PanelTitle("${roleLabel(role)} acts as") }
+        Text(describeChoice(current), color = Palette.custom, fontSize = 13.sp, maxLines = 1)
+    }
     Spacer(Modifier.height(12.dp))
+    val choices = remap.choices.mapNotNull { choice ->
+        val icon = slots.firstOrNull {
+            it.role == choice.role && (choice.direction == 0 || it.roleDirection == choice.direction)
+        }?.icon
+        icon?.let { choice to it }
+    }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        val current = remap.remaps.targetOf(role)
-        remap.choices.forEachIndexed { index, choice ->
-            ProfileButton(
-                describeChoice(choice),
-                if (choice == current) Palette.accentSoft else Palette.screen,
-                { actions.onPick(choice) },
-                (if (index == 0) Modifier.anchoredBy(focus) else Modifier).fillMaxWidth(),
-            )
+        choices.chunked(6).forEachIndexed { row, line ->
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                line.forEachIndexed { column, (choice, icon) ->
+                    ChoiceChip(
+                        icon = icon,
+                        chosen = choice == current,
+                        onClick = { actions.onPick(choice) },
+                        modifier = (if (row == 0 && column == 0) Modifier.anchoredBy(focus) else Modifier).weight(1f),
+                    )
+                }
+                repeat(6 - line.size) { Spacer(Modifier.weight(1f)) }
+            }
         }
     }
-    Spacer(Modifier.height(10.dp))
-    ProfileButton("Cancel", Palette.screen, actions.onCancelPick, Modifier.fillMaxWidth())
+    Spacer(Modifier.height(12.dp))
+    ButtonGrid(listOf(GridButton("Cancel", Palette.screen, actions.onCancelPick)), FocusRequester())
+}
+
+@Composable
+private fun ChoiceChip(icon: SlotIcon, chosen: Boolean, onClick: () -> Unit, modifier: Modifier) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    Box(
+        modifier = modifier
+            .height(44.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                when {
+                    focused -> Palette.focusBg
+                    chosen -> Palette.customSoft
+                    else -> Palette.screen
+                },
+            )
+            .border(
+                width = if (focused || chosen) 2.dp else 1.dp,
+                color = when {
+                    focused -> Palette.focus
+                    chosen -> Palette.custom
+                    else -> Palette.border
+                },
+                shape = RoundedCornerShape(10.dp),
+            )
+            .clickable(interactionSource = interaction, indication = null) { onClick() },
+        contentAlignment = Alignment.Center,
+    ) {
+        ControlGlyph(icon, size = 32.dp, fontSize = 26.sp)
+    }
 }
 
 @Composable
 private fun PresetsPanel(actions: ControllerSetupActions, focus: FocusRequester, onDone: () -> Unit) {
-    Text("Presets", color = Palette.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+    PanelTitle("Presets")
     Spacer(Modifier.height(4.dp))
-    Text("Each one replaces your remaps.", color = Palette.textMuted, fontSize = 13.sp)
+    PanelNote("Each one replaces your remaps.")
     Spacer(Modifier.height(14.dp))
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ProfileButton(
-            "Swap A/B and X/Y",
-            Palette.screen,
-            { actions.onPreset(Remaps.swapFaceButtons()); onDone() },
-            Modifier.fillMaxWidth().anchoredBy(focus),
-        )
-        ProfileButton(
-            "D-pad as left stick",
-            Palette.screen,
-            { actions.onPreset(Remaps.dpadAsLeftStick()); onDone() },
-            Modifier.fillMaxWidth(),
-        )
-        ProfileButton("Clear all remaps", Palette.dangerSoft, { actions.onResetRemaps(); onDone() }, Modifier.fillMaxWidth())
-    }
-    Spacer(Modifier.height(18.dp))
-    ProfileButton("Back", Palette.screen, onDone, Modifier.fillMaxWidth())
+    ButtonGrid(
+        buttons = listOf(
+            GridButton("Swap A/B, X/Y", Palette.screen) { actions.onPreset(Remaps.swapFaceButtons()); onDone() },
+            GridButton("D-pad as stick", Palette.screen) { actions.onPreset(Remaps.dpadAsLeftStick()); onDone() },
+            GridButton("Clear all", Palette.dangerSoft) { actions.onResetRemaps(); onDone() },
+            GridButton("Back", Palette.screen, onDone),
+        ),
+        focus = focus,
+    )
 }
 
 @Composable
@@ -477,28 +540,26 @@ private fun ProfilePanel(
     focus: FocusRequester,
     onDone: () -> Unit,
 ) {
-    Text("Profile", color = Palette.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+    PanelTitle("Profile")
     Spacer(Modifier.height(4.dp))
-    Text(
-        "Share it as a GameControllerDB line, use one someone shared, or go back to the database's.",
-        color = Palette.textMuted,
-        fontSize = 13.sp,
-    )
+    PanelNote("Share it as a GameControllerDB line, or paste one.")
     Spacer(Modifier.height(14.dp))
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        ProfileButton("Copy profile", Palette.screen, actions.onCopy, Modifier.fillMaxWidth().anchoredBy(focus))
-        ProfileButton("Paste profile", Palette.screen, actions.onPaste, Modifier.fillMaxWidth())
-        ProfileButton("Forget my profile", Palette.dangerSoft, actions.onForget, Modifier.fillMaxWidth())
-    }
-    Spacer(Modifier.height(18.dp))
+    ButtonGrid(
+        buttons = listOf(
+            GridButton("Copy", Palette.screen, actions.onCopy),
+            GridButton("Paste", Palette.screen, actions.onPaste),
+            GridButton("Forget mine", Palette.dangerSoft, actions.onForget),
+            GridButton("Back", Palette.screen, onDone),
+        ),
+        focus = focus,
+    )
     message?.let {
-        PanelNote(it)
         Spacer(Modifier.height(10.dp))
+        PanelNote(it)
     }
-    ProfileButton("Back", Palette.screen, onDone, Modifier.fillMaxWidth())
 }
 
 @Composable
 private fun PanelNote(text: String) {
-    Text(text, color = Palette.textSecondary, fontSize = 13.sp, lineHeight = 18.sp)
+    Text(text, color = Palette.textSecondary, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 3)
 }
