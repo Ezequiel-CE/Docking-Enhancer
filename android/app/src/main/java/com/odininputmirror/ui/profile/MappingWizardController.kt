@@ -3,6 +3,7 @@ package com.odininputmirror.ui.profile
 import com.odininputmirror.domain.model.CaptureKind
 import com.odininputmirror.domain.model.GamepadRole
 import com.odininputmirror.domain.model.MappingKey
+import com.odininputmirror.domain.model.MappingSlot
 import com.odininputmirror.domain.model.mappingSlots
 import com.odininputmirror.domain.profile.Layout
 import com.odininputmirror.domain.profile.MappingWizard
@@ -11,6 +12,7 @@ import com.odininputmirror.domain.profile.UserProfile
 import com.odininputmirror.domain.profile.WizardState
 import com.odininputmirror.domain.profile.WizardStep
 import com.odininputmirror.domain.profile.WizardVerdict
+import com.odininputmirror.domain.profile.remapsFromMapping
 import com.odininputmirror.domain.profile.wizardSteps
 import com.odininputmirror.domain.repository.InputDeviceRepository
 import com.odininputmirror.domain.repository.MirrorProcessRepository
@@ -75,13 +77,23 @@ class MappingWizardController(
     private var read: Layout? = null
     private var key: MappingKey? = null
     private var poller: Job? = null
+    private var asRemaps = false
+    private var slots: List<MappingSlot> = emptyList()
 
     /**
      * Start mapping. With [only], just that role is asked for, and its first accepted press saves.
      */
-    fun open(controllerName: String, key: MappingKey, startFrom: SdlMapping?, only: GamepadRole? = null) {
+    fun open(
+        controllerName: String,
+        key: MappingKey,
+        startFrom: SdlMapping?,
+        only: GamepadRole? = null,
+        /** The console already translates this pad: save what is pressed as remaps, not a profile. */
+        asRemaps: Boolean = false,
+    ) {
         if (_state.value.open) return
         this.key = key
+        this.asRemaps = asRemaps
         scope.launch {
             val (traits, layout) = withContext(Dispatchers.IO) {
                 val source = settings.getSettings().source
@@ -91,7 +103,10 @@ class MappingWizardController(
                 _state.value = WizardUiState(open = true, controllerName = controllerName, blocker = NOT_READABLE)
                 return@launch
             }
-            val steps = wizardSteps(mappingSlots(traits))
+            val slots = mappingSlots(traits)
+            this@MappingWizardController.slots = slots
+            // Remaps cannot move a stick, so on a translated pad the sticks are not asked for.
+            val steps = wizardSteps(slots).filter { !asRemaps || !it.role.isStick }
             val built = MappingWizard(steps, layout, startFrom)
             val index = if (only == null) 0 else steps.indexOfFirst { it.role == only }
             if (index < 0) {
@@ -136,6 +151,8 @@ class MappingWizardController(
         stopListening()
         val finished = _state.value.wizard
         val mapping = built.finish(finished)
+        val remapMode = asRemaps
+        val padSlots = slots
         scope.launch(Dispatchers.IO) {
             process.endCapture()
             // One unit: a cancel between the save and the bump would store a profile the daemon never
@@ -144,7 +161,11 @@ class MappingWizardController(
                 // Nothing pressed means the pre-fill was only looked at: saving it would freeze a
                 // database profile into a user one that no database update could ever reach again.
                 if (mapping.entries.isNotEmpty() && finished.changed) {
-                    profiles.saveUser(profileKey, UserProfile(mapping, layout))
+                    if (remapMode) {
+                        profiles.saveRemaps(profileKey, remapsFromMapping(mapping, layout, padSlots, profiles.remaps(profileKey)))
+                    } else {
+                        profiles.saveUser(profileKey, UserProfile(mapping, layout))
+                    }
                     settings.bumpConfigGeneration()
                 }
             }
@@ -179,6 +200,8 @@ class MappingWizardController(
         wizard = null
         read = null
         key = null
+        asRemaps = false
+        slots = emptyList()
         _state.value = WizardUiState()
     }
 

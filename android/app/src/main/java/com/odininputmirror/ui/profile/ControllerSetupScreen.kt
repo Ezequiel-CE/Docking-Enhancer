@@ -171,7 +171,7 @@ fun ControllerSetupScreen(
                                 }
                             },
                             marked = if (mapping) capturedIcons else remappedIcons,
-                            selected = if (mapping) null else selected,
+                            selected = if (mapping || panel == Panel.PRESETS || panel == Panel.PROFILE) null else selected,
                         )
                     }
                 }
@@ -208,7 +208,7 @@ fun ControllerSetupScreen(
                     horizontalArrangement = Arrangement.spacedBy(12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    ProfileButton("Map all controls", Palette.accentSoft, actions.onMapAll)
+                    ProfileButton("Map all buttons", Palette.surface, actions.onMapAll)
                     ProfileButton("Presets", Palette.surface, { panel = Panel.PRESETS })
                     ProfileButton("Profile", Palette.surface, { panel = Panel.PROFILE })
                 }
@@ -363,7 +363,7 @@ private fun MappingPanel(
     }
     val label = slots.firstOrNull { it.icon == step.icon }?.label ?: roleLabel(step.role)
     Text(
-        if (wizard.single) "Map $label" else "Map all controls",
+        if (wizard.single) "Map $label" else "Map all buttons",
         color = Palette.textPrimary,
         fontSize = 18.sp,
         fontWeight = FontWeight.SemiBold,
@@ -371,7 +371,7 @@ private fun MappingPanel(
     if (!wizard.single) {
         Spacer(Modifier.height(4.dp))
         Text(
-            "Press each control as it is asked for. This makes your own profile; anything left alone keeps working as now.",
+            "Press each button as it is asked for. Anything left alone keeps working as now.",
             color = Palette.textMuted,
             fontSize = 13.sp,
         )

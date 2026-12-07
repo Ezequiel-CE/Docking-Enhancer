@@ -68,6 +68,16 @@ class RemapController(
         }
     }
 
+    /** Read the remaps again, after something other than this screen wrote them. */
+    fun reload() {
+        val profileKey = key ?: return
+        scope.launch {
+            val remaps = withContext(Dispatchers.IO) { profiles.remaps(profileKey) }
+            openedWith = remaps
+            _state.update { it.copy(remaps = remaps) }
+        }
+    }
+
     fun startPicking(role: GamepadRole) = _state.update { it.copy(picking = role) }
 
     fun cancelPicking() = _state.update { it.copy(picking = null) }

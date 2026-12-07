@@ -143,13 +143,18 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         if (mappingWizard.state.value.open) return
         viewModelScope.launch {
             val current = withContext(Dispatchers.IO) { graph.currentProfile(key) }
-            if (!acceptsProfiles(current?.source)) {
-                controllerTest.say(FIRMWARE_TRANSLATES)
-                return@launch
-            }
+            // A pad the console already translates can't take a profile; what is pressed becomes
+            // remaps instead, which is what the user meant by pressing it.
+            val asRemaps = !acceptsProfiles(current?.source)
             // The daemon has one log: the live view's echo stops before a capture starts.
             controllerTest.pause()
-            mappingWizard.open(device.name, key, startFrom = current?.mapping, only = only)
+            mappingWizard.open(
+                device.name,
+                key,
+                startFrom = if (asRemaps) null else current?.mapping,
+                only = only,
+                asRemaps = asRemaps,
+            )
         }
     }
 
@@ -164,6 +169,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
     fun mappingSaved() {
         val changed = mappingWizard.state.value.wizard.changed
         mappingWizard.close()
+        remapEditor.reload()
         controllerTest.resume()
         controllerTest.say(if (changed) "Saved. Try it: the pad lights up with the new mapping." else "Nothing was pressed, so nothing changed.")
     }
@@ -625,5 +631,5 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
 }
 
 private const val FIRMWARE_TRANSLATES =
-    "The console already translates this controller to the handheld's layout, so a profile would not apply. " +
-        "Use Remap buttons to change what each control does."
+    "The console already translates this controller, so a pasted profile would not apply. " +
+        "Use Map all buttons or change buttons from the list instead."

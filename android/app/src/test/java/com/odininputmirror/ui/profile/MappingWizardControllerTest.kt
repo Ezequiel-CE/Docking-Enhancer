@@ -13,6 +13,7 @@ import com.odininputmirror.domain.model.TargetTraits
 import com.odininputmirror.domain.model.odinFallbackTraits
 import com.odininputmirror.domain.profile.Layout
 import com.odininputmirror.domain.profile.Remaps
+import com.odininputmirror.domain.profile.RoleTarget
 import com.odininputmirror.domain.profile.SdlSource
 import com.odininputmirror.domain.profile.UserProfile
 import com.odininputmirror.domain.repository.InputDeviceRepository
@@ -135,6 +136,20 @@ class MappingWizardControllerTest {
         assertEquals(null, profiles.saved)
     }
 
+    @Test
+    fun onAPadTheConsoleTranslatesPressesBecomeRemaps() {
+        val process = FakeProcess()
+        val profiles = FakeProfiles()
+        val controller = controllerWith(process = process, profiles = profiles)
+        controller.open("Test pad", key, startFrom = null, only = GamepadRole.A, asRemaps = true)
+        awaitUntil("the wizard never opened") { controller.state.value.open }
+        // B's code, pressed when asked for A: B should act as A.
+        process.deliver(CaptureResult.Button(0x131))
+        awaitUntil("never saved") { controller.state.value.saved }
+        assertEquals(null, profiles.saved)
+        assertEquals(RoleTarget(GamepadRole.A), profiles.remapsSaved?.targetOf(GamepadRole.B))
+    }
+
     // ---- harness ----------------------------------------------------------------------------
 
     private fun controllerWith(
@@ -177,7 +192,8 @@ class MappingWizardControllerTest {
         override fun saveUser(key: MappingKey, profile: UserProfile) { saved = profile }
         override fun clearUsers(key: MappingKey) { saved = null }
         override fun remaps(key: MappingKey) = Remaps()
-        override fun saveRemaps(key: MappingKey, remaps: Remaps) = Unit
+        @Volatile var remapsSaved: Remaps? = null
+        override fun saveRemaps(key: MappingKey, remaps: Remaps) { remapsSaved = remaps }
         override fun isMigrated(key: MappingKey) = true
         override fun markMigrated(key: MappingKey, lost: Int) = Unit
         override fun migrationLost(key: MappingKey) = 0

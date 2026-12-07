@@ -68,3 +68,21 @@ fun describeChoice(target: RoleTarget): String {
     }
     return "$stick $way"
 }
+
+/**
+ * A mapping made on a pad the console already translates, turned into remaps.
+ *
+ * There a profile can never apply (the pad already arrives in the handheld's layout), so the only
+ * thing a press can mean is "the control that arrives as this role should act as the one asked for".
+ * Sticks are left out: they swap with presets. Roles not pressed keep whatever remap they had.
+ */
+fun remapsFromMapping(mapping: SdlMapping, read: Layout, slots: List<MappingSlot>, current: Remaps): Remaps {
+    val arrivesAs = slots.filter { !it.role.isStick }.associate { it.target to it.role }
+    var result = current
+    for ((wanted, ref) in mapping.resolve(read)) {
+        if (wanted.isStick) continue
+        val pressed = arrivesAs[ref] ?: continue
+        result = result.with(pressed, RoleTarget(wanted))
+    }
+    return result
+}
