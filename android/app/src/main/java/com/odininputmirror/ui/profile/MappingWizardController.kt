@@ -40,6 +40,8 @@ data class WizardUiState(
     val saved: Boolean = false,
     /** Mapping one control only: one press saves, and Skip leaves. */
     val single: Boolean = false,
+    /** Seconds before the current step moves on by itself; 0 when not counting. */
+    val secondsLeft: Int = 0,
 ) {
     val current: WizardStep? get() = steps.getOrNull(wizard.index)
 }
@@ -59,6 +61,12 @@ class MappingWizardController(
     private val scope: CoroutineScope,
     /** Called after the profile is written, so whatever displays it can catch up. */
     private val onSaved: () -> Unit = {},
+    /**
+     * How long a step waits for a press before moving on. While a capture is open the daemon forwards
+     * nothing, so the external pad cannot reach Skip: waiting is how it skips, and how a single
+     * mapping ends when nothing is pressed.
+     */
+    private val stepTimeoutMs: Long = STEP_TIMEOUT_MS,
 ) {
     private val _state = MutableStateFlow(WizardUiState())
     val state: StateFlow<WizardUiState> = _state.asStateFlow()
@@ -195,7 +203,20 @@ class MappingWizardController(
                 withContext(Dispatchers.Main) { _state.update { it.copy(blocker = MIRROR_NOT_RUNNING) } }
                 return@launch
             }
+            var stepStarted = System.currentTimeMillis()
             while (isActive) {
+                val idle = System.currentTimeMillis() - stepStarted
+                if (idle >= stepTimeoutMs) {
+                    withContext(Dispatchers.Main) {
+                        // A single mapping ends saving nothing; the full one moves to the next control.
+                        if (_state.value.single) finishLeavingRest() else skip()
+                    }
+                    return@launch
+                }
+                val secondsLeft = ((stepTimeoutMs - idle + 999) / 1000).toInt()
+                if (secondsLeft != _state.value.secondsLeft) {
+                    withContext(Dispatchers.Main) { _state.update { it.copy(secondsLeft = secondsLeft) } }
+                }
                 val log = process.readCaptures(offset)
                 offset = log.offset
                 val result = log.results.firstOrNull()
@@ -213,11 +234,13 @@ class MappingWizardController(
                             process.clearCaptures()
                             offset = 0L
                             process.beginCapture(CaptureKind.BUTTON)
+                            stepStarted = System.currentTimeMillis()
                         }
                         WizardVerdict.REFUSED -> {
                             process.clearCaptures()
                             offset = 0L
                             process.beginCapture(CaptureKind.BUTTON)
+                            stepStarted = System.currentTimeMillis()
                         }
                         WizardVerdict.IGNORED -> Unit
                     }
@@ -234,6 +257,7 @@ class MappingWizardController(
 
     private companion object {
         const val POLL_INTERVAL_MS = 80L
+        const val STEP_TIMEOUT_MS = 8_000L
         const val MIRROR_NOT_RUNNING =
             "The mirror isn't running, so the controller can't be read. Dock with the controller connected and try again."
         const val NOT_MAPPABLE = "This control can't be mapped on its own."

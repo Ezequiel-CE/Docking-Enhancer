@@ -119,18 +119,36 @@ class MappingWizardControllerTest {
         assertEquals(null, profiles.saved)
     }
 
+    @Test
+    fun aStepWithNoPressIsSkippedSoTheControllerAloneCanGetThrough() {
+        val controller = controllerWith(stepTimeoutMs = 150L)
+        controller.openAndAwait()
+        awaitUntil("an idle step was never skipped") { controller.state.value.wizard.index >= 1 }
+    }
+
+    @Test
+    fun mappingOneControlWithNoPressLeavesWithoutSaving() {
+        val profiles = FakeProfiles()
+        val controller = controllerWith(profiles = profiles, stepTimeoutMs = 150L)
+        controller.open("Test pad", key, startFrom = null, only = GamepadRole.X)
+        awaitUntil("an idle single mapping never ended") { controller.state.value.saved }
+        assertEquals(null, profiles.saved)
+    }
+
     // ---- harness ----------------------------------------------------------------------------
 
     private fun controllerWith(
         process: FakeProcess = FakeProcess(),
         profiles: FakeProfiles = FakeProfiles(),
         settings: FakeSettings = FakeSettings(),
+        stepTimeoutMs: Long = 60_000L,
     ) = MappingWizardController(
         profiles = profiles,
         devices = FakeDevices(odinFallbackTraits(), read),
         process = process,
         settings = settings,
         scope = scope,
+        stepTimeoutMs = stepTimeoutMs,
     )
 
     private fun MappingWizardController.openAndAwait() {

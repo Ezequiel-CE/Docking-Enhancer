@@ -2,10 +2,13 @@ package com.odininputmirror.ui.profile
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -23,6 +26,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -31,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,7 +50,7 @@ import com.odininputmirror.domain.profile.roleLabel
 import com.odininputmirror.ui.theme.Palette
 
 /** What the side panel is showing when no mapping and no choice list owns it. */
-private enum class Panel { CONTROL, PRESETS, PROFILE }
+private enum class Panel { CONTROLS, ACTIONS, PRESETS, PROFILE }
 
 /** Everything the setup screen can ask for. */
 class ControllerSetupActions(
@@ -83,9 +88,8 @@ fun ControllerSetupScreen(
     profileStatus: String?,
     actions: ControllerSetupActions,
 ) {
-    var panel by remember { mutableStateOf(Panel.CONTROL) }
+    var panel by remember { mutableStateOf(Panel.CONTROLS) }
     var selected by remember { mutableStateOf(SlotIcon.A) }
-    val padFocus = remember { FocusRequester() }
     val panelFocus = remember { FocusRequester() }
 
     val mapping = wizard.open
@@ -94,20 +98,21 @@ fun ControllerSetupScreen(
         when {
             mapping -> actions.onCancelMapping()
             picking != null -> actions.onCancelPick()
-            panel != Panel.CONTROL -> panel = Panel.CONTROL
+            panel == Panel.ACTIONS -> panel = Panel.CONTROLS
+            panel != Panel.CONTROLS -> panel = Panel.CONTROLS
             // Nothing else: while the pad is live its own B arrives here as Back, and testing B must
             // not close the screen. Close is one press up.
         }
     }
 
+    // Every mode of the panel puts the D-pad on its first entry; the list comes back to the control
+    // that was open, so backing out of its actions does not lose the user's place.
     val panelMode = when {
         mapping -> "map:${wizard.single}:${wizard.blocker != null}"
         picking != null -> "pick:$picking"
-        panel != Panel.CONTROL -> panel.name
-        else -> null
+        else -> panel.name
     }
-    AnchorFocus(panelFocus, panelMode, enabled = panelMode != null)
-    AnchorFocus(padFocus, test.slots.size, enabled = panelMode == null && test.slots.isNotEmpty())
+    AnchorFocus(panelFocus, panelMode to test.slots.size, enabled = test.slots.isNotEmpty() || mapping)
 
     val step = wizard.current
     val promptIcons: Set<SlotIcon> = if (mapping && step != null) {
@@ -166,26 +171,32 @@ fun ControllerSetupScreen(
                                 }
                             },
                             marked = if (mapping) capturedIcons else remappedIcons,
-                            onFocus = { selected = it },
-                            firstFocus = padFocus,
+                            selected = if (mapping) null else selected,
                         )
                     }
                 }
                 Spacer(Modifier.width(24.dp))
+                // Scrolls rather than cuts: the handheld's screen is short, and a button pushed below
+                // the edge is a button the user never finds.
                 Column(
                     modifier = Modifier
                         .weight(0.37f)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(18.dp))
                         .background(Palette.surface)
+                        .verticalScroll(rememberScrollState())
                         .padding(20.dp),
                 ) {
                     when {
                         mapping -> MappingPanel(wizard, test.slots, actions, panelFocus)
                         picking != null -> ChoicePanel(picking, remap, actions, panelFocus)
-                        panel == Panel.PRESETS -> PresetsPanel(actions, panelFocus) { panel = Panel.CONTROL }
-                        panel == Panel.PROFILE -> ProfilePanel(test.message, actions, panelFocus) { panel = Panel.CONTROL }
-                        else -> ControlPanel(test, remap, selected, actions)
+                        panel == Panel.PRESETS -> PresetsPanel(actions, panelFocus) { panel = Panel.CONTROLS }
+                        panel == Panel.PROFILE -> ProfilePanel(test.message, actions, panelFocus) { panel = Panel.CONTROLS }
+                        panel == Panel.ACTIONS -> ActionsPanel(test, remap, selected, actions, panelFocus) { panel = Panel.CONTROLS }
+                        else -> ControlList(test, remap, selected, panelFocus, onSelect = { selected = it }) {
+                            selected = it
+                            panel = Panel.ACTIONS
+                        }
                     }
                 }
             }
@@ -206,19 +217,89 @@ fun ControllerSetupScreen(
     }
 }
 
-/** The selected control: what it acts as, and the two ways to change it. */
+/**
+ * Every control, as a list the D-pad walks top to bottom. The drawn pad rings whichever row has
+ * focus, so moving through the list shows where each control is.
+ */
 @Composable
-private fun ColumnScope.ControlPanel(
+private fun ControlList(
+    test: TestUiState,
+    remap: RemapUiState,
+    selected: SlotIcon,
+    focus: FocusRequester,
+    onSelect: (SlotIcon) -> Unit,
+    onOpen: (SlotIcon) -> Unit,
+) {
+    if (test.slots.isEmpty()) {
+        PanelNote(test.blocker ?: "Reading the controller…")
+        return
+    }
+    PanelNote(
+        test.blocker ?: test.message
+            ?: "Press anything on your controller to see it light up. Pick a control below to change it.",
+    )
+    Spacer(Modifier.height(12.dp))
+    val anchor = if (test.slots.any { it.icon == selected }) selected else test.slots.first().icon
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        test.slots.forEach { slot ->
+            val target = remap.remaps.targetOf(slot.role)
+            val remapped = target != RoleTarget(slot.role)
+            ControlRow(
+                slot = slot,
+                detail = if (remapped) "Acts as ${describeChoice(target)}" else null,
+                onFocus = { onSelect(slot.icon) },
+                onClick = { onOpen(slot.icon) },
+                modifier = if (slot.icon == anchor) Modifier.anchoredBy(focus) else Modifier,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ControlRow(
+    slot: MappingSlot,
+    detail: String?,
+    onFocus: () -> Unit,
+    onClick: () -> Unit,
+    modifier: Modifier,
+) {
+    val interaction = remember { MutableInteractionSource() }
+    val focused by interaction.collectIsFocusedAsState()
+    LaunchedEffect(focused) { if (focused) onFocus() }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (focused) Palette.focusBg else Color.Transparent)
+            .border(
+                width = if (focused) 2.dp else 0.dp,
+                color = if (focused) Palette.focus else Color.Transparent,
+                shape = RoundedCornerShape(10.dp),
+            )
+            .clickable(interactionSource = interaction, indication = null) { onClick() }
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ControlGlyph(slot.icon, size = 30.dp, fontSize = 24.sp)
+        Spacer(Modifier.width(12.dp))
+        Text(slot.label, color = Palette.textPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
+        if (detail != null) {
+            Text(detail, color = Palette.custom, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
+    }
+}
+
+/** One control, opened: what it acts as, and the ways to change it. */
+@Composable
+private fun ActionsPanel(
     test: TestUiState,
     remap: RemapUiState,
     selected: SlotIcon,
     actions: ControllerSetupActions,
+    focus: FocusRequester,
+    onDone: () -> Unit,
 ) {
-    val slot: MappingSlot? = test.slots.firstOrNull { it.icon == selected }
-    if (slot == null) {
-        PanelNote(test.blocker ?: "Choose a control on the pad.")
-        return
-    }
+    val slot = test.slots.firstOrNull { it.icon == selected } ?: return
     val role = slot.role
     val target = remap.remaps.targetOf(role)
     val remapped = target != RoleTarget(role)
@@ -237,30 +318,32 @@ private fun ColumnScope.ControlPanel(
     }
     Spacer(Modifier.height(18.dp))
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        var first = true
+        fun firstOne(): Modifier = if (first) { first = false; Modifier.anchoredBy(focus) } else Modifier
         if (!role.isStick && remap.rows.contains(role)) {
-            ProfileButton("Change what it does", Palette.screen, { actions.onPickRow(role) }, Modifier.fillMaxWidth())
+            ProfileButton("Change what it does", Palette.screen, { actions.onPickRow(role) }, firstOne().fillMaxWidth())
         }
         if (test.blocker == null) {
-            ProfileButton("Map this control", Palette.screen, { actions.onMapOne(role) }, Modifier.fillMaxWidth())
+            ProfileButton("Map this control", Palette.screen, { actions.onMapOne(role) }, firstOne().fillMaxWidth())
         }
         if (remapped) {
-            ProfileButton("Make it act as itself", Palette.screen, { actions.onClearRemap(role) }, Modifier.fillMaxWidth())
+            ProfileButton("Make it act as itself", Palette.screen, { actions.onClearRemap(role) }, firstOne().fillMaxWidth())
         }
+        ProfileButton("Back", Palette.screen, onDone, firstOne().fillMaxWidth())
     }
     if (role.isStick) {
         Spacer(Modifier.height(10.dp))
         Text("Sticks swap places with a preset.", color = Palette.textMuted, fontSize = 13.sp)
     }
-    Spacer(Modifier.weight(1f))
-    PanelNote(
-        test.blocker ?: test.message
-            ?: "Press anything on your controller: it lights up as the console receives it. Move over a control to change it.",
-    )
+    test.message?.let {
+        Spacer(Modifier.height(12.dp))
+        PanelNote(it)
+    }
 }
 
 /** Mapping in progress: the control to press, and how to move through the list. */
 @Composable
-private fun ColumnScope.MappingPanel(
+private fun MappingPanel(
     wizard: WizardUiState,
     slots: List<MappingSlot>,
     actions: ControllerSetupActions,
@@ -270,7 +353,7 @@ private fun ColumnScope.MappingPanel(
     val step = wizard.current
     if (blocker != null) {
         PanelNote(blocker)
-        Spacer(Modifier.weight(1f))
+        Spacer(Modifier.height(18.dp))
         ProfileButton("Close", Palette.screen, actions.onCancelMapping, Modifier.fillMaxWidth().anchoredBy(focus))
         return
     }
@@ -286,6 +369,12 @@ private fun ColumnScope.MappingPanel(
         fontWeight = FontWeight.SemiBold,
     )
     if (!wizard.single) {
+        Spacer(Modifier.height(4.dp))
+        Text(
+            "Press each control as it is asked for. This makes your own profile; anything left alone keeps working as now.",
+            color = Palette.textMuted,
+            fontSize = 13.sp,
+        )
         Spacer(Modifier.height(8.dp))
         Text("${wizard.wizard.index + 1} of ${wizard.steps.size}", color = Palette.textMuted, fontSize = 13.sp)
         Spacer(Modifier.height(6.dp))
@@ -305,9 +394,10 @@ private fun ColumnScope.MappingPanel(
     Spacer(Modifier.height(8.dp))
     Text(
         when {
-            wizard.single -> "The first press is saved."
-            step.role in wizard.wizard.captured -> "Set. Press another control to change it, or skip to keep it."
-            else -> "Not set yet."
+            wizard.single -> "The first press is saved. Stops in ${wizard.secondsLeft} s if nothing is pressed."
+            step.role in wizard.wizard.captured ->
+                "Set. Press another control to change it. Moves on in ${wizard.secondsLeft} s and keeps it."
+            else -> "Not set yet. Moves on in ${wizard.secondsLeft} s if nothing is pressed."
         },
         color = Palette.textMuted,
         fontSize = 13.sp,
@@ -316,7 +406,7 @@ private fun ColumnScope.MappingPanel(
         Spacer(Modifier.height(8.dp))
         Text(it, color = Palette.danger, fontSize = 14.sp)
     }
-    Spacer(Modifier.weight(1f))
+    Spacer(Modifier.height(18.dp))
     // These answer to the handheld's own pad: the external one is busy answering the prompt.
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         if (wizard.single) {
@@ -332,7 +422,7 @@ private fun ColumnScope.MappingPanel(
 
 /** What a control can act as. */
 @Composable
-private fun ColumnScope.ChoicePanel(
+private fun ChoicePanel(
     role: GamepadRole,
     remap: RemapUiState,
     actions: ControllerSetupActions,
@@ -340,10 +430,7 @@ private fun ColumnScope.ChoicePanel(
 ) {
     Text("${roleLabel(role)} acts as", color = Palette.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
     Spacer(Modifier.height(12.dp))
-    Column(
-        modifier = Modifier.weight(1f).verticalScroll(rememberScrollState()),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         val current = remap.remaps.targetOf(role)
         remap.choices.forEachIndexed { index, choice ->
             ProfileButton(
@@ -359,7 +446,7 @@ private fun ColumnScope.ChoicePanel(
 }
 
 @Composable
-private fun ColumnScope.PresetsPanel(actions: ControllerSetupActions, focus: FocusRequester, onDone: () -> Unit) {
+private fun PresetsPanel(actions: ControllerSetupActions, focus: FocusRequester, onDone: () -> Unit) {
     Text("Presets", color = Palette.textPrimary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
     Spacer(Modifier.height(4.dp))
     Text("Each one replaces your remaps.", color = Palette.textMuted, fontSize = 13.sp)
@@ -379,12 +466,12 @@ private fun ColumnScope.PresetsPanel(actions: ControllerSetupActions, focus: Foc
         )
         ProfileButton("Clear all remaps", Palette.dangerSoft, { actions.onResetRemaps(); onDone() }, Modifier.fillMaxWidth())
     }
-    Spacer(Modifier.weight(1f))
+    Spacer(Modifier.height(18.dp))
     ProfileButton("Back", Palette.screen, onDone, Modifier.fillMaxWidth())
 }
 
 @Composable
-private fun ColumnScope.ProfilePanel(
+private fun ProfilePanel(
     message: String?,
     actions: ControllerSetupActions,
     focus: FocusRequester,
@@ -403,7 +490,7 @@ private fun ColumnScope.ProfilePanel(
         ProfileButton("Paste profile", Palette.screen, actions.onPaste, Modifier.fillMaxWidth())
         ProfileButton("Forget my profile", Palette.dangerSoft, actions.onForget, Modifier.fillMaxWidth())
     }
-    Spacer(Modifier.weight(1f))
+    Spacer(Modifier.height(18.dp))
     message?.let {
         PanelNote(it)
         Spacer(Modifier.height(10.dp))
