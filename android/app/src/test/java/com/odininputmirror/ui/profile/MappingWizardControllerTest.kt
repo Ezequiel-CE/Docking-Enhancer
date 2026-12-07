@@ -30,7 +30,6 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Before
-import org.junit.Ignore
 import org.junit.Test
 
 class MappingWizardControllerTest {
@@ -203,7 +202,6 @@ class MappingWizardControllerTest {
         assertEquals("a:b1", profiles.saved?.mapping?.format())
     }
 
-    @Ignore("BUG: MappingWizardController.listen reads only the first result of a poll; a press behind an ignored one is lost")
     @Test
     fun aPressBehindAnIgnoredResultInTheSameReadIsNotLost() {
         val process = FakeProcess()

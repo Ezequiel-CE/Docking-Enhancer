@@ -246,10 +246,16 @@ class MappingWizardController(
                 }
                 val log = process.readCaptures(offset)
                 offset = log.offset
-                val result = log.results.firstOrNull()
-                if (result != null) {
-                    val built = wizard ?: return@launch
-                    val outcome = built.accept(_state.value.wizard, result)
+                // Every result of the read, in order, up to the first one that counts: an echo or a
+                // stick gesture ahead of a real press must not swallow it. What follows a press that
+                // counted is its tail, and the capture is reopened clean below.
+                val built = if (log.results.isEmpty()) null else wizard ?: return@launch
+                val outcome = built?.let { wizard ->
+                    log.results.asSequence()
+                        .map { wizard.accept(_state.value.wizard, it) }
+                        .firstOrNull { it.verdict != WizardVerdict.IGNORED }
+                }
+                if (outcome != null) {
                     withContext(Dispatchers.Main) { _state.update { it.copy(wizard = outcome.state) } }
                     when (outcome.verdict) {
                         WizardVerdict.ACCEPTED -> {
