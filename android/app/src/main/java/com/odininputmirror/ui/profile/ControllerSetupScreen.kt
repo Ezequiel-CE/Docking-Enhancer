@@ -23,7 +23,6 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -397,12 +396,17 @@ private fun MappingPanel(
     }
     if (!wizard.single) {
         Spacer(Modifier.height(8.dp))
-        LinearProgressIndicator(
-            progress = { wizard.wizard.index.toFloat() / wizard.steps.size.coerceAtLeast(1) },
-            modifier = Modifier.fillMaxWidth(),
-            color = Palette.accent,
-            trackColor = Palette.screen,
-        )
+        // A plain bar: Material's version draws a stop dot at the far end that read as a second marker.
+        val progress = (wizard.wizard.index.toFloat() / wizard.steps.size.coerceAtLeast(1)).coerceIn(0f, 1f)
+        Box(
+            Modifier
+                .fillMaxWidth()
+                .height(4.dp)
+                .clip(RoundedCornerShape(2.dp))
+                .background(Palette.screen),
+        ) {
+            Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(Palette.accent))
+        }
     }
     Spacer(Modifier.height(16.dp))
     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -455,11 +459,15 @@ private fun ChoicePanel(
     focus: FocusRequester,
 ) {
     val current = remap.remaps.targetOf(role)
+    // Cancel sits beside the title: below the grid it fell off the bottom of the screen.
     Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) { PanelTitle("${roleLabel(role)} acts as") }
-        Text(describeChoice(current), color = Palette.custom, fontSize = 13.sp, maxLines = 1)
+        Column(Modifier.weight(1f)) {
+            PanelTitle("${roleLabel(role)} acts as")
+            Text(describeChoice(current), color = Palette.custom, fontSize = 13.sp, maxLines = 1)
+        }
+        ProfileButton("Cancel", Palette.screen, actions.onCancelPick)
     }
-    Spacer(Modifier.height(12.dp))
+    Spacer(Modifier.height(10.dp))
     val choices = remap.choices.mapNotNull { choice ->
         val icon = slots.firstOrNull {
             it.role == choice.role && (choice.direction == 0 || it.roleDirection == choice.direction)
@@ -481,8 +489,6 @@ private fun ChoicePanel(
             }
         }
     }
-    Spacer(Modifier.height(12.dp))
-    ButtonGrid(listOf(GridButton("Cancel", Palette.screen, actions.onCancelPick)), FocusRequester())
 }
 
 @Composable
@@ -491,7 +497,7 @@ private fun ChoiceChip(icon: SlotIcon, chosen: Boolean, onClick: () -> Unit, mod
     val focused by interaction.collectIsFocusedAsState()
     Box(
         modifier = modifier
-            .height(44.dp)
+            .height(40.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(
                 when {
