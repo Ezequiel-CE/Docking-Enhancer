@@ -114,7 +114,8 @@ fun ControllerSetupScreen(
     AnchorFocus(panelFocus, panelMode to test.slots.size, enabled = test.slots.isNotEmpty() || mapping)
 
     val step = wizard.current
-    val promptIcons: Set<SlotIcon> = if (mapping && step != null) {
+    // While the last press settles the next control is not listened for yet, so it is not offered.
+    val promptIcons: Set<SlotIcon> = if (mapping && step != null && !wizard.settling) {
         test.slots.filter { it.role == step.role }.map { it.icon }.toSet()
     } else {
         emptySet()
@@ -419,16 +420,23 @@ private fun MappingPanel(
         ControlGlyph(step.icon, size = 56.dp, fontSize = 46.sp)
         Spacer(Modifier.width(14.dp))
         Column {
-            Text(step.prompt, color = Palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-            Text(
-                when {
-                    step.role in wizard.wizard.captured -> "Set. Next in ${wizard.secondsLeft} s"
-                    wizard.single -> "Stops in ${wizard.secondsLeft} s"
-                    else -> "Skips in ${wizard.secondsLeft} s"
-                },
-                color = Palette.textMuted,
-                fontSize = 13.sp,
-            )
+            if (wizard.settling) {
+                // Without this the next prompt showed while presses were still being ignored, and a
+                // quick press looked like it had been refused.
+                Text("Got it. Let go…", color = Palette.custom, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text("Next: ${step.prompt}", color = Palette.textMuted, fontSize = 13.sp)
+            } else {
+                Text(step.prompt, color = Palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text(
+                    when {
+                        step.role in wizard.wizard.captured -> "Set. Next in ${wizard.secondsLeft} s"
+                        wizard.single -> "Stops in ${wizard.secondsLeft} s"
+                        else -> "Skips in ${wizard.secondsLeft} s"
+                    },
+                    color = Palette.textMuted,
+                    fontSize = 13.sp,
+                )
+            }
         }
     }
     wizard.wizard.notice?.let {

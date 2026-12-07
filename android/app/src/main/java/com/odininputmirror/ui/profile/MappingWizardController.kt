@@ -44,6 +44,8 @@ data class WizardUiState(
     val single: Boolean = false,
     /** Seconds before the current step moves on by itself; 0 when not counting. */
     val secondsLeft: Int = 0,
+    /** A press was just taken and the next step is not listening yet: the user should let go. */
+    val settling: Boolean = false,
 ) {
     val current: WizardStep? get() = steps.getOrNull(wizard.index)
 }
@@ -256,7 +258,9 @@ class MappingWizardController(
                             // The daemon latched on this press. Let the control settle before reopening:
                             // a trigger sends its axis first and its digital button at the end of the
                             // travel, and that tail would otherwise answer the next step.
+                            withContext(Dispatchers.Main) { _state.update { it.copy(settling = true) } }
                             delay(SETTLE_MS)
+                            withContext(Dispatchers.Main) { _state.update { it.copy(settling = false) } }
                             process.clearCaptures()
                             offset = 0L
                             process.beginCapture(CaptureKind.BUTTON)

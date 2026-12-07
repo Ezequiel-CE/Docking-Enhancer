@@ -165,6 +165,17 @@ class MappingWizardControllerTest {
         assertEquals(1, controller.state.value.wizard.index)
     }
 
+    @Test
+    fun theScreenIsToldWhileAPressSettles() {
+        val process = FakeProcess()
+        val controller = controllerWith(process = process)
+        controller.openAndAwait()
+        process.deliver(CaptureResult.Button(0x131))
+        awaitUntil("never said it was settling") { controller.state.value.settling }
+        awaitUntil("never stopped settling") { !controller.state.value.settling }
+        assertEquals(1, controller.state.value.wizard.index)
+    }
+
     // ---- harness ----------------------------------------------------------------------------
 
     private fun controllerWith(
