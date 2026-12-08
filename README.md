@@ -40,8 +40,9 @@ It runs without root, using a privileged service the stock firmware already ship
   it is away the mirror waits for it instead of grabbing another. Pads are told apart by their real
   MAC/serial (or USB port), so two of the same model no longer look like one
 - **Hides the external pad** while mirroring, so games see one controller instead of a phantom player 2
-- **Per-controller button mapping** — press a control to bind it; triggers and stick halves can fill
-  button slots, and untouched controls keep working. Pads the bundled
+- **Controller setup screen** — **Set up controls** on a pad's card shows it live: test every
+  button and stick, map all buttons in one guided pass driven from the pad itself, swap what any
+  button acts as, or reset to default. Pads the bundled
   [SDL database](third-party/gamecontrollerdb/NOTICE.md) knows arrive already mapped
 - **Virtual mouse** — Select + R3 turns the pad into a pointer for tapping through Android UI
 - **Home as Back** (a tap; holding Home to power the pad off sends nothing), and **Select + Start** (3s) to close the current app
