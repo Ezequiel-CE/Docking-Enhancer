@@ -23,6 +23,7 @@
 #include "../../main/native/rumble_sink.c"
 #include "../../main/native/vibrate_setting.c"
 #include "../../main/native/xinput_usb.c"
+#include "../../main/native/x360.c"
 
 static int failures = 0;
 #define CHECK(cond)                                                              \
@@ -1083,6 +1084,185 @@ static void test_usb_state_roundtrip(void) {
     CHECK(usb_state_read(path, &bus, &dev, &iface) != 0);
 }
 
+// ---- Xbox 360 reports -------------------------------------------------------------------------
+
+static void x360_report(unsigned char *r) {
+    memset(r, 0, 20);
+    r[0] = 0x00;
+    r[1] = 0x14;
+}
+
+static int find_event(const struct input_event *ev, int count, unsigned short type, unsigned short code, int value) {
+    for (int i = 0; i < count; i++) {
+        if (ev[i].type == type && ev[i].code == code && ev[i].value == value) return 1;
+    }
+    return 0;
+}
+
+static void test_x360_a_button(void) {
+    struct x360_state prev, next;
+    x360_state_init(&prev);
+    unsigned char r[20];
+    x360_report(r);
+    r[3] = 0x10;
+    struct input_event out[32];
+    int n = x360_parse(r, 20, &prev, out, 32, &next);
+    CHECK(n == 2);
+    CHECK(out[0].type == EV_KEY && out[0].code == BTN_SOUTH && out[0].value == 1);
+    CHECK(out[n - 1].type == EV_SYN && out[n - 1].code == SYN_REPORT);
+    prev = next;
+    CHECK(x360_parse(r, 20, &prev, out, 32, &next) == 0);  // nothing changed: nothing, not even SYN
+    prev = next;
+    r[3] = 0x00;
+    n = x360_parse(r, 20, &prev, out, 32, &next);
+    CHECK(n == 2 && find_event(out, n, EV_KEY, BTN_SOUTH, 0));
+}
+
+static void test_x360_buttons_follow_xpad(void) {
+    struct x360_state prev, next;
+    x360_state_init(&prev);
+    unsigned char r[20];
+    x360_report(r);
+    r[2] = 0x10 | 0x20 | 0x40 | 0x80;              // start, back, L3, R3
+    r[3] = 0x01 | 0x02 | 0x04 | 0x20 | 0x40 | 0x80; // LB, RB, guide, B, X, Y
+    struct input_event out[32];
+    int n = x360_parse(r, 20, &prev, out, 32, &next);
+    CHECK(find_event(out, n, EV_KEY, BTN_START, 1));
+    CHECK(find_event(out, n, EV_KEY, BTN_SELECT, 1));
+    CHECK(find_event(out, n, EV_KEY, BTN_THUMBL, 1));
+    CHECK(find_event(out, n, EV_KEY, BTN_THUMBR, 1));
+    CHECK(find_event(out, n, EV_KEY, BTN_TL, 1));
+    CHECK(find_event(out, n, EV_KEY, BTN_TR, 1));
+    CHECK(find_event(out, n, EV_KEY, BTN_MODE, 1));
+    CHECK(find_event(out, n, EV_KEY, BTN_EAST, 1));
+    CHECK(find_event(out, n, EV_KEY, BTN_NORTH, 1));  // xpad: X is BTN_X, an alias of BTN_NORTH
+    CHECK(find_event(out, n, EV_KEY, BTN_WEST, 1));
+    CHECK(!find_event(out, n, EV_KEY, BTN_SOUTH, 1));
+}
+
+static void test_x360_dpad_to_hat(void) {
+    struct x360_state prev, next;
+    x360_state_init(&prev);
+    unsigned char r[20];
+    x360_report(r);
+    r[2] = 0x08 | 0x01;  // right + up
+    struct input_event out[32];
+    int n = x360_parse(r, 20, &prev, out, 32, &next);
+    CHECK(find_event(out, n, EV_ABS, ABS_HAT0X, 1));
+    CHECK(find_event(out, n, EV_ABS, ABS_HAT0Y, -1));
+    prev = next;
+    r[2] = 0x04 | 0x02;  // left + down
+    n = x360_parse(r, 20, &prev, out, 32, &next);
+    CHECK(find_event(out, n, EV_ABS, ABS_HAT0X, -1));
+    CHECK(find_event(out, n, EV_ABS, ABS_HAT0Y, 1));
+}
+
+static void test_x360_left_stick(void) {
+    struct x360_state prev, next;
+    x360_state_init(&prev);
+    unsigned char r[20];
+    x360_report(r);
+    r[6] = 0xff; r[7] = 0x7f;   // X = 32767
+    r[8] = 0x00; r[9] = 0x80;   // Y = -32768 -> inverted to 32767
+    r[10] = 0x00; r[11] = 0x80; // RX = -32768
+    r[12] = 0xff; r[13] = 0x7f; // RY = 32767 -> inverted to -32768
+    struct input_event out[32];
+    int n = x360_parse(r, 20, &prev, out, 32, &next);
+    CHECK(find_event(out, n, EV_ABS, ABS_X, 32767));
+    CHECK(find_event(out, n, EV_ABS, ABS_Y, 32767));
+    CHECK(find_event(out, n, EV_ABS, ABS_RX, -32768));
+    CHECK(find_event(out, n, EV_ABS, ABS_RY, -32768));
+}
+
+static void test_x360_triggers(void) {
+    struct x360_state prev, next;
+    x360_state_init(&prev);
+    unsigned char r[20];
+    x360_report(r);
+    r[4] = 255;
+    r[5] = 17;
+    struct input_event out[32];
+    int n = x360_parse(r, 20, &prev, out, 32, &next);
+    CHECK(find_event(out, n, EV_ABS, ABS_Z, 255));
+    CHECK(find_event(out, n, EV_ABS, ABS_RZ, 17));
+    struct axis_range axes[ABS_CNT];
+    memset(axes, 0, sizeof(axes));
+    x360_axis_ranges(axes);
+    CHECK(axes[ABS_Z].present && axes[ABS_Z].minimum == 0 && axes[ABS_Z].maximum == 255 && axes[ABS_Z].rest == 0);
+    CHECK(axes[ABS_X].minimum == -32768 && axes[ABS_X].maximum == 32767 && axes[ABS_X].rest == 0);
+    CHECK(axes[ABS_HAT0X].minimum == -1 && axes[ABS_HAT0X].maximum == 1);
+    CHECK(!axes[ABS_GAS].present);
+}
+
+static void test_x360_ignores_non_input_reports(void) {
+    struct x360_state prev, next;
+    x360_state_init(&prev);
+    struct input_event out[32];
+    unsigned char status[3] = { 0x08, 0x03, 0x00 };   // connection status
+    unsigned char led[3] = { 0x01, 0x03, 0x0e };      // LED state
+    unsigned char rumble[3] = { 0x03, 0x03, 0x00 };   // rumble status
+    unsigned char shortr[10] = { 0x00, 0x14, 0x00, 0x10 };
+    CHECK(x360_parse(status, 3, &prev, out, 32, &next) == 0);
+    CHECK(x360_parse(led, 3, &prev, out, 32, &next) == 0);
+    CHECK(x360_parse(rumble, 3, &prev, out, 32, &next) == 0);
+    CHECK(x360_parse(shortr, 10, &prev, out, 32, &next) == 0);
+    CHECK(memcmp(&prev, &next, sizeof(prev)) == 0);
+    // A long report that is not an input report either.
+    unsigned char other[20];
+    memset(other, 0xff, sizeof(other));
+    other[0] = 0x08;
+    CHECK(x360_parse(other, 20, &prev, out, 32, &next) == 0);
+    CHECK(memcmp(&prev, &next, sizeof(prev)) == 0);
+}
+
+static void test_x360_rumble_packet(void) {
+    unsigned char p[8];
+    CHECK(x360_rumble_packet(0xff00, 0x8000, p) == 8);
+    unsigned char expected[8] = { 0x00, 0x08, 0x00, 0xff, 0x80, 0x00, 0x00, 0x00 };
+    CHECK(memcmp(p, expected, 8) == 0);
+}
+
+// The usbfs-backed pad output: packets go out on play, and the stop is scheduled by duration.
+static unsigned char sent_packets[8][8];
+static int sent_count = 0;
+static int fake_send(int fd, unsigned char ep, const unsigned char *data, int length) {
+    (void)fd; (void)ep;
+    if (sent_count < 8 && length == 8) memcpy(sent_packets[sent_count], data, 8);
+    sent_count++;
+    return 0;
+}
+
+static void test_x360_out_plays_and_stops_by_duration(void) {
+    struct pad_out o;
+    sent_count = 0;
+    CHECK(x360_out_open(&o, -1, 0x02, fake_send) == 0);
+    struct ff_effect e = rumble_effect(-1, 0xff00, 200);
+    e.u.rumble.weak_magnitude = 0x4000;
+    int id = pad_out_upload(&o, &e, -1);
+    CHECK(id >= 0);
+    CHECK(pad_out_play(&o, id, 1) == 0);
+    CHECK(sent_count == 1 && sent_packets[0][3] == 0xff && sent_packets[0][4] == 0x40);
+    long long due = x360_out_due(&o);
+    CHECK(due > 0);
+    x360_out_tick(&o, due - 1);
+    CHECK(sent_count == 1);
+    x360_out_tick(&o, due);
+    CHECK(sent_count == 2 && sent_packets[1][3] == 0 && sent_packets[1][4] == 0);
+    CHECK(x360_out_due(&o) == 0);
+    // An explicit stop, and an effect type a 360 cannot play.
+    CHECK(pad_out_play(&o, id, 1) == 0);
+    CHECK(pad_out_play(&o, id, 0) == 0);
+    CHECK(sent_count == 4 && sent_packets[3][3] == 0);
+    struct ff_effect periodic;
+    memset(&periodic, 0, sizeof(periodic));
+    periodic.type = FF_PERIODIC;
+    periodic.id = -1;
+    CHECK(pad_out_upload(&o, &periodic, -1) < 0);
+    CHECK(pad_out_erase(&o, id) == 0);
+    CHECK(pad_out_play(&o, id, 1) < 0);
+    pad_out_close(&o);
+}
+
 int main(void) {
     run_command = record_command;
     struct {
@@ -1132,6 +1312,14 @@ int main(void) {
         {"xinput table has 8bitdo 2c", test_xinput_table_has_8bitdo_2c},
         {"xinput scan parses sysfs", test_xinput_scan_parses_sysfs},
         {"usb state roundtrip", test_usb_state_roundtrip},
+        {"x360 a button", test_x360_a_button},
+        {"x360 buttons follow xpad", test_x360_buttons_follow_xpad},
+        {"x360 dpad to hat", test_x360_dpad_to_hat},
+        {"x360 left stick", test_x360_left_stick},
+        {"x360 triggers", test_x360_triggers},
+        {"x360 ignores non-input reports", test_x360_ignores_non_input_reports},
+        {"x360 rumble packet", test_x360_rumble_packet},
+        {"x360 out plays and stops by duration", test_x360_out_plays_and_stops_by_duration},
     };
     size_t count = sizeof(tests) / sizeof(tests[0]);
     for (size_t i = 0; i < count; i++) {
