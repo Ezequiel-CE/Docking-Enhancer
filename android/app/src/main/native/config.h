@@ -49,6 +49,8 @@ struct config {
     int virtual_mouse;
     // A short rumble on the external pad when the mirror takes it, so the user feels which one it is.
     int activation_buzz;
+    // Game vibration goes to the external pad (through the rumble sink) instead of the handheld.
+    int rumble;
     long long generation;
 
     struct binding bindings[MAX_BINDINGS];

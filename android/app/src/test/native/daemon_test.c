@@ -21,6 +21,7 @@
 #include "../../main/native/mouse.c"
 #include "../../main/native/pad_out.c"
 #include "../../main/native/rumble_sink.c"
+#include "../../main/native/vibrate_setting.c"
 
 static int failures = 0;
 #define CHECK(cond)                                                              \
@@ -819,6 +820,157 @@ static void test_sink_play_stop_maps_ids(void) {
     CHECK(ff_map_get(&sink.map, 0) == -1);
 }
 
+// ---- vibrate_input_devices ----------------------------------------------------------------------
+
+// Stands in for the `settings` binary: remembers what was run and answers `get` with a set value.
+static char shell_log[8][128];
+static int shell_count = 0;
+static const char *settings_value = "null";
+static int fake_shell(const char *command, char *out, size_t size) {
+    if (shell_count < 8) snprintf(shell_log[shell_count], sizeof(shell_log[0]), "%s", command);
+    shell_count++;
+    if (out != NULL && size > 0) {
+        snprintf(out, size, "%s\n", strstr(command, " get ") != NULL ? settings_value : "");
+    }
+    return 0;
+}
+static void fake_settings(const char *value) {
+    vibrate_shell = fake_shell;
+    shell_count = 0;
+    settings_value = value;
+    memset(shell_log, 0, sizeof(shell_log));
+}
+
+static void test_restore_command_null(void) {
+    char cmd[128];
+    CHECK(vibrate_setting_restore_command(NULL, cmd, sizeof(cmd)) == 0);
+    CHECK(strcmp(cmd, "settings delete system vibrate_input_devices") == 0);
+    CHECK(vibrate_setting_restore_command("null", cmd, sizeof(cmd)) == 0);
+    CHECK(strcmp(cmd, "settings delete system vibrate_input_devices") == 0);
+}
+
+static void test_restore_command_keeps_previous_value(void) {
+    char cmd[128];
+    CHECK(vibrate_setting_restore_command("1", cmd, sizeof(cmd)) == 0);
+    CHECK(strcmp(cmd, "settings put system vibrate_input_devices 1") == 0);
+    CHECK(vibrate_setting_restore_command("0", cmd, sizeof(cmd)) == 0);
+    CHECK(strcmp(cmd, "settings put system vibrate_input_devices 0") == 0);
+}
+
+static void test_restore_command_rejects_garbage(void) {
+    char cmd[128];
+    CHECK(vibrate_setting_restore_command("1; reboot", cmd, sizeof(cmd)) == 0);
+    CHECK(strcmp(cmd, "settings delete system vibrate_input_devices") == 0);
+    CHECK(vibrate_setting_restore_command("", cmd, sizeof(cmd)) == 0);
+    CHECK(strcmp(cmd, "settings delete system vibrate_input_devices") == 0);
+    CHECK(vibrate_setting_restore_command("12345678901234567890123", cmd, sizeof(cmd)) == 0);
+    CHECK(strcmp(cmd, "settings delete system vibrate_input_devices") == 0);
+}
+
+static void temp_path(char *out, size_t size, const char *stem) {
+    snprintf(out, size, "/tmp/%sXXXXXX", stem);
+    int fd = mkstemp(out);
+    if (fd >= 0) close(fd);
+    unlink(out);
+}
+
+static void test_vibrate_setting_save_keeps_the_first_value(void) {
+    char state[64];
+    temp_path(state, sizeof(state), "rumble_state");
+    fake_settings("0");
+    CHECK(vibrate_setting_save(state) == 0);
+    CHECK(shell_count == 2);
+    CHECK(strcmp(shell_log[1], "settings put system vibrate_input_devices 1") == 0);
+    // A second save (the first daemon crashed; the setting now reads 1) must not overwrite the
+    // original value.
+    fake_settings("1");
+    CHECK(vibrate_setting_save(state) == 0);
+    fake_settings("1");
+    CHECK(vibrate_setting_restore(state) == 0);
+    CHECK(shell_count == 1);
+    CHECK(strcmp(shell_log[0], "settings put system vibrate_input_devices 0") == 0);
+    CHECK(access(state, F_OK) != 0);
+    // Nothing recorded: nothing to restore, and the setting is left alone.
+    fake_settings("1");
+    CHECK(vibrate_setting_restore(state) == 0);
+    CHECK(shell_count == 0);
+}
+
+static void test_heal_restores_vibrate_setting_alone(void) {
+    char state[64];
+    temp_path(state, sizeof(state), "rumble_heal");
+    write_text(state, "null\n");
+    fake_settings("1");
+    CHECK(heal(NULL, state) == 0);
+    CHECK(shell_count == 1);
+    CHECK(strcmp(shell_log[0], "settings delete system vibrate_input_devices") == 0);
+    CHECK(access(state, F_OK) != 0);
+}
+
+static void test_heartbeat_reports_rumble(void) {
+    struct mirror_state s;
+    init_state(&s);
+    char path[64];
+    temp_path(path, sizeof(path), "heartbeat");
+    s.heartbeat_file_path = path;
+    s.config_generation = 7;
+    s.rumble_state = RUMBLE_NO_FF;
+    write_heartbeat(&s);
+    char text[256] = "";
+    FILE *f = fopen(path, "r");
+    CHECK(f != NULL);
+    if (f != NULL) {
+        size_t got = fread(text, 1, sizeof(text) - 1, f);
+        text[got] = '\0';
+        fclose(f);
+    }
+    CHECK(strstr(text, "\ngeneration 7\n") != NULL);
+    CHECK(strstr(text, "\nrumble no_ff\n") != NULL);
+    s.rumble_state = RUMBLE_OK;
+    write_heartbeat(&s);
+    f = fopen(path, "r");
+    if (f != NULL) {
+        size_t got = fread(text, 1, sizeof(text) - 1, f);
+        text[got] = '\0';
+        fclose(f);
+    }
+    CHECK(strstr(text, "\nrumble ok\n") != NULL);
+    if (s.heartbeat_fd >= 0) close(s.heartbeat_fd);
+    unlink(path);
+}
+
+// Turning rumble off live takes the sink down and gives the setting back, without a restart.
+static void test_config_rumble_off_destroys_sink(void) {
+    struct mirror_state s;
+    init_state(&s);
+    struct pad_out pad;
+    fake_pad(&pad);
+    s.pad = pad;
+    char state[64];
+    temp_path(state, sizeof(state), "rumble_live");
+    write_text(state, "0\n");
+    s.rumble_state_path = state;
+    s.rumble_started = 1;
+    s.sink.fd = open("/dev/null", O_RDWR);
+    ff_map_init(&s.sink.map);
+    s.sink.out = &s.pad;
+    s.rumble_state = RUMBLE_OK;
+    fake_settings("1");
+
+    struct config next;
+    running_config(&s, &next);
+    CHECK(next.rumble == 1);
+    next.rumble = 0;
+    next.generation = 9;
+    apply_config(&s, &next);
+    CHECK(!rumble_sink_active(&s.sink));
+    CHECK(s.rumble_state == RUMBLE_OFF);
+    CHECK(s.config_generation == 9);
+    CHECK(shell_count == 1);
+    CHECK(strcmp(shell_log[0], "settings put system vibrate_input_devices 0") == 0);
+    CHECK(access(state, F_OK) != 0);
+}
+
 int main(void) {
     run_command = record_command;
     struct {
@@ -857,6 +1009,13 @@ int main(void) {
         {"ff map full rejects upload", test_ff_map_full_rejects_upload},
         {"sink upload replicates", test_sink_upload_replicates},
         {"sink play/stop maps ids", test_sink_play_stop_maps_ids},
+        {"restore command: null", test_restore_command_null},
+        {"restore command keeps previous value", test_restore_command_keeps_previous_value},
+        {"restore command rejects garbage", test_restore_command_rejects_garbage},
+        {"vibrate setting save keeps the first value", test_vibrate_setting_save_keeps_the_first_value},
+        {"heal restores vibrate setting alone", test_heal_restores_vibrate_setting_alone},
+        {"heartbeat reports rumble", test_heartbeat_reports_rumble},
+        {"config rumble off destroys sink", test_config_rumble_off_destroys_sink},
     };
     size_t count = sizeof(tests) / sizeof(tests[0]);
     for (size_t i = 0; i < count; i++) {

@@ -207,6 +207,7 @@ int parse_config(const char *path, const struct config *current, struct config *
     out->combo_hold_kill_app = json_bool(buffer, "combo_hold_kill_app", current->combo_hold_kill_app);
     out->virtual_mouse = json_bool(buffer, "virtual_mouse", current->virtual_mouse);
     out->activation_buzz = json_bool(buffer, "activation_buzz", current->activation_buzz);
+    out->rumble = json_bool(buffer, "rumble", current->rumble);
     parse_mapping(buffer, out);
     return 0;
 }

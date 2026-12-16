@@ -18,6 +18,8 @@
 #include "mapping.h"
 #include "mouse.h"
 #include "pad_out.h"
+#include "rumble_sink.h"
+#include "vibrate_setting.h"
 
 static volatile sig_atomic_t keep_running = 1;
 static const long long COMBO_HOLD_KILL_APP_MS = 3000;
@@ -312,6 +314,20 @@ static void query_axis_ranges(int fd, struct axis_range *out) {
     settle_stick_rests(out);
 }
 
+// What the heartbeat says about rumble: routed to the pad, impossible with this pad, or turned off.
+enum rumble_state { RUMBLE_OFF = 0, RUMBLE_NO_FF, RUMBLE_OK };
+
+static const char *rumble_state_name(enum rumble_state state) {
+    switch (state) {
+        case RUMBLE_OK:
+            return "ok";
+        case RUMBLE_NO_FF:
+            return "no_ff";
+        default:
+            return "off";
+    }
+}
+
 // All state carried across mirror-loop iterations: the fds, the option flags, and the runtime state
 // for the kill-app combo, the heartbeat, and virtual-mouse mode. Grouping it keeps the loop body a
 // readable dispatcher and lets each feature live in its own handler.
@@ -378,6 +394,14 @@ struct mirror_state {
 
     // Force feedback on the external pad, when one can be tied to the source.
     struct pad_out pad;
+
+    // Game rumble: the sink Android vibrates, replayed onto `pad`. Only touched once the mirror is
+    // committed (rumble_started), so a config read at startup never creates a sink early.
+    int rumble;
+    int rumble_started;
+    enum rumble_state rumble_state;
+    struct rumble_sink sink;
+    const char *rumble_state_path;
 };
 
 // A state with nothing open and every option at its default.
@@ -389,8 +413,10 @@ static void init_state(struct mirror_state *s) {
     s->control_fd = -1;
     s->heartbeat_fd = -1;
     s->activation_buzz = 1;
+    s->rumble = 1;
     s->pad.fd = -1;
     s->pad.buzz_id = -1;
+    s->sink.fd = -1;
 }
 
 // The options in force, as a config: what a document that names nothing would leave them at.
@@ -400,6 +426,7 @@ static void running_config(const struct mirror_state *s, struct config *out) {
     out->combo_hold_kill_app = s->combo_hold_kill_app;
     out->virtual_mouse = s->virtual_mouse;
     out->activation_buzz = s->activation_buzz;
+    out->rumble = s->rumble;
     out->generation = s->config_generation;
 }
 
@@ -452,8 +479,9 @@ static void write_heartbeat(struct mirror_state *s) {
     // Line 1 stays exactly the timestamp: the app judges liveness by this file's mtime and
     // non-emptiness, and nothing appended below may disturb that. Line 2 carries the generation of
     // the config actually in force, which is how a reload is acknowledged.
-    char stamp[64];
-    int length = snprintf(stamp, sizeof(stamp), "%lld\ngeneration %lld\n", now_ms(), s->config_generation);
+    char stamp[128];
+    int length = snprintf(stamp, sizeof(stamp), "%lld\ngeneration %lld\nrumble %s\n", now_ms(),
+                          s->config_generation, rumble_state_name(s->rumble_state));
     if (length <= 0 || (size_t)length >= sizeof(stamp)) {
         return;
     }
@@ -561,6 +589,52 @@ static void release_mapping_holds(struct mirror_state *s) {
     }
 }
 
+// Take the sink down and give the user's setting back.
+static void rumble_stop(struct mirror_state *s) {
+    if (rumble_sink_active(&s->sink)) {
+        rumble_sink_destroy(&s->sink);
+        vibrate_setting_restore(s->rumble_state_path);
+    }
+}
+
+/*
+ * Bring rumble to what the config asks for. Failure anywhere only costs the rumble: the sink is not
+ * made, or is taken down, and the mirror goes on as before.
+ */
+static void rumble_sync(struct mirror_state *s) {
+    if (!s->rumble_started) {
+        return;
+    }
+    if (!pad_out_ready(&s->pad)) {
+        rumble_stop(s);
+        s->rumble_state = RUMBLE_NO_FF;
+        return;
+    }
+    if (!s->rumble) {
+        rumble_stop(s);
+        s->rumble_state = RUMBLE_OFF;
+        return;
+    }
+    if (rumble_sink_active(&s->sink)) {
+        s->rumble_state = RUMBLE_OK;
+        return;
+    }
+    // The setting is recorded and switched only once the sink exists: Android routing vibrations to
+    // input devices with no device there to take them would silence the handheld for nothing.
+    if (rumble_sink_create(&s->sink, &s->pad) != 0) {
+        s->rumble_state = RUMBLE_OFF;
+        return;
+    }
+    if (vibrate_setting_save(s->rumble_state_path) != 0) {
+        fprintf(stderr, "rumble: setting unavailable; rumble off\n");
+        rumble_sink_destroy(&s->sink);
+        vibrate_setting_restore(s->rumble_state_path);
+        s->rumble_state = RUMBLE_OFF;
+        return;
+    }
+    s->rumble_state = RUMBLE_OK;
+}
+
 /*
  * Adopt a freshly parsed config.
  *
@@ -597,6 +671,10 @@ static void apply_config(struct mirror_state *s, const struct config *next) {
     s->virtual_mouse = next->virtual_mouse;
     s->activation_buzz = next->activation_buzz;
     s->config_generation = next->generation;
+    if (s->rumble != next->rumble) {
+        s->rumble = next->rumble;
+        rumble_sync(s);
+    }
 
     // Most reloads are a toggle and carry the very table already in force. Loading it again would
     // still wipe the drive state, so a trigger held as a button would lose the press it is holding
@@ -806,34 +884,45 @@ static int forward_event(struct mirror_state *s, const struct input_event *ev) {
     return 0;
 }
 
+// Put back what a crashed session left behind: hidden nodes first (a pad missing from every game is
+// the worse loss), then the vibration setting. Either file may be absent.
+static int heal(const char *hidden_state_path, const char *rumble_state_path) {
+    restore_from_state_file(hidden_state_path);
+    return vibrate_setting_restore(rumble_state_path) == 0 ? 0 : -1;
+}
+
 int main(int argc, char **argv) {
-    // Heal mode (no mirroring): restore nodes a crashed session left hidden, then exit. Invoked as
-    // `input_mirror --heal --hidden-state-file PATH`. Detected up front so the source/target
-    // positional args aren't required.
+    // Heal mode (no mirroring): restore nodes a crashed session left hidden and the vibration
+    // setting it changed, then exit. Invoked as
+    // `input_mirror --heal [--hidden-state-file PATH] [--rumble-state-file PATH]`. Detected up front
+    // so the source/target positional args aren't required.
     {
-        int heal = 0;
+        int healing = 0;
         const char *state = NULL;
+        const char *rumble_state = NULL;
         for (int i = 1; i < argc; i++) {
             if (strcmp(argv[i], "--heal") == 0) {
-                heal = 1;
+                healing = 1;
             } else if (strcmp(argv[i], "--hidden-state-file") == 0 && i + 1 < argc) {
                 state = argv[++i];
+            } else if (strcmp(argv[i], "--rumble-state-file") == 0 && i + 1 < argc) {
+                rumble_state = argv[++i];
             }
         }
-        if (heal) {
+        if (healing) {
             // A heal takes milliseconds, but its middle — a node staged outside /dev/input and not yet
             // linked in — must not be cut short: the app stops every input_mirror by name, a heal
             // included. Ignoring the polite signals lets it finish; SIGKILL still ends it.
             signal(SIGTERM, SIG_IGN);
             signal(SIGINT, SIG_IGN);
             signal(SIGHUP, SIG_IGN);
-            restore_from_state_file(state);
+            heal(state, rumble_state);
             return EXIT_SUCCESS;
         }
     }
 
     if (argc < 3) {
-        fprintf(stderr, "Usage: %s /dev/input/eventSOURCE /dev/input/eventTARGET [--home-as-back] [--combo-hold-kill-app] [--virtual-mouse] [--nintendo-layout] [--hide-node PATH]... [--hidden-state-file PATH] [--config-file PATH] [--control-fifo PATH] [--capture-file PATH] [--pid-file PATH] [--heartbeat-file PATH]\n       %s --heal --hidden-state-file PATH\n", argv[0], argv[0]);
+        fprintf(stderr, "Usage: %s /dev/input/eventSOURCE /dev/input/eventTARGET [--home-as-back] [--combo-hold-kill-app] [--virtual-mouse] [--nintendo-layout] [--hide-node PATH]... [--hidden-state-file PATH] [--rumble-state-file PATH] [--config-file PATH] [--control-fifo PATH] [--capture-file PATH] [--pid-file PATH] [--heartbeat-file PATH]\n       %s --heal [--hidden-state-file PATH] [--rumble-state-file PATH]\n", argv[0], argv[0]);
         return EXIT_FAILURE;
     }
 
@@ -842,6 +931,7 @@ int main(int argc, char **argv) {
     const char *pid_file_path = NULL;
     const char *heartbeat_file_path = NULL;
     const char *hidden_state_path = NULL;
+    const char *rumble_state_path = NULL;
     const char *config_path = NULL;
     const char *control_fifo_path = NULL;
     const char *capture_file_path = NULL;
@@ -860,6 +950,11 @@ int main(int argc, char **argv) {
 
         if (strcmp(argv[index], "--hidden-state-file") == 0 && index + 1 < argc) {
             hidden_state_path = argv[++index];
+            continue;
+        }
+
+        if (strcmp(argv[index], "--rumble-state-file") == 0 && index + 1 < argc) {
+            rumble_state_path = argv[++index];
             continue;
         }
 
@@ -925,6 +1020,7 @@ int main(int argc, char **argv) {
     struct mirror_state s;
     init_state(&s);
     s.heartbeat_file_path = heartbeat_file_path;
+    s.rumble_state_path = rumble_state_path;
     s.home_as_back = home_as_back;
     s.combo_hold_kill_app = combo_hold_kill_app;
     s.virtual_mouse = virtual_mouse;
@@ -1027,6 +1123,11 @@ int main(int argc, char **argv) {
     if (pad_out_open(&s.pad, s.source_fd) == 0 && s.activation_buzz) {
         pad_out_rumble(&s.pad, 0x8000, 0x8000, 150);
     }
+    // A setting a previous daemon left switched on is recorded in the state file still, and
+    // rumble_sync keeps that record rather than writing its own over it.
+    s.rumble_started = 1;
+    rumble_sync(&s);
+    write_heartbeat(&s);
 
     while (keep_running) {
         int timeout_ms = compute_loop_timeout(&s);
@@ -1055,17 +1156,22 @@ int main(int argc, char **argv) {
         // Watch the source and the control fifo together. Adding the fifo here rather than checking
         // it on a timer is what keeps a settings change effectively instant while leaving the grab,
         // and the forwarding path, completely untouched.
-        struct pollfd fds[2];
+        struct pollfd fds[3];
         memset(fds, 0, sizeof(fds));
         fds[0].fd = s.source_fd;
         fds[0].events = POLLIN;
         int poll_count = 1;
         int control_index = -1;
+        int sink_index = -1;
         if (s.control_fd >= 0) {
-            fds[1].fd = s.control_fd;
-            fds[1].events = POLLIN;
-            control_index = 1;
-            poll_count = 2;
+            fds[poll_count].fd = s.control_fd;
+            fds[poll_count].events = POLLIN;
+            control_index = poll_count++;
+        }
+        if (rumble_sink_active(&s.sink)) {
+            fds[poll_count].fd = s.sink.fd;
+            fds[poll_count].events = POLLIN;
+            sink_index = poll_count++;
         }
 
         int poll_result = poll(fds, (nfds_t)poll_count, timeout_ms);
@@ -1075,6 +1181,14 @@ int main(int argc, char **argv) {
             }
             fprintf(stderr, "Poll error from %s: %s\n", source_path, strerror(errno));
             break;
+        }
+
+        if (sink_index >= 0 && fds[sink_index].revents != 0) {
+            if (rumble_sink_handle(&s.sink) != 0) {
+                fprintf(stderr, "rumble: sink failed; rumble off\n");
+                rumble_stop(&s);
+                s.rumble_state = RUMBLE_OFF;
+            }
         }
 
         // Both holds may complete with or without a new event, so check them on every loop.
@@ -1219,6 +1333,8 @@ int main(int argc, char **argv) {
         }
     }
 
+    // Then rumble: the sink goes, and with it the reason the handheld's motor was silenced.
+    rumble_stop(&s);
     pad_out_close(&s.pad);
 
     if (ioctl(s.source_fd, EVIOCGRAB, 0) < 0) {
