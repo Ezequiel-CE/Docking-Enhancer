@@ -60,7 +60,7 @@ int pad_out_open(struct pad_out *o, int source_fd);
 /** Whether `o` is open for output. */
 int pad_out_ready(const struct pad_out *o);
 
-/** Upload `effect` under the device id `real_id` (-1 = new). Returns the device's id, or -1. */
+/** Upload `effect` under the device id `real_id` (-1 = new). Returns the device's id, or -1 with errno. */
 int pad_out_upload(struct pad_out *o, const struct ff_effect *effect, int real_id);
 /** Start (count > 0) or stop (count 0) an uploaded effect. Returns 0, or -1. */
 int pad_out_play(struct pad_out *o, int real_id, int count);

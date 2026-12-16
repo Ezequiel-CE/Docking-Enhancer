@@ -229,6 +229,7 @@ int pad_out_ready(const struct pad_out *o) {
 
 int pad_out_upload(struct pad_out *o, const struct ff_effect *effect, int real_id) {
     if (!pad_out_ready(o) || effect == NULL) {
+        errno = ENODEV;
         return -1;
     }
     struct ff_effect copy = *effect;
@@ -236,6 +237,7 @@ int pad_out_upload(struct pad_out *o, const struct ff_effect *effect, int real_i
     int result = o->upload(o, &copy);
     if (result != 0) {
         fprintf(stderr, "rumble: upload failed: %s\n", strerror(-result));
+        errno = -result;
         return -1;
     }
     return copy.id;

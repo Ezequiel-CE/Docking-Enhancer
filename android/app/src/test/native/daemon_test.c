@@ -20,6 +20,7 @@
 #include "../../main/native/mapping.c"
 #include "../../main/native/mouse.c"
 #include "../../main/native/pad_out.c"
+#include "../../main/native/rumble_sink.c"
 
 static int failures = 0;
 #define CHECK(cond)                                                              \
@@ -701,6 +702,123 @@ static void test_config_activation_buzz_default_on(void) {
     unlink(path);
 }
 
+// ---- rumble sink ------------------------------------------------------------------------------
+
+static void test_ff_map_roundtrip(void) {
+    struct ff_map m;
+    ff_map_init(&m);
+    CHECK(ff_map_get(&m, 0) == -1);
+    CHECK(ff_map_set(&m, 0, 5) == 0);
+    CHECK(ff_map_set(&m, 15, 2) == 0);
+    CHECK(ff_map_get(&m, 0) == 5);
+    CHECK(ff_map_get(&m, 15) == 2);
+    ff_map_clear(&m, 0);
+    CHECK(ff_map_get(&m, 0) == -1);
+    CHECK(ff_map_get(&m, 15) == 2);
+}
+
+static void test_ff_map_out_of_range(void) {
+    struct ff_map m;
+    ff_map_init(&m);
+    CHECK(ff_map_set(&m, 16, 1) == -1);
+    CHECK(ff_map_set(&m, -1, 1) == -1);
+    CHECK(ff_map_get(&m, 16) == -1);
+    CHECK(ff_map_get(&m, -1) == -1);
+    ff_map_clear(&m, 99);  // harmless
+    for (int i = 0; i < FF_MAP_SIZE; i++) CHECK(ff_map_get(&m, i) == -1);
+}
+
+static struct ff_effect rumble_effect(int id, unsigned short strong, unsigned short length) {
+    struct ff_effect e;
+    memset(&e, 0, sizeof(e));
+    e.type = FF_RUMBLE;
+    e.id = (short)id;
+    e.u.rumble.strong_magnitude = strong;
+    e.replay.length = length;
+    return e;
+}
+
+static void fake_sink(struct rumble_sink *sink, struct pad_out *pad) {
+    fake_pad(pad);
+    memset(sink, 0, sizeof(*sink));
+    sink->fd = -1;
+    ff_map_init(&sink->map);
+    sink->out = pad;
+}
+
+// A pad with every slot taken refuses the upload; the sink says so and remembers nothing.
+static void test_ff_map_full_rejects_upload(void) {
+    struct pad_out pad;
+    struct rumble_sink sink;
+    fake_sink(&sink, &pad);
+    for (int i = 0; i < FF_MAP_SIZE; i++) {
+        fake_next_id = i;
+        struct ff_effect e = rumble_effect(i, 100, 50);
+        CHECK(rumble_sink_upload(&sink, &e) == 0);
+    }
+    struct ff_map before = sink.map;
+    fake_upload_result = -ENOSPC;
+    struct ff_effect e = rumble_effect(3, 100, 50);
+    e.id = 3;
+    ff_map_clear(&sink.map, 3);
+    before = sink.map;
+    CHECK(rumble_sink_upload(&sink, &e) == -ENOSPC);
+    CHECK(memcmp(&before, &sink.map, sizeof(before)) == 0);
+
+    // An id the uinput side could never hand out (the 17th) is refused outright.
+    fake_upload_result = 0;
+    int uploads = fake_uploads;
+    struct ff_effect extra = rumble_effect(16, 100, 50);
+    CHECK(rumble_sink_upload(&sink, &extra) < 0);
+    CHECK(fake_uploads == uploads);
+    CHECK(memcmp(&before, &sink.map, sizeof(before)) == 0);
+
+    // Erasing an id we never mapped is an error and changes nothing.
+    CHECK(rumble_sink_erase(&sink, 3) < 0);
+    CHECK(rumble_sink_erase(&sink, 40) < 0);
+    CHECK(fake_erases == 0);
+    CHECK(memcmp(&before, &sink.map, sizeof(before)) == 0);
+}
+
+static void test_sink_upload_replicates(void) {
+    struct pad_out pad;
+    struct rumble_sink sink;
+    fake_sink(&sink, &pad);
+    struct ff_effect e = rumble_effect(0, 0x4000, 300);
+    e.u.rumble.weak_magnitude = 0x2000;
+    CHECK(rumble_sink_upload(&sink, &e) == 0);
+    CHECK(fake_uploads == 1);
+    CHECK(fake_uploaded.id == -1);  // new on the pad
+    CHECK(fake_uploaded.type == FF_RUMBLE);
+    CHECK(fake_uploaded.u.rumble.strong_magnitude == 0x4000);
+    CHECK(fake_uploaded.u.rumble.weak_magnitude == 0x2000);
+    CHECK(fake_uploaded.replay.length == 300);
+    CHECK(ff_map_get(&sink.map, 0) == 5);
+    CHECK(e.id == 0);  // the sink's own id is left as the kernel gave it
+
+    // Updating the same sink effect reuses the pad's id.
+    struct ff_effect again = rumble_effect(0, 0x1000, 100);
+    CHECK(rumble_sink_upload(&sink, &again) == 0);
+    CHECK(fake_uploaded.id == 5);
+}
+
+static void test_sink_play_stop_maps_ids(void) {
+    struct pad_out pad;
+    struct rumble_sink sink;
+    fake_sink(&sink, &pad);
+    struct ff_effect e = rumble_effect(0, 0x4000, 300);
+    CHECK(rumble_sink_upload(&sink, &e) == 0);
+    rumble_sink_play(&sink, 0, 1);
+    CHECK(fake_plays == 1 && fake_last_play_id == 5 && fake_last_count == 1);
+    rumble_sink_play(&sink, 0, 0);
+    CHECK(fake_plays == 2 && fake_last_play_id == 5 && fake_last_count == 0);
+    rumble_sink_play(&sink, 7, 1);  // never uploaded: nothing reaches the pad
+    CHECK(fake_plays == 2);
+    CHECK(rumble_sink_erase(&sink, 0) == 0);
+    CHECK(fake_erases == 1);
+    CHECK(ff_map_get(&sink.map, 0) == -1);
+}
+
 int main(void) {
     run_command = record_command;
     struct {
@@ -734,6 +852,11 @@ int main(void) {
         {"pad_out scan reads sysfs", test_pad_out_scan_reads_sysfs},
         {"pad_out rumble uploads and plays", test_pad_out_rumble_uploads_and_plays},
         {"config activation_buzz default on", test_config_activation_buzz_default_on},
+        {"ff map roundtrip", test_ff_map_roundtrip},
+        {"ff map out of range", test_ff_map_out_of_range},
+        {"ff map full rejects upload", test_ff_map_full_rejects_upload},
+        {"sink upload replicates", test_sink_upload_replicates},
+        {"sink play/stop maps ids", test_sink_play_stop_maps_ids},
     };
     size_t count = sizeof(tests) / sizeof(tests[0]);
     for (size_t i = 0; i < count; i++) {
