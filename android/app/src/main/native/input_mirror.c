@@ -20,6 +20,7 @@
 #include "pad_out.h"
 #include "rumble_sink.h"
 #include "vibrate_setting.h"
+#include "xinput_usb.h"
 
 static volatile sig_atomic_t keep_running = 1;
 static const long long COMBO_HOLD_KILL_APP_MS = 3000;
@@ -402,6 +403,9 @@ struct mirror_state {
     enum rumble_state rumble_state;
     struct rumble_sink sink;
     const char *rumble_state_path;
+
+    // Where a claimed USB pad is recorded while the daemon holds it (see xinput_usb.h).
+    const char *usb_state_path;
 };
 
 // A state with nothing open and every option at its default.
@@ -885,21 +889,24 @@ static int forward_event(struct mirror_state *s, const struct input_event *ev) {
 }
 
 // Put back what a crashed session left behind: hidden nodes first (a pad missing from every game is
-// the worse loss), then the vibration setting. Either file may be absent.
-static int heal(const char *hidden_state_path, const char *rumble_state_path) {
+// the worse loss), then a USB pad it took from its kernel driver, then the vibration setting. Any of
+// the files may be absent.
+static int heal(const char *hidden_state_path, const char *rumble_state_path, const char *usb_state_path) {
     restore_from_state_file(hidden_state_path);
+    usb_heal_from_state(usb_state_path);
     return vibrate_setting_restore(rumble_state_path) == 0 ? 0 : -1;
 }
 
 int main(int argc, char **argv) {
     // Heal mode (no mirroring): restore nodes a crashed session left hidden and the vibration
     // setting it changed, then exit. Invoked as
-    // `input_mirror --heal [--hidden-state-file PATH] [--rumble-state-file PATH]`. Detected up front
+    // `input_mirror --heal [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH]`. Detected up front
     // so the source/target positional args aren't required.
     {
         int healing = 0;
         const char *state = NULL;
         const char *rumble_state = NULL;
+        const char *usb_state = NULL;
         for (int i = 1; i < argc; i++) {
             if (strcmp(argv[i], "--heal") == 0) {
                 healing = 1;
@@ -907,6 +914,8 @@ int main(int argc, char **argv) {
                 state = argv[++i];
             } else if (strcmp(argv[i], "--rumble-state-file") == 0 && i + 1 < argc) {
                 rumble_state = argv[++i];
+            } else if (strcmp(argv[i], "--usb-state-file") == 0 && i + 1 < argc) {
+                usb_state = argv[++i];
             }
         }
         if (healing) {
@@ -916,13 +925,13 @@ int main(int argc, char **argv) {
             signal(SIGTERM, SIG_IGN);
             signal(SIGINT, SIG_IGN);
             signal(SIGHUP, SIG_IGN);
-            heal(state, rumble_state);
+            heal(state, rumble_state, usb_state);
             return EXIT_SUCCESS;
         }
     }
 
     if (argc < 3) {
-        fprintf(stderr, "Usage: %s /dev/input/eventSOURCE /dev/input/eventTARGET [--home-as-back] [--combo-hold-kill-app] [--virtual-mouse] [--nintendo-layout] [--hide-node PATH]... [--hidden-state-file PATH] [--rumble-state-file PATH] [--config-file PATH] [--control-fifo PATH] [--capture-file PATH] [--pid-file PATH] [--heartbeat-file PATH]\n       %s --heal [--hidden-state-file PATH] [--rumble-state-file PATH]\n", argv[0], argv[0]);
+        fprintf(stderr, "Usage: %s /dev/input/eventSOURCE /dev/input/eventTARGET [--home-as-back] [--combo-hold-kill-app] [--virtual-mouse] [--nintendo-layout] [--hide-node PATH]... [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH] [--config-file PATH] [--control-fifo PATH] [--capture-file PATH] [--pid-file PATH] [--heartbeat-file PATH]\n       %s --heal [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH]\n", argv[0], argv[0]);
         return EXIT_FAILURE;
     }
 
@@ -932,6 +941,7 @@ int main(int argc, char **argv) {
     const char *heartbeat_file_path = NULL;
     const char *hidden_state_path = NULL;
     const char *rumble_state_path = NULL;
+    const char *usb_state_path = NULL;
     const char *config_path = NULL;
     const char *control_fifo_path = NULL;
     const char *capture_file_path = NULL;
@@ -955,6 +965,11 @@ int main(int argc, char **argv) {
 
         if (strcmp(argv[index], "--rumble-state-file") == 0 && index + 1 < argc) {
             rumble_state_path = argv[++index];
+            continue;
+        }
+
+        if (strcmp(argv[index], "--usb-state-file") == 0 && index + 1 < argc) {
+            usb_state_path = argv[++index];
             continue;
         }
 
@@ -1021,6 +1036,7 @@ int main(int argc, char **argv) {
     init_state(&s);
     s.heartbeat_file_path = heartbeat_file_path;
     s.rumble_state_path = rumble_state_path;
+    s.usb_state_path = usb_state_path;
     s.home_as_back = home_as_back;
     s.combo_hold_kill_app = combo_hold_kill_app;
     s.virtual_mouse = virtual_mouse;

@@ -22,6 +22,7 @@
 #include "../../main/native/pad_out.c"
 #include "../../main/native/rumble_sink.c"
 #include "../../main/native/vibrate_setting.c"
+#include "../../main/native/xinput_usb.c"
 
 static int failures = 0;
 #define CHECK(cond)                                                              \
@@ -901,7 +902,7 @@ static void test_heal_restores_vibrate_setting_alone(void) {
     temp_path(state, sizeof(state), "rumble_heal");
     write_text(state, "null\n");
     fake_settings("1");
-    CHECK(heal(NULL, state) == 0);
+    CHECK(heal(NULL, state, NULL) == 0);
     CHECK(shell_count == 1);
     CHECK(strcmp(shell_log[0], "settings delete system vibrate_input_devices") == 0);
     CHECK(access(state, F_OK) != 0);
@@ -971,6 +972,117 @@ static void test_config_rumble_off_destroys_sink(void) {
     CHECK(access(state, F_OK) != 0);
 }
 
+// ---- XInput over usbfs ------------------------------------------------------------------------
+
+static void test_xinput_class_match(void) {
+    CHECK(xinput_iface_matches(0xff, 0x5d, 0x01) == 1);
+    CHECK(xinput_iface_matches(0xff, 0x5d, 0x03) == 0);  // the 360's headset/security interface
+    CHECK(xinput_iface_matches(0xff, 0x47, 0xd0) == 0);  // Xbox One: a different protocol
+    CHECK(xinput_iface_matches(0x03, 0x00, 0x00) == 0);  // HID
+}
+
+static void test_xinput_table_has_8bitdo_2c(void) {
+    const struct xinput_id *id = xinput_lookup(0x2dc8, 0x310a);
+    CHECK(id != NULL);
+    if (id != NULL) CHECK(strstr(id->name, "8BitDo Ultimate 2C") != NULL);
+    CHECK(xinput_lookup(0x045e, 0x028e) != NULL);
+    CHECK(xinput_lookup(0x054c, 0x09cc) == NULL);
+}
+
+static void make_dir(const char *root, const char *rel) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", root, rel);
+    mkdir(path, 0755);
+}
+static void put(const char *root, const char *rel, const char *text) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", root, rel);
+    write_text(path, text);
+}
+
+static void test_xinput_scan_parses_sysfs(void) {
+    char root[] = "/tmp/xinput_sysfsXXXXXX";
+    CHECK(mkdtemp(root) != NULL);
+    make_dir(root, "bus");
+    make_dir(root, "bus/usb");
+    make_dir(root, "bus/usb/devices");
+    make_dir(root, "bus/usb/drivers");
+    make_dir(root, "bus/usb/drivers/xpad");
+    // The knock-off 360 dongle, held by xpad.
+    make_dir(root, "bus/usb/devices/1-1.2.1");
+    put(root, "bus/usb/devices/1-1.2.1/busnum", "1\n");
+    put(root, "bus/usb/devices/1-1.2.1/devnum", "7\n");
+    put(root, "bus/usb/devices/1-1.2.1/idVendor", "045e\n");
+    put(root, "bus/usb/devices/1-1.2.1/idProduct", "028e\n");
+    put(root, "bus/usb/devices/1-1.2.1/product", "Controller\n");
+    make_dir(root, "bus/usb/devices/1-1.2.1:1.0");
+    put(root, "bus/usb/devices/1-1.2.1:1.0/bInterfaceClass", "ff\n");
+    put(root, "bus/usb/devices/1-1.2.1:1.0/bInterfaceSubClass", "5d\n");
+    put(root, "bus/usb/devices/1-1.2.1:1.0/bInterfaceProtocol", "01\n");
+    put(root, "bus/usb/devices/1-1.2.1:1.0/bInterfaceNumber", "00\n");
+    make_dir(root, "bus/usb/devices/1-1.2.1:1.0/ep_81");
+    put(root, "bus/usb/devices/1-1.2.1:1.0/ep_81/bEndpointAddress", "81\n");
+    put(root, "bus/usb/devices/1-1.2.1:1.0/ep_81/bmAttributes", "03\n");
+    put(root, "bus/usb/devices/1-1.2.1:1.0/ep_81/wMaxPacketSize", "0020\n");
+    make_dir(root, "bus/usb/devices/1-1.2.1:1.0/ep_02");
+    put(root, "bus/usb/devices/1-1.2.1:1.0/ep_02/bEndpointAddress", "02\n");
+    put(root, "bus/usb/devices/1-1.2.1:1.0/ep_02/bmAttributes", "03\n");
+    put(root, "bus/usb/devices/1-1.2.1:1.0/ep_02/wMaxPacketSize", "0020\n");
+    char link[512], target[512];
+    snprintf(link, sizeof(link), "%s/bus/usb/devices/1-1.2.1:1.0/driver", root);
+    snprintf(target, sizeof(target), "%s/bus/usb/drivers/xpad", root);
+    CHECK(symlink(target, link) == 0);
+    // Its headset interface: vendor class too, but not the pad.
+    make_dir(root, "bus/usb/devices/1-1.2.1:1.1");
+    put(root, "bus/usb/devices/1-1.2.1:1.1/bInterfaceClass", "ff\n");
+    put(root, "bus/usb/devices/1-1.2.1:1.1/bInterfaceSubClass", "5d\n");
+    put(root, "bus/usb/devices/1-1.2.1:1.1/bInterfaceProtocol", "03\n");
+    put(root, "bus/usb/devices/1-1.2.1:1.1/bInterfaceNumber", "01\n");
+    // A HID pad elsewhere.
+    make_dir(root, "bus/usb/devices/1-1.3");
+    make_dir(root, "bus/usb/devices/1-1.3:1.0");
+    put(root, "bus/usb/devices/1-1.3:1.0/bInterfaceClass", "03\n");
+    put(root, "bus/usb/devices/1-1.3:1.0/bInterfaceSubClass", "00\n");
+    put(root, "bus/usb/devices/1-1.3:1.0/bInterfaceProtocol", "00\n");
+    put(root, "bus/usb/devices/1-1.3:1.0/bInterfaceNumber", "00\n");
+
+    struct xinput_usb_dev found[4];
+    int count = xinput_usb_scan(root, found, 4);
+    CHECK(count == 1);
+    if (count == 1) {
+        CHECK(found[0].bus == 1);
+        CHECK(found[0].dev == 7);
+        CHECK(found[0].iface == 0);
+        CHECK(found[0].ep_in == 0x81);
+        CHECK(found[0].ep_out == 0x02);
+        CHECK(found[0].ep_in_size == 32);
+        CHECK(found[0].driver_bound == 1);
+        CHECK(found[0].vendor == 0x045e && found[0].product == 0x028e);
+        CHECK(strcmp(found[0].port, "1-1.2.1") == 0);
+        CHECK(strcmp(found[0].name, "Microsoft X-Box 360 pad") == 0);
+    }
+}
+
+static void test_usb_state_roundtrip(void) {
+    char path[64];
+    temp_path(path, sizeof(path), "usb_state");
+    struct xinput_usb_dev d;
+    memset(&d, 0, sizeof(d));
+    d.bus = 1;
+    d.dev = 12;
+    d.iface = 0;
+    CHECK(usb_state_write(path, &d) == 0);
+    int bus = -1, dev = -1, iface = -1;
+    CHECK(usb_state_read(path, &bus, &dev, &iface) == 0);
+    CHECK(bus == 1 && dev == 12 && iface == 0);
+    write_text(path, "1 12\n");
+    CHECK(usb_state_read(path, &bus, &dev, &iface) != 0);
+    write_text(path, "1 999 0\n");
+    CHECK(usb_state_read(path, &bus, &dev, &iface) != 0);  // no such usbfs node name
+    unlink(path);
+    CHECK(usb_state_read(path, &bus, &dev, &iface) != 0);
+}
+
 int main(void) {
     run_command = record_command;
     struct {
@@ -1016,6 +1128,10 @@ int main(void) {
         {"heal restores vibrate setting alone", test_heal_restores_vibrate_setting_alone},
         {"heartbeat reports rumble", test_heartbeat_reports_rumble},
         {"config rumble off destroys sink", test_config_rumble_off_destroys_sink},
+        {"xinput class match", test_xinput_class_match},
+        {"xinput table has 8bitdo 2c", test_xinput_table_has_8bitdo_2c},
+        {"xinput scan parses sysfs", test_xinput_scan_parses_sysfs},
+        {"usb state roundtrip", test_usb_state_roundtrip},
     };
     size_t count = sizeof(tests) / sizeof(tests[0]);
     for (size_t i = 0; i < count; i++) {
