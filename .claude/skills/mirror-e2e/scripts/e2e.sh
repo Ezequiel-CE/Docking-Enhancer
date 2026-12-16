@@ -921,6 +921,130 @@ fi
 stop_mirror
 rm -f $MONLOG $TMP/t19.out
 
+# --- T20: game rumble ----------------------------------------------------------------------------
+
+echo ""
+echo "=== T20: la vibracion del juego va al pad externo ==="
+
+# A source that can rumble. Hidden while mirrored, like the real pad: a node Android can still see
+# would also get the system's vibrations directly, and the log would mix its effects with ours.
+FFFIFO=$TMP/ff.fifo
+FFLOG=$TMP/ff.log
+RSTATE=$TMP/rumble.state
+RCFG=$TMP/rumble.json
+RFIFO=$TMP/rumble.ctl
+mkfifo $FFFIFO $RFIFO
+$VPAD --name "E2E Rumble Pad" --vendor 0x2020 --product 0x0113 --ff --ff-log $FFLOG --path-file $TMP/ff.path < $FFFIFO &
+exec 5> $FFFIFO
+wait_for_file $TMP/ff.path
+FFSRC=$(cat $TMP/ff.path)
+
+ORIG_VIB=$(settings get system vibrate_input_devices)
+settings put system vibrate_input_devices 0
+vib() { settings get system vibrate_input_devices; }
+rumble_line() { sed -n 's/^rumble //p' $HEART 2>/dev/null; }
+sink_listed() { grep -q 'Name="Docking Enhancer Rumble"' /proc/bus/input/devices; }
+rumble_config() {
+    printf '{ "generation": %s, "rumble": %s, "activation_buzz": %s }\n' "$1" "$2" "$3" > $RCFG.tmp
+    mv $RCFG.tmp $RCFG
+}
+start_rumble() {
+    : > $FFLOG
+    start_mirror "$FFSRC" "$DST" --hide-node "$FFSRC" --hidden-state-file $STATE --config-file $RCFG \
+        --control-fifo $RFIFO --rumble-state-file $RSTATE --heartbeat-file $HEART
+    sleep 2
+}
+
+rumble_config 1 true true
+start_rumble
+PID_BEFORE=$(mirror_pid)
+if [ -z "$PID_BEFORE" ]; then
+    bad "el daemon arranco con un pad que vibra"
+else
+    if grep -q '^upload [0-9]* 32768 32768 150$' $FFLOG && grep -q '^play [0-9]* 1$' $FFLOG; then
+        ok "zumbido de activacion de 150 ms en el pad"
+    else
+        bad "no llego el zumbido de activacion [$(tr '\n' ';' < $FFLOG)]"
+    fi
+    if [ "$(rumble_line)" = "ok" ]; then ok "heartbeat: rumble ok"; else bad "heartbeat dice rumble [$(rumble_line)]"; fi
+    if [ "$(vib)" = "1" ]; then ok "vibrate_input_devices queda en 1"; else bad "vibrate_input_devices es [$(vib)]"; fi
+    expect_contains $RSTATE "^0$" "guarda el valor anterior (0) antes de cambiarlo"
+
+    CLASSES=$(dumpsys input | grep -A1 ': Docking Enhancer Rumble$' | sed -n 's/.*Classes: //p' | head -n 1)
+    case "$CLASSES" in
+        *VIBRATOR*GAMEPAD*|*GAMEPAD*) bad "Android ve el sink como gamepad [$CLASSES]" ;;
+        *VIBRATOR*) ok "Android ve el sink como vibrador y no como gamepad [$CLASSES]" ;;
+        *) bad "el sink no aparece en dumpsys input [$CLASSES]" ;;
+    esac
+
+    : > $FFLOG
+    cmd vibrator_manager synced -f oneshot 300 >/dev/null 2>&1
+    sleep 1
+    if grep -q '^upload [0-9]* [0-9]* [0-9]* 300$' $FFLOG && grep -q '^play [0-9]* 1$' $FFLOG; then
+        ok "una vibracion del sistema de 300 ms llega al pad"
+    else
+        bad "la vibracion no llego al pad [$(tr '\n' ';' < $FFLOG)]"
+    fi
+
+    rumble_config 2 false true
+    timeout 2 sh -c "echo reload > $RFIFO"
+    sleep 1.5
+    if sink_listed; then bad "rumble off en vivo no saco el sink"; else ok "rumble off en vivo saca el sink"; fi
+    if [ "$(vib)" = "0" ]; then ok "y devuelve el ajuste a 0"; else bad "el ajuste quedo en [$(vib)]"; fi
+    if [ "$(rumble_line)" = "off" ]; then ok "heartbeat: rumble off"; else bad "heartbeat dice rumble [$(rumble_line)]"; fi
+    if [ "$(mirror_pid)" = "$PID_BEFORE" ]; then ok "sin reiniciar el daemon"; else bad "el daemon se reinicio"; fi
+
+    rumble_config 3 true true
+    timeout 2 sh -c "echo reload > $RFIFO"
+    sleep 1.5
+    if sink_listed && [ "$(vib)" = "1" ]; then ok "rumble on en vivo lo vuelve a poner"; else bad "rumble on en vivo no volvio [$(vib)]"; fi
+
+    su -c "kill -TERM $(mirror_pid)" 2>/dev/null
+    wait_for_gone /proc/$PID_BEFORE 30
+    if [ "$(vib)" = "0" ]; then ok "parada limpia: el ajuste vuelve a 0 exacto"; else bad "parada limpia dejo [$(vib)]"; fi
+    expect_missing $RSTATE "parada limpia: borra el registro"
+    if sink_listed; then bad "el sink sobrevivio al daemon"; else ok "el sink se va con el daemon"; fi
+fi
+stop_mirror
+
+# Hard kill: the setting stays at 1 until --heal, which needs nothing hidden to run.
+settings delete system vibrate_input_devices
+rumble_config 4 true false
+start_rumble
+if [ -z "$(mirror_pid)" ]; then
+    bad "el daemon arranco para el test de heal del ajuste"
+else
+    if grep -q '^upload' $FFLOG; then bad "activation_buzz false igual zumbo"; else ok "activation_buzz false: sin zumbido"; fi
+    su -c "kill -KILL $(mirror_pid)" 2>/dev/null
+    sleep 0.5
+    if [ "$(vib)" = "1" ]; then ok "SIGKILL deja el ajuste en 1"; else bad "tras SIGKILL el ajuste es [$(vib)]"; fi
+    expect_exists $RSTATE "y el registro para sanarlo"
+    su -c "$MIRROR --heal --hidden-state-file $STATE" 2>/dev/null
+    su -c "$MIRROR --heal --rumble-state-file $RSTATE" 2>/dev/null
+    sleep 0.3
+    if [ "$(vib)" = "null" ]; then ok "--heal lo borra (antes no existia)"; else bad "--heal dejo [$(vib)]"; fi
+    expect_missing $RSTATE "--heal limpia el registro del ajuste"
+fi
+stop_mirror
+
+# A pad that cannot rumble: the mirror still runs, says so, and leaves the setting alone.
+settings put system vibrate_input_devices 0
+start_mirror "$SRC" "$DST" --config-file $RCFG --rumble-state-file $RSTATE --heartbeat-file $HEART
+sleep 1.5
+if [ -z "$(mirror_pid)" ]; then
+    bad "el mirror arranca con un pad sin FF"
+else
+    ok "el mirror arranca con un pad sin FF"
+    if [ "$(rumble_line)" = "no_ff" ]; then ok "heartbeat: rumble no_ff"; else bad "heartbeat dice rumble [$(rumble_line)]"; fi
+    if [ "$(vib)" = "0" ]; then ok "sin FF no toca el ajuste"; else bad "sin FF el ajuste quedo en [$(vib)]"; fi
+    expect_missing $RSTATE "sin FF no deja registro"
+fi
+stop_mirror
+
+exec 5>&-
+if [ "$ORIG_VIB" = "null" ]; then settings delete system vibrate_input_devices; else settings put system vibrate_input_devices "$ORIG_VIB"; fi
+rm -f $FFFIFO $FFLOG $RSTATE $RCFG $RFIFO
+
 # --- teardown ------------------------------------------------------------------------------------
 
 echo ""

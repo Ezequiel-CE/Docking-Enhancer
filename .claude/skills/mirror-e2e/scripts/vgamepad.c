@@ -10,7 +10,7 @@
  *
  * Usage:
  *   vgamepad --path-file PATH [--name NAME] [--vendor HEX] [--product HEX] [--plain]
- *            [--abs-range MIN:MAX] [--layout kernel|hid]
+ *            [--abs-range MIN:MAX] [--layout kernel|hid] [--ff --ff-log PATH]
  *
  * Creates the device, writes its /dev/input/eventN path to --path-file (so a test can wait for the
  * file rather than guess a delay), then executes one command per line of stdin:
@@ -31,6 +31,10 @@
  * built-in pad uses: right stick on Z/RZ, triggers on BRAKE/GAS. A target in one and a source in the
  * other is how the suite proves the daemon bridges them.
  *
+ * --ff declares FF_RUMBLE (16 effect slots) and answers the uinput force-feedback protocol, appending
+ * one line per request to --ff-log: `upload <id> <strong> <weak> <length_ms>`, `play <id> <value>`,
+ * `erase <id>`. That is what lets the suite see the rumble the daemon replays onto a pad.
+ *
  * The default vendor is the Odin quirk id (0x2020) because that is what the mirror's hide path
  * requires: hide_node refuses to unlink anything else. Pass --vendor to test that refusal.
  */
@@ -43,6 +47,8 @@
 #include <string.h>
 #include <sys/ioctl.h>
 #include <sys/poll.h>
+#include <sys/prctl.h>
+#include <signal.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -104,12 +110,14 @@ static int resolve_event_path(int fd, char *out, size_t out_len) {
     return found;
 }
 
+static int ff_enabled = 0;
+
 static int create_device(const char *name, int vendor, int product, int plain, int abs_min, int abs_max,
                          int hid_layout) {
     const int *AXES = hid_layout ? HID_AXES : KERNEL_AXES;
     const size_t axis_count = hid_layout ? sizeof(HID_AXES) / sizeof(HID_AXES[0])
                                          : sizeof(KERNEL_AXES) / sizeof(KERNEL_AXES[0]);
-    int fd = open("/dev/uinput", O_WRONLY | O_NONBLOCK);
+    int fd = open("/dev/uinput", O_RDWR | O_NONBLOCK);
     if (fd < 0) {
         perror("vgamepad: open /dev/uinput");
         return -1;
@@ -169,8 +177,15 @@ static int create_device(const char *name, int vendor, int product, int plain, i
         }
     }
 
+    if (ff_enabled && (ioctl(fd, UI_SET_EVBIT, EV_FF) < 0 || ioctl(fd, UI_SET_FFBIT, FF_RUMBLE) < 0)) {
+        perror("vgamepad: UI_SET_FFBIT");
+        close(fd);
+        return -1;
+    }
+
     struct uinput_setup setup;
     memset(&setup, 0, sizeof(setup));
+    setup.ff_effects_max = ff_enabled ? 16 : 0;
     setup.id.bustype = BUS_USB;
     setup.id.vendor = (unsigned short)vendor;
     setup.id.product = (unsigned short)product;
@@ -297,6 +312,58 @@ static void run_burst(int fd, int frames) {
     }
 }
 
+// Answer the uinput FF protocol and log every request. Runs in a child of its own, so the parent's
+// blocking stdin loop stays as it was; it dies with the parent.
+static void serve_ff(int fd, const char *log_path) {
+    pid_t pid = fork();
+    if (pid != 0) {
+        return;
+    }
+    prctl(PR_SET_PDEATHSIG, SIGTERM);
+    for (;;) {
+        struct pollfd p = { .fd = fd, .events = POLLIN, .revents = 0 };
+        if (poll(&p, 1, -1) < 0) {
+            continue;
+        }
+        if (p.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+            _exit(0);
+        }
+        struct input_event ev;
+        while (read(fd, &ev, sizeof(ev)) == (ssize_t)sizeof(ev)) {
+            FILE *log = log_path != NULL ? fopen(log_path, "a") : NULL;
+            if (ev.type == EV_UINPUT && ev.code == UI_FF_UPLOAD) {
+                struct uinput_ff_upload up;
+                memset(&up, 0, sizeof(up));
+                up.request_id = (unsigned)ev.value;
+                if (ioctl(fd, UI_BEGIN_FF_UPLOAD, &up) == 0) {
+                    if (log != NULL) {
+                        fprintf(log, "upload %d %u %u %u\n", up.effect.id, up.effect.u.rumble.strong_magnitude,
+                                up.effect.u.rumble.weak_magnitude, up.effect.replay.length);
+                    }
+                    up.retval = 0;
+                    ioctl(fd, UI_END_FF_UPLOAD, &up);
+                }
+            } else if (ev.type == EV_UINPUT && ev.code == UI_FF_ERASE) {
+                struct uinput_ff_erase er;
+                memset(&er, 0, sizeof(er));
+                er.request_id = (unsigned)ev.value;
+                if (ioctl(fd, UI_BEGIN_FF_ERASE, &er) == 0) {
+                    if (log != NULL) {
+                        fprintf(log, "erase %u\n", er.effect_id);
+                    }
+                    er.retval = 0;
+                    ioctl(fd, UI_END_FF_ERASE, &er);
+                }
+            } else if (ev.type == EV_FF && log != NULL) {
+                fprintf(log, "play %d %d\n", ev.code, ev.value);
+            }
+            if (log != NULL) {
+                fclose(log);
+            }
+        }
+    }
+}
+
 int main(int argc, char **argv) {
     const char *name = "E2E Virtual Pad";
     const char *path_file = NULL;
@@ -306,10 +373,15 @@ int main(int argc, char **argv) {
     int abs_min = -32768;
     int abs_max = 32767;
     int hid_layout = 0;
+    const char *ff_log = NULL;
 
     for (int i = 1; i < argc; i++) {
         if (strcmp(argv[i], "--plain") == 0) {
             plain = 1;
+        } else if (strcmp(argv[i], "--ff") == 0) {
+            ff_enabled = 1;
+        } else if (strcmp(argv[i], "--ff-log") == 0 && i + 1 < argc) {
+            ff_log = argv[++i];
         } else if (strcmp(argv[i], "--name") == 0 && i + 1 < argc) {
             name = argv[++i];
         } else if (strcmp(argv[i], "--path-file") == 0 && i + 1 < argc) {
@@ -340,6 +412,10 @@ int main(int argc, char **argv) {
     int fd = create_device(name, vendor, product, plain, abs_min, abs_max, hid_layout);
     if (fd < 0) {
         return 1;
+    }
+
+    if (ff_enabled) {
+        serve_ff(fd, ff_log);
     }
 
     char event_path[128];

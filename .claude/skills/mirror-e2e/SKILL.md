@@ -20,6 +20,10 @@ proof, not inspection.
 - The Odin connected over adb, **unlocked and awake**.
 - The app installed (the suite copies and tests *its* daemon binary, not a fresh build, so what runs
   is what ships).
+  The app extracts that binary only when a mirror starts, so right after installing a build with a
+  new daemon the copy in its files dir is still the old one. Start a mirror once, or stage it by
+  hand: `adb push android/app/src/main/assets/input_mirror/input_mirror /data/local/tmp/im_new` then
+  `adb shell su -c "'cat /data/local/tmp/im_new > /data/data/com.odininputmirror/files/bin/input_mirror'"`.
 - `ANDROID_NDK_HOME`, or an NDK under `%LOCALAPPDATA%\Android\Sdk\ndk` (the build script finds it).
 
 No physical external controller is needed. That is the point of the harness.
@@ -61,6 +65,7 @@ path.
 | T17 axis rescale | A pad read from its raw HID node (0..255 axes) reaching the target unscaled: buttons work, sticks and triggers look dead. |
 | T18 layout bridge | An xpad or DualShock read from its own node (right stick on RX/RY, triggers on Z/RZ) reaching a HID-layout pad code for code: right stick dead, triggers driving the right stick. |
 | T19 monitor | The live test view showing nothing, or the mirror going dead while it is open: `monitor on` must echo what reaches the target AND keep forwarding, and `monitor off` must stop the echo. |
+| T20 game rumble | Game vibration not reaching the external pad, the handheld still vibrating (setting not switched), the sink classed as a gamepad, the user's `vibrate_input_devices` not given back exactly (clean stop, live toggle off, or `--heal` after SIGKILL), or a pad without force feedback stopping the mirror. Also the 150 ms activation buzz and its `activation_buzz` switch. |
 
 ## Measuring what the mirror costs
 
