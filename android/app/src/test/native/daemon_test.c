@@ -19,6 +19,7 @@
 #include "../../main/native/hide_nodes.c"
 #include "../../main/native/mapping.c"
 #include "../../main/native/mouse.c"
+#include "../../main/native/pad_out.c"
 
 static int failures = 0;
 #define CHECK(cond)                                                              \
@@ -501,6 +502,205 @@ static void a_home_press_the_target_saw_is_released_there(void) {
     CHECK(commands_run == 0);
 }
 
+
+// ---- pad output -------------------------------------------------------------------------------
+
+static struct pad_candidate candidate(const char *dir, const char *name, const char *uniq, unsigned vendor,
+                                      int ff, unsigned minor_number) {
+    struct pad_candidate c;
+    memset(&c, 0, sizeof(c));
+    snprintf(c.event_dir, sizeof(c.event_dir), "%s", dir);
+    snprintf(c.name, sizeof(c.name), "%s", name);
+    snprintf(c.uniq, sizeof(c.uniq), "%s", uniq);
+    c.vendor = vendor;
+    c.has_ff_rumble = ff;
+    c.rdev = makedev(13, minor_number);
+    return c;
+}
+
+static void test_pick_ff_node_source_has_ff(void) {
+    struct pad_candidate all[2] = {
+        candidate("/sys/class/input/event5", "Odin Controller", "", 0x2020, 0, 69),
+        candidate("/sys/class/input/event7", "Wireless Controller", "aa:bb", 0x054c, 1, 71),
+    };
+    CHECK(pad_out_pick(&all[1], all, 2) == 1);
+}
+
+// The firmware twin is what the mirror reads; the real pad, still in sysfs with its node deleted,
+// is the one that can rumble.
+static void test_pick_ff_node_prefers_real_pad(void) {
+    struct pad_candidate all[3] = {
+        candidate("/sys/class/input/event5", "Odin Controller", "", 0x2020, 0, 69),
+        candidate("/sys/class/input/event8", "Wireless Controller", "aa:bb", 0x054c, 1, 72),
+        candidate("/sys/class/input/event9", "Wireless Controller", "aa:bb", 0x2020, 0, 73),
+    };
+    CHECK(pad_out_pick(&all[2], all, 3) == 1);
+}
+
+static void test_pick_ff_node_by_name_without_uniq(void) {
+    struct pad_candidate all[3] = {
+        candidate("/sys/class/input/event8", "Wireless Controller", "", 0x054c, 1, 72),
+        candidate("/sys/class/input/event9", "Wireless Controller", "", 0x2020, 0, 73),
+        candidate("/sys/class/input/event4", "Some Other Pad", "", 0x045e, 1, 68),
+    };
+    CHECK(pad_out_pick(&all[1], all, 3) == 0);
+}
+
+// Two pads of the same model and no uniq to tell them apart: better no rumble than the wrong pad.
+static void test_pick_ff_node_ambiguous_returns_none(void) {
+    struct pad_candidate all[3] = {
+        candidate("/sys/class/input/event8", "Wireless Controller", "", 0x054c, 1, 72),
+        candidate("/sys/class/input/event10", "Wireless Controller", "", 0x054c, 1, 74),
+        candidate("/sys/class/input/event9", "Wireless Controller", "", 0x2020, 0, 73),
+    };
+    CHECK(pad_out_pick(&all[2], all, 3) == -1);
+
+    // Same with a uniq shared by two FF candidates.
+    struct pad_candidate twins[3] = {
+        candidate("/sys/class/input/event8", "Pad", "aa:bb", 0x054c, 1, 72),
+        candidate("/sys/class/input/event10", "Pad", "aa:bb", 0x054c, 1, 74),
+        candidate("/sys/class/input/event9", "Pad", "aa:bb", 0x2020, 0, 73),
+    };
+    CHECK(pad_out_pick(&twins[2], twins, 3) == -1);
+}
+
+static void test_pick_ff_node_none(void) {
+    struct pad_candidate all[2] = {
+        candidate("/sys/class/input/event8", "Wireless Controller", "aa:bb", 0x054c, 0, 72),
+        candidate("/sys/class/input/event9", "Wireless Controller", "aa:bb", 0x2020, 0, 73),
+    };
+    CHECK(pad_out_pick(&all[1], all, 2) == -1);
+    CHECK(pad_out_pick(&all[1], all, 0) == -1);
+}
+
+// A fake sysfs tree: the bitmap parse and the dev number are what matter.
+static void write_text(const char *path, const char *text) {
+    FILE *f = fopen(path, "w");
+    if (f == NULL) {
+        perror(path);
+        exit(2);
+    }
+    fputs(text, f);
+    fclose(f);
+}
+
+static void test_pad_out_scan_reads_sysfs(void) {
+    char root[] = "/tmp/pad_out_scanXXXXXX";
+    CHECK(mkdtemp(root) != NULL);
+    char path[512];
+    const char *events[] = {"event3", "event7"};
+    const char *names[] = {"Odin Controller\n", "Wireless Controller\n"};
+    const char *uniqs[] = {"\n", "aa:bb\n"};
+    const char *vendors[] = {"2020\n", "054c\n"};
+    const char *ffs[] = {"0\n", "107030000 0\n"};
+    const char *devs[] = {"13:67\n", "13:71\n"};
+    for (int i = 0; i < 2; i++) {
+        snprintf(path, sizeof(path), "%s/%s", root, events[i]); mkdir(path, 0755);
+        snprintf(path, sizeof(path), "%s/%s/device", root, events[i]); mkdir(path, 0755);
+        snprintf(path, sizeof(path), "%s/%s/device/id", root, events[i]); mkdir(path, 0755);
+        snprintf(path, sizeof(path), "%s/%s/device/capabilities", root, events[i]); mkdir(path, 0755);
+        snprintf(path, sizeof(path), "%s/%s/device/name", root, events[i]); write_text(path, names[i]);
+        snprintf(path, sizeof(path), "%s/%s/device/uniq", root, events[i]); write_text(path, uniqs[i]);
+        snprintf(path, sizeof(path), "%s/%s/device/id/vendor", root, events[i]); write_text(path, vendors[i]);
+        snprintf(path, sizeof(path), "%s/%s/device/capabilities/ff", root, events[i]); write_text(path, ffs[i]);
+        snprintf(path, sizeof(path), "%s/%s/dev", root, events[i]); write_text(path, devs[i]);
+    }
+    snprintf(path, sizeof(path), "%s/mouse0", root); mkdir(path, 0755);  // not an event dir
+
+    struct pad_candidate found[8];
+    int count = pad_out_scan_root(root, found, 8);
+    CHECK(count == 2);
+    int pad = -1;
+    for (int i = 0; i < count; i++) {
+        if (found[i].vendor == 0x054c) pad = i;
+    }
+    CHECK(pad >= 0);
+    if (pad >= 0) {
+        CHECK(found[pad].has_ff_rumble == 1);
+        CHECK(strcmp(found[pad].name, "Wireless Controller") == 0);
+        CHECK(strcmp(found[pad].uniq, "aa:bb") == 0);
+        CHECK(found[pad].rdev == makedev(13, 71));
+        CHECK(found[1 - pad].has_ff_rumble == 0);
+    }
+    CHECK(ff_bitmap_has_bit("10000 0", FF_RUMBLE) == 1);
+    CHECK(ff_bitmap_has_bit("0", FF_RUMBLE) == 0);
+    CHECK(ff_bitmap_has_bit("", FF_RUMBLE) == 0);
+}
+
+// Records what the pad was asked to do instead of touching a device.
+static struct ff_effect fake_uploaded;
+static int fake_uploads = 0, fake_plays = 0, fake_erases = 0, fake_last_play_id = -1, fake_last_count = -1;
+static int fake_next_id = 5;
+static int fake_upload_result = 0;
+static int fake_upload(struct pad_out *o, struct ff_effect *effect) {
+    (void)o;
+    fake_uploads++;
+    fake_uploaded = *effect;
+    if (fake_upload_result != 0) return fake_upload_result;
+    if (effect->id < 0) effect->id = (short)fake_next_id;
+    return 0;
+}
+static int fake_play(struct pad_out *o, int id, int count) {
+    (void)o;
+    fake_plays++;
+    fake_last_play_id = id;
+    fake_last_count = count;
+    return 0;
+}
+static int fake_erase(struct pad_out *o, int id) {
+    (void)o; (void)id;
+    fake_erases++;
+    return 0;
+}
+static void fake_pad(struct pad_out *o) {
+    memset(o, 0, sizeof(*o));
+    o->fd = -1;
+    o->buzz_id = -1;
+    o->upload = fake_upload;
+    o->play = fake_play;
+    o->erase = fake_erase;
+    fake_uploads = fake_plays = fake_erases = 0;
+    fake_last_play_id = fake_last_count = -1;
+    fake_next_id = 5;
+    fake_upload_result = 0;
+}
+
+static void test_pad_out_rumble_uploads_and_plays(void) {
+    struct pad_out o;
+    fake_pad(&o);
+    CHECK(pad_out_rumble(&o, 0x8000, 0x8000, 150) == 0);
+    CHECK(fake_uploads == 1);
+    CHECK(fake_uploaded.type == FF_RUMBLE);
+    CHECK(fake_uploaded.id == -1);
+    CHECK(fake_uploaded.u.rumble.strong_magnitude == 0x8000);
+    CHECK(fake_uploaded.replay.length == 150);
+    CHECK(fake_plays == 1 && fake_last_play_id == 5 && fake_last_count == 1);
+    pad_out_close(&o);
+    CHECK(fake_erases == 1);
+}
+
+static void write_config(const char *path, const char *text) { write_text(path, text); }
+
+static void test_config_activation_buzz_default_on(void) {
+    struct mirror_state s;
+    init_state(&s);
+    CHECK(s.activation_buzz == 1);
+    struct config running;
+    running_config(&s, &running);
+    char path[] = "/tmp/config_buzzXXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    close(fd);
+    write_config(path, "{\"generation\": 3}");
+    struct config next = running;
+    CHECK(parse_config(path, &running, &next) == 0);
+    CHECK(next.activation_buzz == 1);
+    write_config(path, "{\"generation\": 4, \"activation_buzz\": false}");
+    CHECK(parse_config(path, &running, &next) == 0);
+    CHECK(next.activation_buzz == 0);
+    unlink(path);
+}
+
 int main(void) {
     run_command = record_command;
     struct {
@@ -526,6 +726,14 @@ int main(void) {
         {"a long home hold sends nothing", a_long_home_hold_sends_nothing},
         {"home passes through when the setting is off", home_passes_through_when_the_setting_is_off},
         {"a home press the target saw is released there", a_home_press_the_target_saw_is_released_there},
+        {"pick ff node: source has ff", test_pick_ff_node_source_has_ff},
+        {"pick ff node: prefers the real pad", test_pick_ff_node_prefers_real_pad},
+        {"pick ff node: by name without uniq", test_pick_ff_node_by_name_without_uniq},
+        {"pick ff node: ambiguous returns none", test_pick_ff_node_ambiguous_returns_none},
+        {"pick ff node: none", test_pick_ff_node_none},
+        {"pad_out scan reads sysfs", test_pad_out_scan_reads_sysfs},
+        {"pad_out rumble uploads and plays", test_pad_out_rumble_uploads_and_plays},
+        {"config activation_buzz default on", test_config_activation_buzz_default_on},
     };
     size_t count = sizeof(tests) / sizeof(tests[0]);
     for (size_t i = 0; i < count; i++) {

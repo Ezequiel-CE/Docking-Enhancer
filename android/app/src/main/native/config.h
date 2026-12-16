@@ -47,6 +47,8 @@ struct config {
     int home_as_back;
     int combo_hold_kill_app;
     int virtual_mouse;
+    // A short rumble on the external pad when the mirror takes it, so the user feels which one it is.
+    int activation_buzz;
     long long generation;
 
     struct binding bindings[MAX_BINDINGS];

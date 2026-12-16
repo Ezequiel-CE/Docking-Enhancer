@@ -17,6 +17,7 @@
 #include "hide_nodes.h"
 #include "mapping.h"
 #include "mouse.h"
+#include "pad_out.h"
 
 static volatile sig_atomic_t keep_running = 1;
 static const long long COMBO_HOLD_KILL_APP_MS = 3000;
@@ -330,6 +331,7 @@ struct mirror_state {
     int home_as_back;
     int combo_hold_kill_app;
     int virtual_mouse;
+    int activation_buzz;
     int swap_nintendo_layout;
     // A Home press we swallowed and still owe a release for. Tracked so turning Home-as-Back off
     // mid-hold keeps swallowing that press to completion instead of handing the target a release
@@ -373,7 +375,33 @@ struct mirror_state {
     // Each SOURCE axis's resting value, sampled before the grab. The capture step measures
     // deflection from here; it is the source's own rest, never the target's.
     int abs_neutral[ABS_CNT];
+
+    // Force feedback on the external pad, when one can be tied to the source.
+    struct pad_out pad;
 };
+
+// A state with nothing open and every option at its default.
+static void init_state(struct mirror_state *s) {
+    memset(s, 0, sizeof(*s));
+    mouse_init(&s->mouse);
+    s->source_fd = -1;
+    s->target_fd = -1;
+    s->control_fd = -1;
+    s->heartbeat_fd = -1;
+    s->activation_buzz = 1;
+    s->pad.fd = -1;
+    s->pad.buzz_id = -1;
+}
+
+// The options in force, as a config: what a document that names nothing would leave them at.
+static void running_config(const struct mirror_state *s, struct config *out) {
+    memset(out, 0, sizeof(*out));
+    out->home_as_back = s->home_as_back;
+    out->combo_hold_kill_app = s->combo_hold_kill_app;
+    out->virtual_mouse = s->virtual_mouse;
+    out->activation_buzz = s->activation_buzz;
+    out->generation = s->config_generation;
+}
 
 // Stamp the heartbeat by rewriting the held-open file in place. The watchdog on the app side only
 // checks that the file is non-empty and its mtime is recent, and a write updates mtime — so this is
@@ -567,6 +595,7 @@ static void apply_config(struct mirror_state *s, const struct config *next) {
     s->home_as_back = next->home_as_back;
     s->combo_hold_kill_app = next->combo_hold_kill_app;
     s->virtual_mouse = next->virtual_mouse;
+    s->activation_buzz = next->activation_buzz;
     s->config_generation = next->generation;
 
     // Most reloads are a toggle and carry the very table already in force. Loading it again would
@@ -894,10 +923,7 @@ int main(int argc, char **argv) {
     signal(SIGCHLD, SIG_IGN);
 
     struct mirror_state s;
-    memset(&s, 0, sizeof(s));
-    mouse_init(&s.mouse);
-    s.control_fd = -1;
-    s.heartbeat_fd = -1;
+    init_state(&s);
     s.heartbeat_file_path = heartbeat_file_path;
     s.home_as_back = home_as_back;
     s.combo_hold_kill_app = combo_hold_kill_app;
@@ -946,12 +972,8 @@ int main(int argc, char **argv) {
     // unrelated reason (a reconnect, a crash) comes back with whatever the user last chose rather
     // than with the flags of whichever launch happened to create it.
     if (config_path != NULL) {
-        struct config from_flags = {
-            .home_as_back = s.home_as_back,
-            .combo_hold_kill_app = s.combo_hold_kill_app,
-            .virtual_mouse = s.virtual_mouse,
-            .generation = 0,
-        };
+        struct config from_flags;
+        running_config(&s, &from_flags);
         struct config initial = from_flags;
         if (parse_config(config_path, &from_flags, &initial) == 0) {
             apply_config(&s, &initial);
@@ -1000,6 +1022,11 @@ int main(int argc, char **argv) {
         hide_node(hide_paths[i], &hidden[i], hide_vendor, source_rdev, target_rdev);
     }
     write_hidden_state(hidden_state_path, hidden, hide_count);
+
+    // Rumble is a bonus on top of the mirror: a pad we cannot drive just gets none.
+    if (pad_out_open(&s.pad, s.source_fd) == 0 && s.activation_buzz) {
+        pad_out_rumble(&s.pad, 0x8000, 0x8000, 150);
+    }
 
     while (keep_running) {
         int timeout_ms = compute_loop_timeout(&s);
@@ -1075,12 +1102,8 @@ int main(int argc, char **argv) {
             monitor_end(&s.capture);
         }
         if (command == CONTROL_RELOAD) {
-            struct config running = {
-                .home_as_back = s.home_as_back,
-                .combo_hold_kill_app = s.combo_hold_kill_app,
-                .virtual_mouse = s.virtual_mouse,
-                .generation = s.config_generation,
-            };
+            struct config running;
+            running_config(&s, &running);
             struct config next = running;
             if (parse_config(config_path, &running, &next) == 0) {
                 apply_config(&s, &next);
@@ -1195,6 +1218,8 @@ int main(int argc, char **argv) {
             unlink(hidden_state_path);
         }
     }
+
+    pad_out_close(&s.pad);
 
     if (ioctl(s.source_fd, EVIOCGRAB, 0) < 0) {
         fprintf(stderr, "Failed to release source %s: %s\n", source_path, strerror(errno));
