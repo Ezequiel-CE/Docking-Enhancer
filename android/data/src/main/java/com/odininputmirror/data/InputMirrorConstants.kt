@@ -83,8 +83,12 @@ internal const val CAPTURE_STICK_COMMAND = "capture stick\n"
 internal const val CAPTURE_OFF_COMMAND = "capture off\n"
 internal const val MONITOR_ON_COMMAND = "monitor on\n"
 internal const val MONITOR_OFF_COMMAND = "monitor off\n"
-// Give the daemon time to run its cleanup (restore hidden nodes, destroy uinput devices) on SIGTERM
-// before escalating to SIGKILL. 0.5s comfortably covers the restore (a handful of syscalls) even
-// under load, so a stop never orphans a hidden node.
+// Give the daemon time to run its cleanup on SIGTERM before escalating to SIGKILL: restore hidden
+// nodes, destroy its uinput devices, hand a claimed USB pad back to its driver, and put the
+// vibration setting back. That last step runs `settings`, which starts a JVM (a few hundred ms), so
+// the wait is up to 1.5 s, polled every 0.1 s: a daemon that is done early is not waited on.
 internal const val STOP_MIRROR_COMMAND =
-    "pids=\$(pidof input_mirror 2>/dev/null); [ -z \"\$pids\" ] && exit 0; kill -TERM \$pids 2>/dev/null; sleep 0.5; for pid in \$pids; do [ -d /proc/\$pid ] && kill -KILL \$pid 2>/dev/null; done; exit 0"
+    "pids=\$(pidof input_mirror 2>/dev/null); [ -z \"\$pids\" ] && exit 0; kill -TERM \$pids 2>/dev/null; " +
+        "i=0; while [ \$i -lt 15 ]; do alive=; for pid in \$pids; do [ -d /proc/\$pid ] && alive=1; done; " +
+        "[ -z \"\$alive\" ] && exit 0; sleep 0.1; i=\$((i+1)); done; " +
+        "for pid in \$pids; do [ -d /proc/\$pid ] && kill -KILL \$pid 2>/dev/null; done; exit 0"
