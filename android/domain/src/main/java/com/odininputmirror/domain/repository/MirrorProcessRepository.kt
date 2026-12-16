@@ -3,6 +3,7 @@ package com.odininputmirror.domain.repository
 import com.odininputmirror.domain.model.CaptureKind
 import com.odininputmirror.domain.model.CaptureRead
 import com.odininputmirror.domain.model.ControllerMapping
+import com.odininputmirror.domain.model.DaemonHeartbeat
 import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
 
@@ -47,6 +48,9 @@ interface MirrorProcessRepository {
      * path instead of leaving a toggle silently unapplied.
      */
     fun appliedConfigGeneration(): Long?
+
+    /** The running daemon's last heartbeat report, or null when there is no fresh one. */
+    fun readHeartbeat(): DaemonHeartbeat? = null
 
     /**
      * Open a capture step on the running daemon.

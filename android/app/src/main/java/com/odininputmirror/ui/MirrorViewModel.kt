@@ -22,6 +22,8 @@ import com.odininputmirror.ui.profile.ControllerTestController
 import com.odininputmirror.ui.profile.MappingWizardController
 import com.odininputmirror.ui.profile.RemapController
 import com.odininputmirror.domain.model.MirrorStatus
+import com.odininputmirror.domain.model.RumbleHints
+import com.odininputmirror.domain.model.RumbleState
 import com.odininputmirror.domain.model.findSavedControllerDevice
 import com.odininputmirror.domain.model.selectExternalController
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +64,9 @@ data class MirrorUiState(
     // telling that owner their device "doesn't have it" would be flatly wrong.
     val serviceUnresponsive: Boolean = false,
     val virtualMouse: Boolean = false,
+    val rumble: Boolean = true,
+    // What the running mirror reports about rumble; null while it is not running.
+    val rumbleState: RumbleState? = null,
 ) {
     // On a recognised handheld (e.g. Odin) the native layer flags the internal controller by
     // hardware signature and locks it. Otherwise the internal defaults to the first detected
@@ -71,6 +76,14 @@ data class MirrorUiState(
 
     val hasFavoriteExternal: Boolean
         get() = favoriteExternalId != null
+
+    // Shown on the external card when the mirror runs but this pad cannot take the game's rumble.
+    val rumbleHint: String?
+        get() = if (rumble && rumbleState == RumbleState.NO_FF) {
+            listOfNotNull(RumbleHints.NO_RUMBLE, RumbleHints.hintFor(externalDevice?.mappingKey)).joinToString(" ")
+        } else {
+            null
+        }
 }
 
 class MirrorViewModel(private val appContext: Context) : ViewModel() {
@@ -302,6 +315,8 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 homeAsBack = status.homeAsBack,
                 comboHoldKillApp = status.comboHoldKillApp,
                 virtualMouse = status.virtualMouse,
+                rumble = status.rumble,
+                rumbleState = status.rumbleState,
                 autoMirrorEnabled = status.autoMirrorEnabled,
                 restartWaiting = status.expectedRunning && !status.running,
                 docked = status.docked,
@@ -530,6 +545,23 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 MirrorStateStore.wake()
             } catch (error: Exception) {
                 _state.update { it.copy(virtualMouse = !nextValue, message = error.message ?: error.toString()) }
+            }
+        }
+    }
+
+    fun toggleRumble(nextValue: Boolean) {
+        val current = _state.value
+        if (current.busy) return
+        _state.update { it.copy(rumble = nextValue) }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    AppLog.i(TAG, "User: controller rumble $nextValue")
+                    graph.setRumbleEnabled(nextValue)
+                }
+                MirrorStateStore.wake()
+            } catch (error: Exception) {
+                _state.update { it.copy(rumble = !nextValue, message = error.message ?: error.toString()) }
             }
         }
     }

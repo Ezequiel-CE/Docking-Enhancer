@@ -327,6 +327,7 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
                     profileStatus = listOfNotNull(
                         state.profileSource?.let(::describeProfileSource),
                         if (state.migrationLost > 0) MIGRATION_LOST_NOTE else null,
+                        state.rumbleHint,
                     ).joinToString("\n").ifEmpty { null },
                     // Only offered once the controller has an identity to save a profile against.
                     onEditMapping = if (state.externalDevice?.mappingKey != null) {
@@ -362,6 +363,15 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
                 checked = state.comboHoldKillApp,
                 enabled = !state.busy,
                 onCheckedChange = { viewModel.toggleComboHoldKillApp(it) },
+            )
+
+            Spacer(Modifier.height(12.dp))
+            SettingRow(
+                title = "Controller rumble",
+                description = "Game vibration goes to the external controller instead of the handheld.",
+                checked = state.rumble,
+                enabled = !state.busy,
+                onCheckedChange = { viewModel.toggleRumble(it) },
             )
 
             Spacer(Modifier.height(12.dp))

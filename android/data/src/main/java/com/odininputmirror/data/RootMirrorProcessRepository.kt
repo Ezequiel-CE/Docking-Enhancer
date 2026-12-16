@@ -6,8 +6,10 @@ import com.odininputmirror.domain.model.CaptureKind
 import com.odininputmirror.domain.model.CaptureRead
 import com.odininputmirror.domain.model.CaptureResult
 import com.odininputmirror.domain.model.ControllerMapping
+import com.odininputmirror.domain.model.DaemonHeartbeat
 import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
+import com.odininputmirror.domain.model.RumbleState
 import com.odininputmirror.domain.repository.MirrorProcessRepository
 import com.odininputmirror.domain.repository.MirrorSettingsRepository
 import java.io.File
@@ -45,6 +47,7 @@ internal class RootMirrorProcessRepository(
                 homeAsBack = request.homeAsBack,
                 comboHoldKillApp = request.comboHoldKillApp,
                 virtualMouse = request.virtualMouse,
+                rumble = request.rumble,
                 mapping = request.mapping,
             ),
         )
@@ -58,7 +61,8 @@ internal class RootMirrorProcessRepository(
         val virtualMouseArg = if (request.virtualMouse) " --virtual-mouse" else ""
         val nintendoLayoutArg = if (request.nintendoLayout) " --nintendo-layout" else ""
         val hideNodeArgs = request.hideNodes.joinToString("") { " --hide-node ${it.shellQuote()}" }
-        val hiddenStateArg = " --hidden-state-file ${files.hiddenStateFile.absolutePath.shellQuote()}"
+        val hiddenStateArg = " --hidden-state-file ${files.hiddenStateFile.absolutePath.shellQuote()}" +
+            " --rumble-state-file ${files.rumbleStateFile.absolutePath.shellQuote()}"
         val pidFileArg = " --pid-file ${files.pidFile.absolutePath.shellQuote()}"
         val heartbeatFileArg = " --heartbeat-file ${files.heartbeatFile.absolutePath.shellQuote()}"
         // Foreground invocation only; launchDaemon backgrounds it appropriately per backend. The
@@ -114,12 +118,16 @@ internal class RootMirrorProcessRepository(
     }
 
     // Restore any node a crashed/killed daemon left hidden (its /dev node unlinked but never
-    // restored), so the external controller reappears and the supervisor can start a fresh mirror.
-    // Cheap no-op when there's nothing to heal — only reaches PServer when the state file is present
-    // and non-empty. Runs the daemon in its [--heal] mode, which restores and clears the file.
+    // restored), so the external controller reappears and the supervisor can start a fresh mirror,
+    // and the vibration setting it switched, so the handheld vibrates again. Cheap no-op when there's
+    // nothing to heal — only reaches PServer when a state file is present and non-empty. Runs the
+    // daemon in its [--heal] mode, which restores and clears the files.
     override fun healOrphanedHideNodes() {
         val stateFile = files.hiddenStateFile
-        if (!stateFile.exists() || stateFile.length() == 0L) {
+        val rumbleFile = files.rumbleStateFile
+        val hiddenOwed = stateFile.exists() && stateFile.length() > 0L
+        val rumbleOwed = rumbleFile.exists()
+        if (!hiddenOwed && !rumbleOwed) {
             return
         }
         val binary = files.ensureBinaryInstalled()
@@ -129,7 +137,8 @@ internal class RootMirrorProcessRepository(
         // daemon restores its own nodes on exit, so a live one is never the orphan we are after.
         shell.exec(
             "pidof input_mirror >/dev/null 2>&1 && exit 0; " +
-                "${binary.absolutePath.shellQuote()} --heal --hidden-state-file ${stateFile.absolutePath.shellQuote()}"
+                "${binary.absolutePath.shellQuote()} --heal --hidden-state-file ${stateFile.absolutePath.shellQuote()}" +
+                " --rumble-state-file ${rumbleFile.absolutePath.shellQuote()}"
         )
     }
 
@@ -181,6 +190,7 @@ internal class RootMirrorProcessRepository(
                 homeAsBack = settings.homeAsBack,
                 comboHoldKillApp = settings.comboHoldKillApp,
                 virtualMouse = settings.virtualMouse,
+                rumble = settings.rumble,
                 mapping = mapping,
             ),
         )
@@ -243,18 +253,13 @@ internal class RootMirrorProcessRepository(
         return CaptureRead(results = results, offset = start + lastNewline + 1)
     }
 
-    override fun appliedConfigGeneration(): Long? {
+    override fun appliedConfigGeneration(): Long? = readHeartbeat()?.generation
+
+    override fun readHeartbeat(): DaemonHeartbeat? {
         if (!isHeartbeatFresh()) {
             return null
         }
-        return runCatching {
-            files.heartbeatFile.useLines { lines ->
-                lines.firstOrNull { it.startsWith(GENERATION_PREFIX) }
-                    ?.removePrefix(GENERATION_PREFIX)
-                    ?.trim()
-                    ?.toLongOrNull()
-            }
-        }.getOrNull()
+        return runCatching { files.heartbeatFile.useLines { parseHeartbeat(it.toList()) } }.getOrNull()
     }
 
     private fun isHeartbeatFresh(): Boolean {
@@ -309,6 +314,21 @@ internal fun parseCaptureLine(line: String): CaptureResult? {
     }
 }
 
+// The heartbeat past its first line: "key value" pairs. Unknown keys and values are skipped, so an
+// older app reading a newer daemon just sees less.
+internal fun parseHeartbeat(lines: List<String>): DaemonHeartbeat {
+    fun valueOf(prefix: String) = lines.firstOrNull { it.startsWith(prefix) }?.removePrefix(prefix)?.trim()
+    return DaemonHeartbeat(
+        generation = valueOf(GENERATION_PREFIX)?.toLongOrNull(),
+        rumble = when (valueOf(RUMBLE_PREFIX)) {
+            "ok" -> RumbleState.OK
+            "no_ff" -> RumbleState.NO_FF
+            "off" -> RumbleState.OFF
+            else -> null
+        },
+    )
+}
+
 // An empty binding table is written out rather than omitted: the daemon rebuilds its table from
 // whatever the document names, so leaving the key out clears the mapping instead of keeping it.
 //
@@ -320,6 +340,7 @@ private fun configJson(
     homeAsBack: Boolean,
     comboHoldKillApp: Boolean,
     virtualMouse: Boolean,
+    rumble: Boolean,
     mapping: ControllerMapping,
 ): String = """
     {
@@ -327,6 +348,7 @@ private fun configJson(
       "home_as_back": $homeAsBack,
       "combo_hold_kill_app": $comboHoldKillApp,
       "virtual_mouse": $virtualMouse,
+      "rumble": $rumble,
       "mapping": {
         "bindings": [${mapping.configBindingRows()}]
       }

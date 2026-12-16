@@ -56,6 +56,7 @@ class ResolveAutoMirrorDecisionUseCase {
             homeAsBack = settings.homeAsBack,
             comboHoldKillApp = settings.comboHoldKillApp,
             virtualMouse = settings.virtualMouse,
+            rumble = settings.rumble,
             nintendoLayout = local.nintendoLayout,
             hideNodes = listOfNotNull(external.hideNodePath),
             configGeneration = settings.configGeneration,

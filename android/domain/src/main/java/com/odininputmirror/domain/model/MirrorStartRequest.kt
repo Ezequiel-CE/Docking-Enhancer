@@ -8,6 +8,7 @@ data class MirrorStartRequest(
     val sourceGuid: String? = null,
     val targetGuid: String? = null,
     val virtualMouse: Boolean = false,
+    val rumble: Boolean = true,
     // The target is a built-in pad in a Nintendo-layout mode: the daemon swaps A/B and X/Y.
     val nintendoLayout: Boolean = false,
     // /dev/input nodes the daemon unlinks at startup (hiding them from the framework) and restores

@@ -31,6 +31,8 @@ class GetMirrorStatusUseCase(
             manualExternalId = settings.manualExternalId,
             favoriteExternalId = settings.favoriteExternalId,
             favoriteExternalName = settings.favoriteExternalName,
+            rumble = settings.rumble,
+            rumbleState = if (running) mirrorProcessRepository.readHeartbeat()?.rumble else null,
         )
     }
 }

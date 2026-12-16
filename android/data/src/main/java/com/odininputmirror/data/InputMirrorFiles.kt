@@ -38,6 +38,11 @@ internal class InputMirrorFiles(
     val hiddenStateFile: File
         get() = File(filesDir, "input_mirror.hidden")
 
+    // The value of Settings.System vibrate_input_devices before the daemon set it to 1, written by the
+    // daemon and restored (then deleted) by it on exit, or by --heal after a crash.
+    val rumbleStateFile: File
+        get() = File(filesDir, "input_mirror.rumble")
+
     // The live options the daemon re-reads on demand, and the fifo it is told to re-read them on.
     val configFile: File
         get() = File(filesDir, "input_mirror.config.json")

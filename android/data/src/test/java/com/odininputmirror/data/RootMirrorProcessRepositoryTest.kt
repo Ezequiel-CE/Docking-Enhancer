@@ -6,6 +6,7 @@ import com.odininputmirror.domain.model.ControlRef
 import com.odininputmirror.domain.model.ControllerMapping
 import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
+import com.odininputmirror.domain.model.RumbleState
 import com.odininputmirror.domain.repository.MirrorSettingsRepository
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -296,6 +297,59 @@ class RootMirrorProcessRepositoryTest {
     }
 
     @Test
+    fun heartbeatParsesRumble() {
+        files.heartbeatFile.writeText("$now\ngeneration 12\nrumble no_ff\n")
+        files.heartbeatFile.setLastModified(now)
+
+        val beat = repository.readHeartbeat()
+        assertEquals(12L, beat?.generation)
+        assertEquals(RumbleState.NO_FF, beat?.rumble)
+        assertEquals(RumbleState.OK, parseHeartbeat(listOf("1", "rumble ok")).rumble)
+        assertEquals(RumbleState.OFF, parseHeartbeat(listOf("1", "rumble off")).rumble)
+        // A daemon predating rumble, or a word this build doesn't know: nothing to report.
+        assertNull(parseHeartbeat(listOf("1", "generation 3")).rumble)
+        assertNull(parseHeartbeat(listOf("1", "rumble maybe")).rumble)
+    }
+
+    @Test
+    fun configJsonCarriesRumble() {
+        repository.start(
+            MirrorStartRequest(
+                source = "/dev/input/event20",
+                target = "/dev/input/event5",
+                homeAsBack = false,
+                comboHoldKillApp = false,
+                rumble = false,
+            ),
+        )
+        assertTrue(files.configFile.readText().contains("\"rumble\": false"))
+        assertTrue(shell.launchedDaemons.single().contains("--rumble-state-file '${files.rumbleStateFile.absolutePath}'"))
+
+        val live = RootMirrorProcessRepository(
+            mirrorSettingsRepository = settings,
+            files = files,
+            shell = shell,
+            nowMillis = { now },
+            procRoot = procRoot,
+            sendCommand = { _, _ -> true },
+        )
+        live.applyLiveSettings(MirrorSettings(configGeneration = 4L, rumble = true), ControllerMapping())
+        assertTrue(files.configFile.readText().contains("\"rumble\": true"))
+    }
+
+    @Test
+    fun healRunsWithOnlyRumbleState() {
+        // The daemon died with vibrate_input_devices at 1 and nothing hidden: the heal still runs.
+        files.rumbleStateFile.writeText("null\n")
+
+        repository.healOrphanedHideNodes()
+
+        val command = shell.executed.single()
+        assertTrue(command.contains(" --heal "))
+        assertTrue(command.contains("--rumble-state-file '${files.rumbleStateFile.absolutePath}'"))
+    }
+
+    @Test
     fun healIsNoOpWhenNoHiddenStateFile() {
         repository.healOrphanedHideNodes()
 
@@ -458,6 +512,10 @@ private class FakeSettingsRepository(
 
     override fun setVirtualMouseEnabled(enabled: Boolean) {
         state = state.copy(virtualMouse = enabled)
+    }
+
+    override fun setRumbleEnabled(enabled: Boolean) {
+        state = state.copy(rumble = enabled)
     }
 
     override fun setAutoMirrorEnabled(enabled: Boolean) {

@@ -8,6 +8,8 @@ data class MirrorSettings(
     val homeAsBack: Boolean = false,
     val comboHoldKillApp: Boolean = false,
     val virtualMouse: Boolean = false,
+    // Game vibration goes to the external controller instead of the handheld.
+    val rumble: Boolean = true,
     val autoMirrorEnabled: Boolean = true,
     val expectedRunning: Boolean = false,
     val startedAt: Long = 0L,

@@ -126,13 +126,15 @@ the daemon.
 | `--nintendo-layout` | The built-in pad is in a Nintendo-layout mode: swap A/B and X/Y on unmapped buttons. Fixed for the daemon's lifetime. |
 | `--hide-node PATH` (repeatable) | A node to unlink while running and recreate on exit. |
 | `--hidden-state-file PATH` | Where the daemon records what it hid (`input_mirror.hidden`), so a crash can be healed. |
+| `--rumble-state-file PATH` | Where the daemon records `vibrate_input_devices` before setting it to 1 (`input_mirror.rumble`). Without it the daemon never touches the setting, so it never creates the rumble sink. |
 | `--config-file PATH` | The live config (`input_mirror.config.json`). |
 | `--control-fifo PATH` | The command channel (`input_mirror.ctl`). |
 | `--capture-file PATH` | Where capture results are appended (`input_mirror.capture`). |
 | `--pid-file PATH`, `--heartbeat-file PATH` | Liveness files (`input_mirror.pid`, `input_mirror.heartbeat`). |
 
-`input_mirror --heal --hidden-state-file PATH` is a separate mode: it recreates whatever a dead
-daemon left hidden and exits.
+`input_mirror --heal [--hidden-state-file PATH] [--rumble-state-file PATH]` is a separate mode: it
+recreates whatever a dead daemon left hidden, puts `vibrate_input_devices` back to the recorded value
+(deleting it when the record says `null`), and exits.
 
 **Config file.** JSON, written with temp-file-and-rename:
 
@@ -142,6 +144,8 @@ daemon left hidden and exits.
   "home_as_back": true,
   "combo_hold_kill_app": false,
   "virtual_mouse": false,
+  "rumble": true,
+  "activation_buzz": true,
   "mapping": {
     "bindings": [[0, 304, 0, 0, 305, 0], [1, 0, 1, 1, 3, 1]]
   }
@@ -168,7 +172,9 @@ A capture step with no command for 30 s ends on its own, so a crashed wizard can
 
 **Heartbeat.** Rewritten while the daemon runs. Line 1 is the wall-clock time in milliseconds, which
 the liveness check reads (stale after 5 s). Line 2 is `generation N`, the config the daemon is
-actually running. The pid file holds the daemon's pid; the daemon deletes both on exit, but only if
+actually running. Line 3 is `rumble ok|no_ff|off`: game vibration is reaching the external pad, the
+pad cannot take it (no force feedback the daemon can reach), or it is off (turned off, or it failed).
+The pid file holds the daemon's pid; the daemon deletes both on exit, but only if
 they are still its own.
 
 **Capture file.** Append-only, one result per line:

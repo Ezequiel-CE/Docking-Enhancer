@@ -1059,6 +1059,10 @@ private class FakeMirrorSettingsRepository(
         state = state.copy(virtualMouse = enabled)
     }
 
+    override fun setRumbleEnabled(enabled: Boolean) {
+        state = state.copy(rumble = enabled)
+    }
+
     override fun bumpConfigGeneration() {
         state = state.copy(configGeneration = state.configGeneration + 1)
     }

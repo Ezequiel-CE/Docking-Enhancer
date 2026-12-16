@@ -467,6 +467,12 @@ class InputMirrorSupervisorService : Service() {
                 manualExternalId = settings.manualExternalId,
                 favoriteExternalId = settings.favoriteExternalId,
                 favoriteExternalName = settings.favoriteExternalName,
+                rumble = settings.rumble,
+                rumbleState = if (mirrorRunning) {
+                    runCatching { graph.processRepository.readHeartbeat()?.rumble }.getOrNull()
+                } else {
+                    null
+                },
             ),
         )
     }

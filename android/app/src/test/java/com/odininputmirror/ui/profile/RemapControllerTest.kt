@@ -174,6 +174,7 @@ class RemapControllerTest {
         override fun setHomeAsBackEnabled(enabled: Boolean) = Unit
         override fun setComboHoldKillAppEnabled(enabled: Boolean) = Unit
         override fun setVirtualMouseEnabled(enabled: Boolean) = Unit
+        override fun setRumbleEnabled(enabled: Boolean) = Unit
         override fun setAutoMirrorEnabled(enabled: Boolean) = Unit
         override fun setManualInternalController(guid: String?) = Unit
         override fun setManualExternalController(guid: String?, name: String?, id: String?) = Unit

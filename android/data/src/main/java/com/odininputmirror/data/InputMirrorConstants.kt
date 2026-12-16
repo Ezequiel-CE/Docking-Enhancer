@@ -46,6 +46,7 @@ internal const val KEY_TARGET_GUID = "target_guid"
 internal const val KEY_HOME_AS_BACK = "home_as_back"
 internal const val KEY_COMBO_HOLD_KILL_APP = "combo_hold_kill_app"
 internal const val KEY_VIRTUAL_MOUSE = "virtual_mouse"
+internal const val KEY_RUMBLE = "rumble"
 internal const val KEY_AUTO_MIRROR_ENABLED = "auto_mirror_enabled"
 // Generation of the live options (see MirrorSettings.configGeneration docs).
 internal const val KEY_CONFIG_GENERATION = "config_generation"
@@ -70,6 +71,7 @@ internal const val HEARTBEAT_STALE_MS = 5000L
 // Line prefix the daemon uses to acknowledge the config it is actually running. Line 1 of the
 // heartbeat stays the timestamp the liveness check reads; everything after is "key value" pairs.
 internal const val GENERATION_PREFIX = "generation "
+internal const val RUMBLE_PREFIX = "rumble "
 // Commands the control fifo carries. It is a channel rather than a signal precisely so that the
 // mapping wizard's capture steps could join it without any new machinery.
 internal const val RELOAD_COMMAND = "reload\n"
