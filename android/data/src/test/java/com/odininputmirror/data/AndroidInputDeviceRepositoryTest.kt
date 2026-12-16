@@ -1155,6 +1155,29 @@ class AndroidInputDeviceRepositoryTest {
         assertEquals("1-1", entries[1].port)
     }
 
+    // PServer ran the plain /proc read fine but returned nothing for it once the USB scan was
+    // chained onto the same command: every controller, the built-in pad included, vanished. The scan
+    // must never be able to take the /proc read down with it.
+    @Test
+    fun aFailingUsbScanKeepsTheControllers() {
+        val proc = """
+            I: Bus=0003 Vendor=2020 Product=0112 Version=0000
+            N: Name="Xbox Wireless Controller"
+            H: Handlers=event12
+        """.trimIndent()
+        val shell = object : MirrorShell {
+            override val isAvailable = true
+            override fun exec(command: String) = true
+            override fun read(command: String) = if (command == "cat /proc/bus/input/devices") proc else ""
+            override fun launchDaemon(command: String) = true
+        }
+
+        val (entries, usb) = AndroidInputDeviceRepository(shell = shell, pathExists = { true }).readDeviceTables()
+
+        assertEquals(listOf("/dev/input/event12"), entries.map { it.path })
+        assertTrue(usb.isEmpty())
+    }
+
     @Test
     fun usbXInputPadIsListed() {
         val listed = repository.withUsbXInputPads(listOf(odinPad), listOf(usbEntry()), emptyList())
@@ -1191,6 +1214,29 @@ class AndroidInputDeviceRepositoryTest {
         )
 
         assertEquals(listOf("/dev/input/event2", "usb:001:007:0"), listed.map { it.path })
+    }
+
+    // The 8BitDo dongle exposes a keyboard and a mouse over HID next to its XInput interface; the
+    // framework took the "Keyboard" node for a pad and automatic mode mirrored it. The usbfs entry
+    // stands for the whole dongle.
+    @Test
+    fun aDongleSideInterfaceIsNotListed() {
+        val keyboard = procEntry(name = "8BitDo 8BitDo Ultimate 2C Wireless (WUKONG) Keyboard", bus = BUS_USB, vendorId = 0x2dc8, productId = 0x310a)
+            .copy(sysfs = "/devices/platform/xhci-hcd.0.auto/usb1/1-1/1-1.2/1-1.2.3/1-1.2.3:1.1/0003:2DC8:310A.0042/input/input80")
+        val keyboardDevice = ControllerDevice(name = keyboard.name, path = keyboard.path, guid = "kb", controllerNumber = 2)
+        val dongle = usbEntry().copy(interfaceName = "1-1.2.3:1.0", dev = 31, vendorId = 0x2dc8, productId = 0x310a)
+        // Another pad on the hub's neighbouring port must stay.
+        val neighbour = procEntry(name = "Performance Designed Products Controller", bus = BUS_USB, vendorId = 0x054c, productId = 0x09cc)
+            .copy(sysfs = "/devices/platform/xhci-hcd.0.auto/usb1/1-1/1-1.2/1-1.2.1/1-1.2.1:1.0/0003:054C:09CC.0040/input/input70")
+        val neighbourDevice = ControllerDevice(name = neighbour.name, path = neighbour.path, guid = "pdp", controllerNumber = 3)
+
+        val listed = repository.withUsbXInputPads(
+            listOf(odinPad, keyboardDevice, neighbourDevice),
+            listOf(dongle),
+            listOf(keyboard, neighbour),
+        )
+
+        assertEquals(listOf("/dev/input/event2", neighbour.path, "usb:001:031:0"), listed.map { it.path })
     }
 
     @Test

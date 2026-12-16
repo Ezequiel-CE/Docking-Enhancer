@@ -29,6 +29,12 @@ internal interface MirrorShell {
     fun read(command: String): String
 
     /**
+     * Run [script] as root from a file called [name] and return its full stdout, like [read]. For
+     * anything longer than a one-liner: the PServer backend hands the service only `sh <file>`.
+     */
+    fun readScript(name: String, script: String): String = read(script)
+
+    /**
      * Launch a long-running daemon. [command] is the FOREGROUND invocation (no trailing `&`); the
      * implementation backgrounds it so the daemon outlives this call. This is separate from [exec]
      * because the PServer backend cannot just append `&` — a directly backgrounded child receives

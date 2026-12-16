@@ -51,6 +51,19 @@ class PServerShellTest {
     }
 
     @Test
+    fun readScriptHandsTheServiceOnlyAShortCommand() {
+        val fake = FakeTransactor { inner -> "ran:$inner" }
+        val shell = PServerShell(temp.root, fake)
+        val script = "for i in a b; do echo \"\$i|x\"; done"
+
+        val out = shell.readScript("scan.sh", script)
+
+        val file = File(temp.root, "scan.sh")
+        assertEquals("ran:sh '${file.absolutePath}'", out)
+        assertEquals(script + "\n", file.readText())
+    }
+
+    @Test
     fun readDeletesItsStagingFile() {
         val shell = PServerShell(temp.root, FakeTransactor { "data" })
 

@@ -112,14 +112,21 @@ internal class AndroidInputDeviceRepository(
 
     private fun readProcEntries(): List<ProcInputEntry> = parseProcEntries(shell.read("cat /proc/bus/input/devices"))
 
+    // /proc's input devices and the USB XInput interfaces, as one tick sees them.
+    //
+    // Two separate reads, on purpose. Chained onto the /proc read as one command, the scan made
+    // PServer hand back nothing at all (the read ran fine from adb; through the service the whole
+    // output was empty), and with it went every controller. Apart, a scan that fails costs only the
+    // USB pads. The scan also runs from a script file, so what PServer is handed stays a short
+    // command with no quoting of its own.
+    internal fun readDeviceTables(): Pair<List<ProcInputEntry>, List<UsbXInputEntry>> =
+        readProcEntries() to parseUsbXInputScan(shell.readScript(USB_SCAN_SCRIPT, USB_XINPUT_SCAN))
+
     private fun parseProcEntries(output: String): List<ProcInputEntry> =
         output.split(Regex("\\n\\s*\\n")).mapNotNull { parseProcInputBlock(it) }
 
     override fun getConnectedControllers(): List<ControllerDevice> {
-        // One shell round trip for both: this runs on every supervisor tick.
-        val output = shell.read("cat /proc/bus/input/devices; echo $USB_SCAN_MARKER; $USB_XINPUT_SCAN")
-        val procEntries = parseProcEntries(output.substringBefore(USB_SCAN_MARKER))
-        val usbEntries = parseUsbXInputScan(output.substringAfter(USB_SCAN_MARKER, ""))
+        val (procEntries, usbEntries) = readDeviceTables()
         rememberLearnedVendor(procEntries)
 
         val mirroredNames = computeMirroredNames(procEntries)
@@ -146,7 +153,8 @@ internal class AndroidInputDeviceRepository(
      *
      * A 360 pad the kernel cannot drive (the 8BitDo dongle in X-input) has no evdev node, so this is
      * the only way it is listed at all. One xpad does drive (a knock-off 360 dongle) is listed by the
-     * framework too, through xpad's node or the firmware's twin of it; that entry is dropped, since
+     * framework too, through xpad's node or the firmware's twin of it; that entry is dropped (as is a
+     * dongle's HID side interface the framework mistakes for a pad), since
      * xpad gives it no rumble on these handhelds and the usbfs entry has it. The usbfs entry's path
      * and identity do not depend on the driver, so the daemon detaching xpad changes nothing here.
      */
@@ -159,8 +167,11 @@ internal class AndroidInputDeviceRepository(
             return devices
         }
         val handheld = handheldSnapshot(procEntries)
+        // Anything on the same USB device: the XInput interface xpad drives, and the side interfaces
+        // a dongle adds over HID (the 8BitDo's "Keyboard" and "Mouse"), which the framework may take
+        // for a pad of their own. "/<port>:" matches that device's interfaces and no other port's.
         val driven = procEntries.filter { entry ->
-            usb.any { entry.sysfs.contains("/${it.interfaceName}/") }
+            usb.any { entry.sysfs.contains("/${it.port}:") }
         }
         val kept = devices.filter { device ->
             if (device.isKnownInternal) {
@@ -586,7 +597,7 @@ internal class AndroidInputDeviceRepository(
     }
 }
 
-private const val USB_SCAN_MARKER = "===usb-xinput==="
+private const val USB_SCAN_SCRIPT = "usb_xinput_scan.sh"
 
 // Every XInput 360 interface, one line each: interface|busnum|devnum|vendor|product|ifnum|driver|name.
 // The same class match the daemon makes (xinput_iface_matches).

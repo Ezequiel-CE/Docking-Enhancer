@@ -58,6 +58,19 @@ internal class PServerShell(
         }
     }
 
+    override fun readScript(name: String, script: String): String {
+        // Same write-then-rename as the launcher: a concurrent reader of the old file keeps its inode.
+        val file = File(filesDir, name)
+        val staging = File(filesDir, "$name.tmp")
+        staging.writeText(script + "\n")
+        staging.setReadable(true, false)
+        if (!staging.renameTo(file)) {
+            staging.delete()
+            return ""
+        }
+        return read("sh ${file.absolutePath.shellQuote()}")
+    }
+
     override fun launchDaemon(command: String): Boolean {
         // Run the daemon in the FOREGROUND inside a script, then background the whole `sh`. A direct
         // `bin &` gets SIGHUP'd when the transact returns (input_mirror catches SIGHUP → exits); an
