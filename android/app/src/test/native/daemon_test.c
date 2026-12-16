@@ -1263,6 +1263,115 @@ static void test_x360_out_plays_and_stops_by_duration(void) {
     pad_out_close(&o);
 }
 
+// ---- a usbfs source in the mirror loop ----------------------------------------------------------
+
+static void test_source_arg_usb(void) {
+    int bus = 0, dev = 0, iface = -1;
+    CHECK(parse_usb_source("usb:001:007:0", &bus, &dev, &iface) == 0);
+    CHECK(bus == 1 && dev == 7 && iface == 0);
+    CHECK(parse_usb_source("usb:3:12:2", &bus, &dev, &iface) == 0);
+    CHECK(bus == 3 && dev == 12 && iface == 2);
+    CHECK(parse_usb_source("/dev/input/event3", &bus, &dev, &iface) != 0);
+    CHECK(parse_usb_source("usb:1:7", &bus, &dev, &iface) != 0);
+    CHECK(parse_usb_source("usb:1:7:0:9", &bus, &dev, &iface) != 0);
+    CHECK(parse_usb_source("usb:0:7:0", &bus, &dev, &iface) != 0);
+    CHECK(parse_usb_source("usb:1:200:0", &bus, &dev, &iface) != 0);
+    CHECK(parse_usb_source("usb:a:7:0", &bus, &dev, &iface) != 0);
+}
+
+// Stand-ins for the usbfs URB calls: a queue of completed reads, then EAGAIN or a dead device.
+static struct mirror_state *urb_owner = NULL;
+static unsigned char queued_reports[4][20];
+static int queued_lengths[4];
+static int queued_count = 0, queued_next = 0;
+static int reap_errno_when_empty = EAGAIN;
+static int urb_status = 0;
+static int submits = 0;
+static int fake_reap(int fd, struct usbdevfs_urb **urb) {
+    (void)fd;
+    if (queued_next >= queued_count) {
+        errno = reap_errno_when_empty;
+        return -1;
+    }
+    memcpy(urb_owner->urb_buffer, queued_reports[queued_next], (size_t)queued_lengths[queued_next]);
+    urb_owner->urb.actual_length = queued_lengths[queued_next];
+    urb_owner->urb.status = urb_status;
+    queued_next++;
+    *urb = &urb_owner->urb;
+    return 0;
+}
+static int fake_submit(int fd, struct usbdevfs_urb *urb) {
+    (void)fd; (void)urb;
+    submits++;
+    return 0;
+}
+static void fake_usb(struct mirror_state *s) {
+    urb_owner = s;
+    usb_reap = fake_reap;
+    usb_submit = fake_submit;
+    queued_count = queued_next = 0;
+    reap_errno_when_empty = EAGAIN;
+    urb_status = 0;
+    submits = 0;
+    s->usb_source = 1;
+    s->source_fd = -1;
+    x360_state_init(&s->x360);
+    x360_axis_ranges(s->source_axes);
+}
+static void queue_report(unsigned char byte2, unsigned char byte3) {
+    unsigned char *r = queued_reports[queued_count];
+    memset(r, 0, 20);
+    r[1] = 0x14;
+    r[2] = byte2;
+    r[3] = byte3;
+    queued_lengths[queued_count++] = 20;
+}
+
+static void test_usb_events_reach_combos(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    fake_usb(&s);
+    s.combo_hold_kill_app = 1;
+    commands_run = 0;
+
+    queue_report(0x10 | 0x20, 0x00);  // Start + Back (Select) held
+    CHECK(usb_service(&s) == 0);
+    CHECK(submits == 1);  // the read is put back in flight
+    CHECK(s.select_pressed && s.start_pressed);
+    struct input_event got[16];
+    int n = read_target(got, 16);
+    CHECK(find_event(got, n, EV_KEY, BTN_START, 1));
+    CHECK(find_event(got, n, EV_KEY, BTN_SELECT, 1));
+
+    maybe_fire_kill_combo(&s);
+    CHECK(commands_run == 0);
+    s.combo_pressed_at_ms -= COMBO_HOLD_KILL_APP_MS + 1;
+    maybe_fire_kill_combo(&s);
+    CHECK(commands_run == 1);
+}
+
+static void test_usb_unplug_ends_run(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    fake_usb(&s);
+    reap_errno_when_empty = ENODEV;
+    CHECK(usb_service(&s) != 0);
+
+    fresh_state(&s);
+    fake_usb(&s);
+    queue_report(0, 0);
+    urb_status = -ENODEV;  // the read itself completed with the device gone
+    CHECK(usb_service(&s) != 0);
+
+    // A stalled or timed-out read is not the end: it is put back.
+    fresh_state(&s);
+    fake_usb(&s);
+    queue_report(0, 0);
+    urb_status = -EPIPE;
+    CHECK(usb_service(&s) == 0);
+    CHECK(submits == 1);
+}
+
 int main(void) {
     run_command = record_command;
     struct {
@@ -1320,6 +1429,9 @@ int main(void) {
         {"x360 ignores non-input reports", test_x360_ignores_non_input_reports},
         {"x360 rumble packet", test_x360_rumble_packet},
         {"x360 out plays and stops by duration", test_x360_out_plays_and_stops_by_duration},
+        {"source arg usb", test_source_arg_usb},
+        {"usb events reach combos", test_usb_events_reach_combos},
+        {"usb unplug ends run", test_usb_unplug_ends_run},
     };
     size_t count = sizeof(tests) / sizeof(tests[0]);
     for (size_t i = 0; i < count; i++) {

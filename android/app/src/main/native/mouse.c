@@ -10,6 +10,7 @@
 #include <unistd.h>
 
 #include "evdev.h"
+#include "mapping.h"
 
 #ifndef BTN_SOUTH
 #define BTN_SOUTH 0x130
@@ -219,6 +220,28 @@ void mouse_bind_source_axes(struct mouse_state *m, int source_fd) {
     if (!m->right_x.present || !m->right_y.present) {
         query_axis(source_fd, &m->right_x, ABS_Z);
         query_axis(source_fd, &m->right_y, ABS_RZ);
+    }
+}
+
+static void axis_from_range(struct axis *axis, unsigned short code, const struct axis_range *range) {
+    axis->code = code;
+    axis->present = range->present && range->maximum > range->minimum;
+    axis->center = axis->present ? (range->maximum + range->minimum) / 2 : 0;
+    axis->half_range = axis->present ? (range->maximum - range->minimum) / 2 : 1;
+    if (axis->half_range < 1) {
+        axis->half_range = 1;
+    }
+    axis->raw = axis->present ? range->rest : 0;
+}
+
+void mouse_bind_axis_ranges(struct mouse_state *m, const struct axis_range *ranges) {
+    axis_from_range(&m->left_x, ABS_X, &ranges[ABS_X]);
+    axis_from_range(&m->left_y, ABS_Y, &ranges[ABS_Y]);
+    axis_from_range(&m->right_x, ABS_RX, &ranges[ABS_RX]);
+    axis_from_range(&m->right_y, ABS_RY, &ranges[ABS_RY]);
+    if (!m->right_x.present || !m->right_y.present) {
+        axis_from_range(&m->right_x, ABS_Z, &ranges[ABS_Z]);
+        axis_from_range(&m->right_y, ABS_RZ, &ranges[ABS_RZ]);
     }
 }
 

@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <linux/input.h>
+#include <linux/usbdevice_fs.h>
 #include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +22,7 @@
 #include "rumble_sink.h"
 #include "vibrate_setting.h"
 #include "xinput_usb.h"
+#include "x360.h"
 
 static volatile sig_atomic_t keep_running = 1;
 static const long long COMBO_HOLD_KILL_APP_MS = 3000;
@@ -406,6 +408,17 @@ struct mirror_state {
 
     // Where a claimed USB pad is recorded while the daemon holds it (see xinput_usb.h).
     const char *usb_state_path;
+
+    // A 360 pad read straight from usbfs instead of an evdev node (source "usb:BUS:DEV:IFACE").
+    // `source_fd` is then the usbfs fd, and the pad's reports arrive through one interrupt URB kept
+    // in flight: completed, turned into events, and put back.
+    int usb_source;
+    struct xinput_usb_dev usb;
+    struct x360_state x360;
+    unsigned char urb_buffer[64];
+    int urb_pending;
+    // Last: the kernel's URB ends in a flexible array (isochronous frames, unused here).
+    struct usbdevfs_urb urb;
 };
 
 // A state with nothing open and every option at its default.
@@ -560,6 +573,17 @@ static int compute_loop_timeout(const struct mirror_state *s) {
     }
     if (s->virtual_mouse && s->select_pressed && s->thumbr_pressed && !s->mouse_combo_triggered && timeout_ms > 50) {
         timeout_ms = 50;
+    }
+    // A rumble on a usbfs pad has no kernel timer to end it: wake up when its stop is due.
+    long long due = x360_out_due(&s->pad);
+    if (due != 0) {
+        long long wait = due - now_ms();
+        if (wait < 0) {
+            wait = 0;
+        }
+        if (wait < timeout_ms) {
+            timeout_ms = (int)wait;
+        }
     }
     return timeout_ms;
 }
@@ -888,6 +912,161 @@ static int forward_event(struct mirror_state *s, const struct input_event *ev) {
     return 0;
 }
 
+// Everything one batch of source events does: the capture step, the combos, Home-as-Back, the
+// pointer, and forwarding. Shared by the evdev and usbfs sources. Returns -1 when the target can no
+// longer be written, which ends the run.
+static int process_events(struct mirror_state *s, struct input_event *events, size_t event_count) {
+    for (size_t i = 0; i < event_count; i++) {
+        struct input_event *event = &events[i];
+
+        // The pointer keeps its own view of the sticks current in every mode. Tracked only while
+        // it was up, a stick still deflected when it went down (R3 is half of the toggle combo,
+        // and pressing it moves the stick) was remembered that way, and the next time the pointer
+        // came up it scrolled or drifted on its own until that stick was touched.
+        mouse_observe(&s->mouse, event);
+
+        // Capture first and alone: while the wizard has a step open the controller drives the
+        // wizard and nothing else — not the combos, not the mouse, and above all not the target.
+        if (capture_feed(&s->capture, event, s->source_axes, s->abs_neutral, now_ms())) {
+            continue;
+        }
+
+        // Track Select/Start/R3 for both combos, regardless of which feature is enabled.
+        if (event->type == EV_KEY) {
+            update_combo_tracking(s, event);
+        }
+
+        if (handle_home_as_back(s, event)) {
+            continue;
+        }
+
+        handle_kill_combo_event(s, event);
+
+        if (s->mouse.mode) {
+            // The pointer reports back what it cannot do itself. R1 asks for the notification
+            // shade because a mouse has no way to drag it down; the commands are idempotent
+            // enough that a stale view of it just costs the user one extra press.
+            if (mouse_handle_event(&s->mouse, event) == MOUSE_ACTION_TOGGLE_SHADE) {
+                run_command(s->shade_open ? "cmd statusbar collapse"
+                                          : "cmd statusbar expand-notifications");
+                s->shade_open = !s->shade_open;
+            }
+            continue;
+        }
+
+        if (forward_event(s, event) != 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+// "usb:BUS:DEV:IFACE" names a pad to read over usbfs. Returns 0 and fills the numbers, or -1 for
+// anything else (an evdev path included).
+static int parse_usb_source(const char *source, int *bus, int *dev, int *iface) {
+    if (source == NULL || strncmp(source, "usb:", 4) != 0) {
+        return -1;
+    }
+    int values[3];
+    const char *p = source + 4;
+    for (int i = 0; i < 3; i++) {
+        if (*p < '0' || *p > '9') {
+            return -1;
+        }
+        long value = 0;
+        while (*p >= '0' && *p <= '9') {
+            value = value * 10 + (*p - '0');
+            if (value > 1000) {
+                return -1;
+            }
+            p++;
+        }
+        values[i] = (int)value;
+        if (i < 2) {
+            if (*p != ':') {
+                return -1;
+            }
+            p++;
+        }
+    }
+    if (*p != '\0' || values[0] < 1 || values[0] > 255 || values[1] < 1 || values[1] > 127 ||
+        values[2] > 31) {
+        return -1;
+    }
+    *bus = values[0];
+    *dev = values[1];
+    *iface = values[2];
+    return 0;
+}
+
+static int usbfs_reap(int fd, struct usbdevfs_urb **urb) {
+    return ioctl(fd, USBDEVFS_REAPURBNDELAY, urb);
+}
+
+static int usbfs_submit(int fd, struct usbdevfs_urb *urb) {
+    return ioctl(fd, USBDEVFS_SUBMITURB, urb);
+}
+
+// The URB calls, swappable so the host tests can play a pad without one.
+static int (*usb_reap)(int fd, struct usbdevfs_urb **urb) = usbfs_reap;
+static int (*usb_submit)(int fd, struct usbdevfs_urb *urb) = usbfs_submit;
+
+// Put the interrupt read back in flight.
+static int usb_submit_read(struct mirror_state *s) {
+    memset(&s->urb, 0, sizeof(s->urb));
+    s->urb.type = USBDEVFS_URB_TYPE_INTERRUPT;
+    s->urb.endpoint = s->usb.ep_in;
+    s->urb.buffer = s->urb_buffer;
+    int size = s->usb.ep_in_size;
+    if (size <= 0 || size > (int)sizeof(s->urb_buffer)) {
+        size = (int)sizeof(s->urb_buffer);
+    }
+    s->urb.buffer_length = size;
+    if (usb_submit(s->source_fd, &s->urb) != 0) {
+        s->urb_pending = 0;
+        return -1;
+    }
+    s->urb_pending = 1;
+    return 0;
+}
+
+// One report from the pad, through the same path an evdev batch takes.
+static int usb_handle_report(struct mirror_state *s, const unsigned char *report, int length) {
+    struct input_event events[EVENT_BATCH_SIZE];
+    struct x360_state next;
+    int count = x360_parse(report, length, &s->x360, events, EVENT_BATCH_SIZE, &next);
+    s->x360 = next;
+    if (count <= 0) {
+        return 0;
+    }
+    return process_events(s, events, (size_t)count);
+}
+
+// Take every completed read, handle it and put the read back. Returns -1 when the pad is gone (or
+// the target cannot be written), which ends the run the way a dead evdev source does.
+static int usb_service(struct mirror_state *s) {
+    for (;;) {
+        struct usbdevfs_urb *done = NULL;
+        if (usb_reap(s->source_fd, &done) != 0) {
+            return errno == EAGAIN || errno == EINTR ? 0 : -1;
+        }
+        if (done != &s->urb) {
+            continue;  // not ours: the rumble writes are synchronous, so nothing else is in flight
+        }
+        s->urb_pending = 0;
+        if (done->status == -ENODEV || done->status == -ESHUTDOWN) {
+            return -1;
+        }
+        // A stall, a timeout or an overflow costs one report; the pad sends a fresh one next frame.
+        if (done->status == 0 && usb_handle_report(s, s->urb_buffer, done->actual_length) != 0) {
+            return -1;
+        }
+        if (usb_submit_read(s) != 0) {
+            return -1;
+        }
+    }
+}
+
 // Put back what a crashed session left behind: hidden nodes first (a pad missing from every game is
 // the worse loss), then a USB pad it took from its kernel driver, then the vibration setting. Any of
 // the files may be absent.
@@ -1044,16 +1223,48 @@ int main(int argc, char **argv) {
     s.capture.first_axis = -1;
     s.capture.log_path = capture_file_path;
 
-    s.source_fd = open(source_path, O_RDONLY | O_CLOEXEC);
-    if (s.source_fd < 0) {
-        fprintf(stderr, "Failed to open source %s: %s\n", source_path, strerror(errno));
-        return EXIT_FAILURE;
+    int usb_bus = 0, usb_dev = 0, usb_iface = 0;
+    if (parse_usb_source(source_path, &usb_bus, &usb_dev, &usb_iface) == 0) {
+        // A pad the kernel cannot drive (or drives without rumble): read it over usbfs. A claim a
+        // crashed daemon left is handed back to the kernel first, so this one starts clean.
+        usb_heal_from_state(usb_state_path);
+        struct xinput_usb_dev found[8];
+        int found_count = xinput_usb_scan("/sys", found, 8);
+        int match = -1;
+        for (int i = 0; i < found_count; i++) {
+            if (found[i].bus == usb_bus && found[i].dev == usb_dev && found[i].iface == usb_iface) {
+                match = i;
+                break;
+            }
+        }
+        if (match < 0) {
+            fprintf(stderr, "No XInput pad at %s\n", source_path);
+            return EXIT_FAILURE;
+        }
+        s.usb = found[match];
+        s.usb_source = 1;
+        x360_state_init(&s.x360);
+        s.source_fd = xinput_usb_claim(&s.usb, usb_state_path);
+        if (s.source_fd < 0) {
+            fprintf(stderr, "Failed to claim %s: %s\n", source_path, strerror(errno));
+            return EXIT_FAILURE;
+        }
+    } else {
+        s.source_fd = open(source_path, O_RDONLY | O_CLOEXEC);
+        if (s.source_fd < 0) {
+            fprintf(stderr, "Failed to open source %s: %s\n", source_path, strerror(errno));
+            return EXIT_FAILURE;
+        }
     }
 
     s.target_fd = open(target_path, O_RDWR | O_CLOEXEC);
     if (s.target_fd < 0) {
         fprintf(stderr, "Failed to open target %s: %s\n", target_path, strerror(errno));
-        close(s.source_fd);
+        if (s.usb_source) {
+            xinput_usb_release(s.source_fd, s.usb.iface, usb_state_path);
+        } else {
+            close(s.source_fd);
+        }
         return EXIT_FAILURE;
     }
 
@@ -1069,8 +1280,14 @@ int main(int argc, char **argv) {
     //
     // The travel is what lets a remapped axis be rescaled between controllers that disagree about
     // their ranges (a trigger reporting 0..255 into one expecting -32767..32767, say).
-    mouse_bind_source_axes(&s.mouse, s.source_fd);
-    query_axis_ranges(s.source_fd, s.source_axes);
+    if (s.usb_source) {
+        // No evdev node to ask: the travel is the 360 report's, the same xpad declares.
+        x360_axis_ranges(s.source_axes);
+        mouse_bind_axis_ranges(&s.mouse, s.source_axes);
+    } else {
+        mouse_bind_source_axes(&s.mouse, s.source_fd);
+        query_axis_ranges(s.source_fd, s.source_axes);
+    }
     query_axis_ranges(s.target_fd, s.target_axes);
     for (int code = 0; code < ABS_CNT; code++) {
         // The capture step measures deflection from the SOURCE's rest; the target side starts out
@@ -1099,7 +1316,8 @@ int main(int argc, char **argv) {
     // Created once and kept for the whole session, so it has long been enumerated when it is needed.
     mouse_create_touch_device(&s.mouse);
 
-    if (ioctl(s.source_fd, EVIOCGRAB, 1) < 0) {
+    // A claimed usbfs interface is already ours alone; only an evdev source needs the grab.
+    if (!s.usb_source && ioctl(s.source_fd, EVIOCGRAB, 1) < 0) {
         fprintf(stderr, "Failed to grab source %s: %s\n", source_path, strerror(errno));
         mouse_destroy(&s.mouse);
         if (s.control_fd >= 0) {
@@ -1136,7 +1354,10 @@ int main(int argc, char **argv) {
     write_hidden_state(hidden_state_path, hidden, hide_count);
 
     // Rumble is a bonus on top of the mirror: a pad we cannot drive just gets none.
-    if (pad_out_open(&s.pad, s.source_fd) == 0 && s.activation_buzz) {
+    int pad_opened = s.usb_source
+        ? (s.usb.ep_out != 0 ? x360_out_open(&s.pad, s.source_fd, s.usb.ep_out, x360_usbfs_send) : -1)
+        : pad_out_open(&s.pad, s.source_fd);
+    if (pad_opened == 0 && s.activation_buzz) {
         pad_out_rumble(&s.pad, 0x8000, 0x8000, 150);
     }
     // A setting a previous daemon left switched on is recorded in the state file still, and
@@ -1144,6 +1365,11 @@ int main(int argc, char **argv) {
     s.rumble_started = 1;
     rumble_sync(&s);
     write_heartbeat(&s);
+
+    if (s.usb_source && usb_submit_read(&s) != 0) {
+        fprintf(stderr, "Failed to start reading %s: %s\n", source_path, strerror(errno));
+        keep_running = 0;
+    }
 
     while (keep_running) {
         int timeout_ms = compute_loop_timeout(&s);
@@ -1175,7 +1401,8 @@ int main(int argc, char **argv) {
         struct pollfd fds[3];
         memset(fds, 0, sizeof(fds));
         fds[0].fd = s.source_fd;
-        fds[0].events = POLLIN;
+        // usbfs reports a completed URB as writable, not readable.
+        fds[0].events = s.usb_source ? POLLOUT : POLLIN;
         int poll_count = 1;
         int control_index = -1;
         int sink_index = -1;
@@ -1206,6 +1433,9 @@ int main(int argc, char **argv) {
                 s.rumble_state = RUMBLE_OFF;
             }
         }
+
+        // A usbfs rumble ends here, not in a kernel timer.
+        x360_out_tick(&s.pad, now_ms());
 
         // Both holds may complete with or without a new event, so check them on every loop.
         maybe_toggle_mouse_mode(&s);
@@ -1259,6 +1489,14 @@ int main(int argc, char **argv) {
             break;
         }
 
+        if (s.usb_source) {
+            if ((fds[0].revents & POLLOUT) && usb_service(&s) != 0) {
+                fprintf(stderr, "source %s went away or the target failed; shutting down\n", source_path);
+                break;
+            }
+            continue;
+        }
+
         if (!(fds[0].revents & POLLIN)) {
             continue;
         }
@@ -1284,52 +1522,8 @@ int main(int argc, char **argv) {
             continue;
         }
 
-        int fatal_write_error = 0;
-        for (size_t i = 0; i < event_count; i++) {
-            struct input_event *event = &events[i];
-
-            // The pointer keeps its own view of the sticks current in every mode. Tracked only while
-            // it was up, a stick still deflected when it went down (R3 is half of the toggle combo,
-            // and pressing it moves the stick) was remembered that way, and the next time the pointer
-            // came up it scrolled or drifted on its own until that stick was touched.
-            mouse_observe(&s.mouse, event);
-
-            // Capture first and alone: while the wizard has a step open the controller drives the
-            // wizard and nothing else — not the combos, not the mouse, and above all not the target.
-            if (capture_feed(&s.capture, event, s.source_axes, s.abs_neutral, now_ms())) {
-                continue;
-            }
-
-            // Track Select/Start/R3 for both combos, regardless of which feature is enabled.
-            if (event->type == EV_KEY) {
-                update_combo_tracking(&s, event);
-            }
-
-            if (handle_home_as_back(&s, event)) {
-                continue;
-            }
-
-            handle_kill_combo_event(&s, event);
-
-            if (s.mouse.mode) {
-                // The pointer reports back what it cannot do itself. R1 asks for the notification
-                // shade because a mouse has no way to drag it down; the commands are idempotent
-                // enough that a stale view of it just costs the user one extra press.
-                if (mouse_handle_event(&s.mouse, event) == MOUSE_ACTION_TOGGLE_SHADE) {
-                    run_command(s.shade_open ? "cmd statusbar collapse"
-                                              : "cmd statusbar expand-notifications");
-                    s.shade_open = !s.shade_open;
-                }
-                continue;
-            }
-
-            if (forward_event(&s, event) != 0) {
-                fprintf(stderr, "Write error to %s: %s\n", target_path, strerror(errno));
-                fatal_write_error = 1;
-                break;
-            }
-        }
-        if (fatal_write_error) {
+        if (process_events(&s, events, event_count) != 0) {
+            fprintf(stderr, "Write error to %s: %s\n", target_path, strerror(errno));
             break;
         }
     }
@@ -1353,7 +1547,16 @@ int main(int argc, char **argv) {
     rumble_stop(&s);
     pad_out_close(&s.pad);
 
-    if (ioctl(s.source_fd, EVIOCGRAB, 0) < 0) {
+    if (s.usb_source) {
+        // Hand the pad back to its kernel driver (if it had one) and drop the claim's record.
+        if (s.urb_pending) {
+            ioctl(s.source_fd, USBDEVFS_DISCARDURB, &s.urb);
+            struct usbdevfs_urb *done = NULL;
+            ioctl(s.source_fd, USBDEVFS_REAPURBNDELAY, &done);
+        }
+        xinput_usb_release(s.source_fd, s.usb.iface, usb_state_path);
+        s.source_fd = -1;
+    } else if (ioctl(s.source_fd, EVIOCGRAB, 0) < 0) {
         fprintf(stderr, "Failed to release source %s: %s\n", source_path, strerror(errno));
     }
 
@@ -1370,7 +1573,9 @@ int main(int argc, char **argv) {
         close(s.control_fd);
     }
     close(s.target_fd);
-    close(s.source_fd);
+    if (s.source_fd >= 0) {
+        close(s.source_fd);
+    }
     // Remove only files that are still ours. The app starts a replacement after waiting a bounded
     // time for us to go; if we outlived that wait, these paths may already belong to the new daemon,
     // and deleting its heartbeat would have its own watchdog shut it down five seconds later.
