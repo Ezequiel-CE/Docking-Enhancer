@@ -43,6 +43,11 @@ internal class InputMirrorFiles(
     val rumbleStateFile: File
         get() = File(filesDir, "input_mirror.rumble")
 
+    // The USB pad the daemon took from its kernel driver to read over usbfs ("bus dev iface"),
+    // handed back by the daemon on exit, or by --heal after a crash.
+    val usbStateFile: File
+        get() = File(filesDir, "input_mirror.usb")
+
     // The live options the daemon re-reads on demand, and the fifo it is told to re-read them on.
     val configFile: File
         get() = File(filesDir, "input_mirror.config.json")

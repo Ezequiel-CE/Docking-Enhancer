@@ -118,7 +118,9 @@ the app chooses every path and passes it on the command line, so none of these n
 the daemon.
 
 **Command line.** `input_mirror SOURCE TARGET [options]`, where `SOURCE` and `TARGET` are
-`/dev/input/eventN` paths. Options:
+`/dev/input/eventN` paths. `SOURCE` may instead be `usb:BUS:DEV:IFACE`: an XInput 360 interface
+(class ff/5d/01) the daemon claims over usbfs (taking it from xpad if bound), reads as a 360 pad and
+rumbles with the 360 packet. The app lists such pads from `/sys/bus/usb/devices`. Options:
 
 | Option | Meaning |
 |---|---|
@@ -127,14 +129,16 @@ the daemon.
 | `--hide-node PATH` (repeatable) | A node to unlink while running and recreate on exit. |
 | `--hidden-state-file PATH` | Where the daemon records what it hid (`input_mirror.hidden`), so a crash can be healed. |
 | `--rumble-state-file PATH` | Where the daemon records `vibrate_input_devices` before setting it to 1 (`input_mirror.rumble`). Without it the daemon never touches the setting, so it never creates the rumble sink. |
+| `--usb-state-file PATH` | Where the daemon records a claimed USB pad as `bus dev iface` (`input_mirror.usb`), so a crash can hand it back to its kernel driver. |
 | `--config-file PATH` | The live config (`input_mirror.config.json`). |
 | `--control-fifo PATH` | The command channel (`input_mirror.ctl`). |
 | `--capture-file PATH` | Where capture results are appended (`input_mirror.capture`). |
 | `--pid-file PATH`, `--heartbeat-file PATH` | Liveness files (`input_mirror.pid`, `input_mirror.heartbeat`). |
 
-`input_mirror --heal [--hidden-state-file PATH] [--rumble-state-file PATH]` is a separate mode: it
-recreates whatever a dead daemon left hidden, puts `vibrate_input_devices` back to the recorded value
-(deleting it when the record says `null`), and exits.
+`input_mirror --heal [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH]`
+is a separate mode: it recreates whatever a dead daemon left hidden, reconnects the kernel driver of a
+USB pad it had claimed, puts `vibrate_input_devices` back to the recorded value (deleting it when the
+record says `null`), and exits.
 
 **Config file.** JSON, written with temp-file-and-rename:
 

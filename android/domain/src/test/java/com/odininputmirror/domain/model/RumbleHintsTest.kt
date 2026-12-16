@@ -15,6 +15,16 @@ class RumbleHintsTest {
     }
 
     @Test
+    fun eightBitDoHintPointsAtTheDongle() {
+        for (product in listOf(0x301c, 0x301b)) {
+            assertEquals(
+                "For rumble, use its 2.4G dongle in X-input mode: hold X while turning it on.",
+                RumbleHints.hintFor(0x2dc8, product),
+            )
+        }
+    }
+
+    @Test
     fun unknownPadHasNoHint() {
         assertNull(RumbleHints.hintFor(0x054c, 0x09cc))
     }

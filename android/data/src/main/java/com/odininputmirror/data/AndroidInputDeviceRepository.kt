@@ -8,6 +8,7 @@ import com.odininputmirror.domain.profile.ControllerIdentity
 import com.odininputmirror.domain.profile.Layout
 import com.odininputmirror.domain.repository.InputDeviceRepository
 import java.io.File
+import java.util.Locale
 
 internal class AndroidInputDeviceRepository(
     private val shell: MirrorShell = UnavailableShell,
@@ -109,13 +110,16 @@ internal class AndroidInputDeviceRepository(
         return TargetTraits(keys = twin.keyBits, axes = twin.absBits)
     }
 
-    private fun readProcEntries(): List<ProcInputEntry> =
-        shell.read("cat /proc/bus/input/devices")
-            .split(Regex("\\n\\s*\\n"))
-            .mapNotNull { parseProcInputBlock(it) }
+    private fun readProcEntries(): List<ProcInputEntry> = parseProcEntries(shell.read("cat /proc/bus/input/devices"))
+
+    private fun parseProcEntries(output: String): List<ProcInputEntry> =
+        output.split(Regex("\\n\\s*\\n")).mapNotNull { parseProcInputBlock(it) }
 
     override fun getConnectedControllers(): List<ControllerDevice> {
-        val procEntries = readProcEntries()
+        // One shell round trip for both: this runs on every supervisor tick.
+        val output = shell.read("cat /proc/bus/input/devices; echo $USB_SCAN_MARKER; $USB_XINPUT_SCAN")
+        val procEntries = parseProcEntries(output.substringBefore(USB_SCAN_MARKER))
+        val usbEntries = parseUsbXInputScan(output.substringAfter(USB_SCAN_MARKER, ""))
         rememberLearnedVendor(procEntries)
 
         val mirroredNames = computeMirroredNames(procEntries)
@@ -128,11 +132,74 @@ internal class AndroidInputDeviceRepository(
             .toList()
         val framework = resolveControllerDevices(candidates, procEntries, mirroredNames)
 
-        val devices = (framework + hiddenSourceDevice(framework, procEntries))
-            .sortedBy { it.controllerNumber }
+        val devices = withUsbXInputPads(
+            (framework + hiddenSourceDevice(framework, procEntries)).sortedBy { it.controllerNumber },
+            usbEntries,
+            procEntries,
+        )
 
         return resolveInternalController(devices, manualInternalGuidProvider())
     }
+
+    /**
+     * The USB pads the daemon reads over usbfs (see xinput_usb.c), added after the framework's.
+     *
+     * A 360 pad the kernel cannot drive (the 8BitDo dongle in X-input) has no evdev node, so this is
+     * the only way it is listed at all. One xpad does drive (a knock-off 360 dongle) is listed by the
+     * framework too, through xpad's node or the firmware's twin of it; that entry is dropped, since
+     * xpad gives it no rumble on these handhelds and the usbfs entry has it. The usbfs entry's path
+     * and identity do not depend on the driver, so the daemon detaching xpad changes nothing here.
+     */
+    internal fun withUsbXInputPads(
+        devices: List<ControllerDevice>,
+        usb: List<UsbXInputEntry>,
+        procEntries: List<ProcInputEntry>,
+    ): List<ControllerDevice> {
+        if (usb.isEmpty()) {
+            return devices
+        }
+        val handheld = handheldSnapshot(procEntries)
+        val driven = procEntries.filter { entry ->
+            usb.any { entry.sysfs.contains("/${it.interfaceName}/") }
+        }
+        val kept = devices.filter { device ->
+            if (device.isKnownInternal) {
+                return@filter true
+            }
+            val entry = procEntries.firstOrNull { it.path == device.path } ?: return@filter true
+            val real = if (handheld.isFirmwareVendor(entry.vendorId)) pairedRealEntry(entry, procEntries) else entry
+            real == null || real !in driven
+        }
+        return kept + usb.map { it.toControllerDevice() }
+    }
+
+    internal fun parseUsbXInputScan(output: String): List<UsbXInputEntry> =
+        output.lineSequence().mapNotNull { line ->
+            val fields = line.trim().split('|', limit = 8)
+            if (fields.size < 7) {
+                return@mapNotNull null
+            }
+            UsbXInputEntry(
+                interfaceName = fields[0].takeIf { it.contains(':') } ?: return@mapNotNull null,
+                bus = fields[1].toIntOrNull() ?: return@mapNotNull null,
+                dev = fields[2].toIntOrNull() ?: return@mapNotNull null,
+                vendorId = fields[3].toIntOrNull(16) ?: return@mapNotNull null,
+                productId = fields[4].toIntOrNull(16) ?: return@mapNotNull null,
+                iface = fields[5].toIntOrNull(16) ?: return@mapNotNull null,
+                driver = fields[6],
+                product = fields.getOrNull(7).orEmpty(),
+            )
+        }.toList()
+
+    private fun UsbXInputEntry.toControllerDevice() = ControllerDevice(
+        name = product.ifBlank { "XInput controller" },
+        path = String.format(Locale.US, "usb:%03d:%03d:%d", bus, dev, iface),
+        guid = guidOf(vendorId, productId),
+        controllerNumber = 0,
+        mappingKey = MappingKey.of(vendorId, productId),
+        // The port, not the bus/device number: those change on every replug, the port does not.
+        stableId = String.format(Locale.US, "%04x:%04x/usb/%s", vendorId, productId, port),
+    )
 
     // Once per poll: keep what this read says about an unlisted handheld's vendor. Read before
     // anything is resolved, so this very poll already uses it.
@@ -437,6 +504,7 @@ internal class AndroidInputDeviceRepository(
         // next line and read that as the value.
         val phys = Regex("P: Phys=([^\\n]*)").find(block)?.groupValues?.getOrNull(1)?.trim().orEmpty()
         val uniq = Regex("U: Uniq=([^\\n]*)").find(block)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val sysfs = Regex("S: Sysfs=(\\S*)").find(block)?.groupValues?.getOrNull(1).orEmpty()
         val inputNumber = Regex("S: Sysfs=\\S*/input(\\d+)\\s*$", RegexOption.MULTILINE).find(block)
             ?.groupValues?.getOrNull(1)?.toIntOrNull()
 
@@ -454,6 +522,7 @@ internal class AndroidInputDeviceRepository(
             phys = phys,
             uniq = uniq,
             inputNumber = inputNumber ?: Int.MAX_VALUE,
+            sysfs = sysfs,
         )
     }
 
@@ -494,11 +563,42 @@ internal class AndroidInputDeviceRepository(
         val uniq: String = "",
         // The N of the kernel's inputN, which only grows: the order the devices were created in.
         val inputNumber: Int = Int.MAX_VALUE,
+        // The device's sysfs path, which for a USB pad runs through its interface ("…/1-1.2:1.0/…").
+        val sysfs: String = "",
     ) {
         val eventNumber: Int
             get() = eventName.removePrefix("event").toIntOrNull() ?: Int.MAX_VALUE
     }
+
+    // One XInput 360 interface (class ff/5d/01) as the sysfs scan reports it.
+    internal data class UsbXInputEntry(
+        val interfaceName: String,  // "1-1.2:1.0"
+        val bus: Int,
+        val dev: Int,
+        val vendorId: Int,
+        val productId: Int,
+        val iface: Int,
+        val driver: String,  // "" when no kernel driver holds it
+        val product: String,
+    ) {
+        val port: String
+            get() = interfaceName.substringBefore(':')
+    }
 }
+
+private const val USB_SCAN_MARKER = "===usb-xinput==="
+
+// Every XInput 360 interface, one line each: interface|busnum|devnum|vendor|product|ifnum|driver|name.
+// The same class match the daemon makes (xinput_iface_matches).
+private const val USB_XINPUT_SCAN =
+    "for i in /sys/bus/usb/devices/*:*; do " +
+        "[ \"\$(cat \$i/bInterfaceClass 2>/dev/null)\" = ff ] && " +
+        "[ \"\$(cat \$i/bInterfaceSubClass 2>/dev/null)\" = 5d ] && " +
+        "[ \"\$(cat \$i/bInterfaceProtocol 2>/dev/null)\" = 01 ] || continue; " +
+        "d=\${i%:*}; drv=; [ -e \$i/driver ] && drv=\$(basename \$(readlink \$i/driver)); " +
+        "echo \"\${i##*/}|\$(cat \$d/busnum)|\$(cat \$d/devnum)|\$(cat \$d/idVendor)|\$(cat \$d/idProduct)|" +
+        "\$(cat \$i/bInterfaceNumber)|\$drv|\$(cat \$d/product 2>/dev/null)\"; " +
+        "done"
 
 internal data class ControllerCandidate(
     val name: String,

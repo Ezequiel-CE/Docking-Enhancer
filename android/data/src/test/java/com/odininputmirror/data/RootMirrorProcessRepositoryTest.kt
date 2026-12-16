@@ -350,6 +350,34 @@ class RootMirrorProcessRepositoryTest {
     }
 
     @Test
+    fun healRunsWithOnlyUsbState() {
+        // The daemon died holding a USB pad it took from xpad: the heal hands it back.
+        files.usbStateFile.writeText("1 7 0\n")
+
+        repository.healOrphanedHideNodes()
+
+        val command = shell.executed.single()
+        assertTrue(command.contains(" --heal "))
+        assertTrue(command.contains("--usb-state-file '${files.usbStateFile.absolutePath}'"))
+    }
+
+    @Test
+    fun startPassesTheUsbStateFile() {
+        repository.start(
+            MirrorStartRequest(
+                source = "usb:001:007:0",
+                target = "/dev/input/event5",
+                homeAsBack = false,
+                comboHoldKillApp = false,
+            ),
+        )
+
+        val command = shell.launchedDaemons.single()
+        assertTrue(command.contains("'usb:001:007:0' '/dev/input/event5'"))
+        assertTrue(command.contains("--usb-state-file '${files.usbStateFile.absolutePath}'"))
+    }
+
+    @Test
     fun healIsNoOpWhenNoHiddenStateFile() {
         repository.healOrphanedHideNodes()
 

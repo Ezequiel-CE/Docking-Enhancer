@@ -900,6 +900,49 @@ class MirrorUseCaseTest {
         assertEquals(AutoMirrorDecision.Running, decision)
     }
 
+    // A USB XInput pad read over usbfs: no /dev/input node, and nothing to hide.
+    private fun usbPad() = ControllerDevice(
+        name = "Controller",
+        path = "usb:001:007:0",
+        guid = "usb-pad",
+        controllerNumber = 0,
+        stableId = "2dc8:310a/usb/1-1",
+    )
+
+    @Test
+    fun startRequestCarriesUsbSource() {
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(localController(), usbPad()),
+            settings = MirrorSettings(),
+            mirrorRunning = false,
+        )
+
+        val request = (decision as AutoMirrorDecision.Start).request
+        assertEquals("usb:001:007:0", request.source)
+        assertTrue(request.hideNodes.isEmpty())
+    }
+
+    // The daemon detaching xpad from the pad changes nothing the decision looks at: the pad keeps
+    // its usbfs path and identity, so the running mirror is left alone.
+    @Test
+    fun detachKeepsTheSameController() {
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(localController(), usbPad()),
+            settings = MirrorSettings(
+                source = "usb:001:007:0",
+                target = "/dev/input/event2",
+                sourceGuid = "usb-pad",
+                targetGuid = "local-guid",
+                favoriteExternalId = "2dc8:310a/usb/1-1",
+            ),
+            mirrorRunning = true,
+        )
+
+        assertEquals(AutoMirrorDecision.Running, decision)
+    }
+
     private fun restartableSettings() = MirrorSettings(
         source = "/dev/input/event9",
         target = "/dev/input/event2",

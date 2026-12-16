@@ -11,10 +11,17 @@ object RumbleHints {
 
     private const val GAMESIR_PS4_MODE = "For rumble, switch it to PS4 mode: hold Home + B for 2 s."
 
+    private const val EIGHTBITDO_DONGLE =
+        "For rumble, use its 2.4G dongle in X-input mode: hold X while turning it on."
+
     private val hints = mapOf(
         // GameSir Tegenaria Lite, in its default (X-input) and Switch modes.
         MappingKey.of(0x3537, 0x1093) to GAMESIR_PS4_MODE,
         MappingKey.of(0x3537, 0x1094) to GAMESIR_PS4_MODE,
+        // 8BitDo Ultimate 2C over Bluetooth or cable: no force feedback reaches the handheld. Its
+        // dongle in X-input mode (2dc8:310a) is read over usbfs, where the daemon drives the motors.
+        MappingKey.of(0x2dc8, 0x301c) to EIGHTBITDO_DONGLE,
+        MappingKey.of(0x2dc8, 0x301b) to EIGHTBITDO_DONGLE,
     )
 
     /** The model-specific advice for this pad, or null when there is none. */

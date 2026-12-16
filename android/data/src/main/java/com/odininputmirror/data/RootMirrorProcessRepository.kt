@@ -62,7 +62,8 @@ internal class RootMirrorProcessRepository(
         val nintendoLayoutArg = if (request.nintendoLayout) " --nintendo-layout" else ""
         val hideNodeArgs = request.hideNodes.joinToString("") { " --hide-node ${it.shellQuote()}" }
         val hiddenStateArg = " --hidden-state-file ${files.hiddenStateFile.absolutePath.shellQuote()}" +
-            " --rumble-state-file ${files.rumbleStateFile.absolutePath.shellQuote()}"
+            " --rumble-state-file ${files.rumbleStateFile.absolutePath.shellQuote()}" +
+            " --usb-state-file ${files.usbStateFile.absolutePath.shellQuote()}"
         val pidFileArg = " --pid-file ${files.pidFile.absolutePath.shellQuote()}"
         val heartbeatFileArg = " --heartbeat-file ${files.heartbeatFile.absolutePath.shellQuote()}"
         // Foreground invocation only; launchDaemon backgrounds it appropriately per backend. The
@@ -127,7 +128,9 @@ internal class RootMirrorProcessRepository(
         val rumbleFile = files.rumbleStateFile
         val hiddenOwed = stateFile.exists() && stateFile.length() > 0L
         val rumbleOwed = rumbleFile.exists()
-        if (!hiddenOwed && !rumbleOwed) {
+        val usbFile = files.usbStateFile
+        val usbOwed = usbFile.exists()
+        if (!hiddenOwed && !rumbleOwed && !usbOwed) {
             return
         }
         val binary = files.ensureBinaryInstalled()
@@ -138,7 +141,8 @@ internal class RootMirrorProcessRepository(
         shell.exec(
             "pidof input_mirror >/dev/null 2>&1 && exit 0; " +
                 "${binary.absolutePath.shellQuote()} --heal --hidden-state-file ${stateFile.absolutePath.shellQuote()}" +
-                " --rumble-state-file ${rumbleFile.absolutePath.shellQuote()}"
+                " --rumble-state-file ${rumbleFile.absolutePath.shellQuote()}" +
+                " --usb-state-file ${usbFile.absolutePath.shellQuote()}"
         )
     }
 

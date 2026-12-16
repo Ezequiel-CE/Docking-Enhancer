@@ -1118,6 +1118,91 @@ class AndroidInputDeviceRepositoryTest {
     }
 
 
+    // -- USB XInput pads read over usbfs -------------------------------------
+
+    private val odinPad = ControllerDevice(
+        name = "Odin Controller",
+        path = "/dev/input/event2",
+        guid = "odin",
+        controllerNumber = 1,
+        isInternal = true,
+        isKnownInternal = true,
+    )
+
+    private fun usbEntry(driver: String = "") = AndroidInputDeviceRepository.UsbXInputEntry(
+        interfaceName = "1-1.2:1.0",
+        bus = 1,
+        dev = 7,
+        vendorId = 0x045e,
+        productId = 0x028e,
+        iface = 0,
+        driver = driver,
+        product = "Controller",
+    )
+
+    @Test
+    fun parseUsbXInputScanReadsEachInterface() {
+        val output = "1-1.2:1.0|1|7|045e|028e|00|xpad|Controller\n" +
+            "1-1:1.0|1|3|2dc8|310a|00||\n" +
+            "garbage line\n"
+
+        val entries = repository.parseUsbXInputScan(output)
+
+        assertEquals(listOf(usbEntry(driver = "xpad")), entries.take(1))
+        assertEquals(2, entries.size)
+        assertEquals(0x2dc8, entries[1].vendorId)
+        assertEquals("", entries[1].driver)
+        assertEquals("1-1", entries[1].port)
+    }
+
+    @Test
+    fun usbXInputPadIsListed() {
+        val listed = repository.withUsbXInputPads(listOf(odinPad), listOf(usbEntry()), emptyList())
+
+        assertEquals(2, listed.size)
+        val pad = listed[1]
+        assertEquals("usb:001:007:0", pad.path)
+        assertEquals("Controller", pad.name)
+        assertFalse(pad.isInternal)
+        assertNull(pad.hideNodePath)
+        assertEquals(MappingKey.of(0x045e, 0x028e), pad.mappingKey)
+        assertEquals("045e:028e/usb/1-1.2", pad.stableId)
+        assertEquals(guidOf(0x045e, 0x028e), pad.guid)
+    }
+
+    @Test
+    fun xpadBoundPadListedOnce() {
+        // xpad drives the pad (no rumble on the Odin's build), and the firmware republishes it: the
+        // framework lists the twin. The usbfs entry, which can rumble, replaces it.
+        val real = procEntry(name = "Microsoft X-Box 360 pad", bus = BUS_USB, vendorId = 0x045e, productId = 0x028e)
+            .copy(sysfs = "/devices/platform/xhci-hcd.0.auto/usb1/1-1/1-1.2/1-1.2:1.0/input/input70")
+        val twin = procEntry(name = "Microsoft X-Box 360 pad", bus = BUS_USB, vendorId = ODIN_VENDOR, productId = 0x0111)
+        val twinDevice = ControllerDevice(
+            name = twin.name,
+            path = twin.path,
+            guid = "twin",
+            controllerNumber = 2,
+        )
+
+        val listed = repository.withUsbXInputPads(
+            listOf(odinPad, twinDevice),
+            listOf(usbEntry(driver = "xpad")),
+            listOf(real, twin),
+        )
+
+        assertEquals(listOf("/dev/input/event2", "usb:001:007:0"), listed.map { it.path })
+    }
+
+    @Test
+    fun usbPadListingSurvivesTheDetach() {
+        // Before: xpad bound, its evdev node and twin listed. After the daemon claims the interface:
+        // no driver, no evdev. The pad must read as the same controller both times.
+        val before = repository.withUsbXInputPads(listOf(odinPad), listOf(usbEntry(driver = "xpad")), emptyList())
+        val after = repository.withUsbXInputPads(listOf(odinPad), listOf(usbEntry()), emptyList())
+
+        assertEquals(before, after)
+    }
+
     private fun procEntry(
         name: String,
         bus: Int,
