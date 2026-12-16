@@ -349,6 +349,20 @@ class RootMirrorProcessRepositoryTest {
         assertTrue(command.contains("--rumble-state-file '${files.rumbleStateFile.absolutePath}'"))
     }
 
+    // A heartbeat from before the launch is the previous daemon's, not an answer from this one.
+    @Test
+    fun answeredSinceLaunchWantsAHeartbeatFromAfterTheLaunch() {
+        files.heartbeatFile.writeText("${now - 500}\n")
+        files.heartbeatFile.setLastModified(now - 500)
+
+        repository.start(MirrorStartRequest(source = "/dev/input/event20", target = "/dev/input/event5", homeAsBack = false, comboHoldKillApp = false))
+        assertFalse(repository.answeredSinceLaunch())
+
+        files.heartbeatFile.writeText("$now\n")
+        files.heartbeatFile.setLastModified(now)
+        assertTrue(repository.answeredSinceLaunch())
+    }
+
     @Test
     fun healRunsWithOnlyUsbState() {
         // The daemon died holding a USB pad it took from xpad: the heal hands it back.

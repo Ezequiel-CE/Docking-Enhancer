@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.widget.Toast
 import com.odininputmirror.data.AppLog
 import com.odininputmirror.data.InputMirrorGraph
@@ -347,7 +348,7 @@ class InputMirrorSupervisorService : Service() {
                         }
                         startGate.onLaunch(now, delivered)
                         announcer.onLaunch(delivered)
-                        sleepMs = if (delivered) POST_LAUNCH_CHECK_MS else SUPERVISOR_INTERVAL_MS
+                        sleepMs = if (delivered) (POST_LAUNCH_CHECK_MS - awaitDaemonAnswer()).coerceAtLeast(100L) else SUPERVISOR_INTERVAL_MS
                     }
                     is AutoMirrorDecision.Restart -> {
                         val request = decision.request.copy(mapping = mappingFor(devices, decision.request.source))
@@ -359,7 +360,7 @@ class InputMirrorSupervisorService : Service() {
                         }
                         startGate.onLaunch(now, delivered)
                         announcer.onLaunch(delivered)
-                        sleepMs = if (delivered) POST_LAUNCH_CHECK_MS else SUPERVISOR_INTERVAL_MS
+                        sleepMs = if (delivered) (POST_LAUNCH_CHECK_MS - awaitDaemonAnswer()).coerceAtLeast(100L) else SUPERVISOR_INTERVAL_MS
                     }
                 }
                 var runningNow = mirrorRunning
@@ -375,7 +376,7 @@ class InputMirrorSupervisorService : Service() {
                         runningNow,
                     )
                 }
-                announce(announcer.next(runningNow))
+                announce(announcer.next(runningNow, graph.processRepository.answeredSinceLaunch()))
             } catch (interrupted: InterruptedException) {
                 // onDestroy interrupted us mid-tick (e.g. during shell IO); exit without publishing
                 // a stale Error notification for a service that is already gone.
@@ -489,6 +490,23 @@ class InputMirrorSupervisorService : Service() {
         val key = devices.firstOrNull { it.path == sourcePath }?.mappingKey
             ?: return ControllerMapping()
         return graph.bindingsFor(key, sourcePath)
+    }
+
+    /**
+     * Wait, briefly, for the daemon just launched to write its first heartbeat, which it does moments
+     * before buzzing the controller. The "on" notice is decided right after this, so it lands with
+     * the buzz instead of a tick later. Returns how long it waited; never more than the post-launch
+     * check would have slept anyway.
+     */
+    private fun awaitDaemonAnswer(): Long {
+        val started = SystemClock.elapsedRealtime()
+        while (SystemClock.elapsedRealtime() - started < POST_LAUNCH_CHECK_MS) {
+            if (graph.processRepository.answeredSinceLaunch()) {
+                break
+            }
+            Thread.sleep(DAEMON_ANSWER_POLL_MS)
+        }
+        return (SystemClock.elapsedRealtime() - started).coerceAtMost(POST_LAUNCH_CHECK_MS)
     }
 
     private fun startMirror(request: MirrorStartRequest): Boolean {
@@ -609,6 +627,7 @@ class InputMirrorSupervisorService : Service() {
         // tell a daemon that died on arrival from one still coming up, and so the earliest a quick
         // retry can fire.
         private const val POST_LAUNCH_CHECK_MS = 1800L
+        private const val DAEMON_ANSWER_POLL_MS = 50L
         // Quiet period after the last controller event before the supervisor decides.
         private const val DEVICE_SETTLE_MS = 250L
         // Quiet period after the last display event: long enough to ride out an HDMI blink, short

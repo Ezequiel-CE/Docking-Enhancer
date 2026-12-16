@@ -20,6 +20,12 @@ interface MirrorProcessRepository {
     fun isRunning(): Boolean
 
     /**
+     * Whether the daemon of the latest [start] has itself reported in (a heartbeat written after the
+     * launch). [isRunning] already says yes during the starting grace, before that daemon exists.
+     */
+    fun answeredSinceLaunch(): Boolean = isRunning()
+
+    /**
      * Whether the daemon binary a running mirror was launched from is the one this build ships.
      * False after an app update that changed the daemon, while the previous version's daemon is still
      * the one running. Defaults to true for backends that cannot tell.

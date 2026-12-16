@@ -32,6 +32,7 @@ internal class RootMirrorProcessRepository(
         runCatching { files.isInstalledBinaryCurrent() }.getOrDefault(true)
 
     override fun start(request: MirrorStartRequest) {
+        launchedAt = nowMillis()
         val binary = files.ensureBinaryInstalled()
 
         // Hand the daemon its config up front so a fresh start and a hot reload read the same
@@ -258,6 +259,14 @@ internal class RootMirrorProcessRepository(
     }
 
     override fun appliedConfigGeneration(): Long? = readHeartbeat()?.generation
+
+    // When the latest start() began. The launch script deletes the old heartbeat and the new daemon
+    // writes its own, so one modified since then is this daemon's.
+    @Volatile
+    private var launchedAt = 0L
+
+    override fun answeredSinceLaunch(): Boolean =
+        isHeartbeatFresh() && files.heartbeatFile.lastModified() >= launchedAt
 
     override fun readHeartbeat(): DaemonHeartbeat? {
         if (!isHeartbeatFresh()) {

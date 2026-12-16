@@ -1185,7 +1185,7 @@ class AndroidInputDeviceRepositoryTest {
         assertEquals(2, listed.size)
         val pad = listed[1]
         assertEquals("usb:001:007:0", pad.path)
-        assertEquals("Controller", pad.name)
+        assertEquals("Xbox 360 Controller", pad.name)
         assertFalse(pad.isInternal)
         assertNull(pad.hideNodePath)
         assertEquals(MappingKey.of(0x045e, 0x028e), pad.mappingKey)
@@ -1237,6 +1237,22 @@ class AndroidInputDeviceRepositoryTest {
         )
 
         assertEquals(listOf("/dev/input/event2", neighbour.path, "usb:001:031:0"), listed.map { it.path })
+    }
+
+    // A knock-off 360 dongle calls itself just "Controller"; xpad used to list it as an X-Box 360 pad.
+    @Test
+    fun aGenericUsbNameReadsAsA360Controller() {
+        for (generic in listOf("Controller", "gamepad", "", "  ")) {
+            val pad = repository.withUsbXInputPads(listOf(odinPad), listOf(usbEntry().copy(product = generic)), emptyList())[1]
+            assertEquals("Xbox 360 Controller", pad.name)
+            assertEquals("045e:028e/usb/1-1.2", pad.stableId)  // a saved pick still matches
+        }
+        val named = repository.withUsbXInputPads(
+            listOf(odinPad),
+            listOf(usbEntry().copy(product = "8BitDo Ultimate 2C Wireless (WUKONG)")),
+            emptyList(),
+        )[1]
+        assertEquals("8BitDo Ultimate 2C Wireless (WUKONG)", named.name)
     }
 
     @Test

@@ -18,6 +18,28 @@ class MirrorStartAnnouncerTest {
         assertNull(MirrorStartAnnouncer().next(mirrorRunning = true))
     }
 
+    // The starting grace calls a just-launched mirror "running" before its daemon exists. Saying "on"
+    // then put the toast up to a second or two ahead of the controller's buzz.
+    @Test
+    fun `a launch waits for the daemon to answer`() {
+        val announcer = MirrorStartAnnouncer()
+        announcer.onLaunch(delivered = true)
+
+        assertNull(announcer.next(mirrorRunning = true, daemonAnswered = false))
+        assertEquals(Notice.On, announcer.next(mirrorRunning = true, daemonAnswered = true))
+        assertNull(announcer.next(mirrorRunning = true, daemonAnswered = true))
+    }
+
+    @Test
+    fun `a launch whose daemon never answers is never announced`() {
+        val announcer = MirrorStartAnnouncer()
+        announcer.onLaunch(delivered = true)
+
+        assertNull(announcer.next(mirrorRunning = true, daemonAnswered = false))
+        assertNull(announcer.next(mirrorRunning = false, daemonAnswered = false))
+        assertNull(announcer.next(mirrorRunning = true, daemonAnswered = true))
+    }
+
     @Test
     fun `a launch is announced in the tick that made it, once`() {
         val announcer = announcedOn()

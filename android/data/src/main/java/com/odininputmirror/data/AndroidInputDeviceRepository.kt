@@ -203,7 +203,7 @@ internal class AndroidInputDeviceRepository(
         }.toList()
 
     private fun UsbXInputEntry.toControllerDevice() = ControllerDevice(
-        name = product.ifBlank { "XInput controller" },
+        name = usbPadName(product),
         path = String.format(Locale.US, "usb:%03d:%03d:%d", bus, dev, iface),
         guid = guidOf(vendorId, productId),
         controllerNumber = 0,
@@ -596,6 +596,13 @@ internal class AndroidInputDeviceRepository(
             get() = interfaceName.substringBefore(':')
     }
 }
+
+// The pad's own USB product string, unless it says nothing ("Controller", as a knock-off 360 dongle
+// does): every interface listed here speaks the 360 protocol, so that is what it is called.
+private val GENERIC_USB_NAMES = setOf("", "controller", "gamepad", "game controller", "usb gamepad", "joystick")
+
+internal fun usbPadName(product: String): String =
+    if (product.trim().lowercase() in GENERIC_USB_NAMES) "Xbox 360 Controller" else product.trim()
 
 private const val USB_SCAN_SCRIPT = "usb_xinput_scan.sh"
 
