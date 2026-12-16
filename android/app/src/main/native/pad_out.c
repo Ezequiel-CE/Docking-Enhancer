@@ -44,12 +44,22 @@ int pad_out_pick(const struct pad_candidate *source, const struct pad_candidate 
         if (matches > 1) {
             return -1;
         }
+        // A pad carrying this uniq is there but cannot rumble: it IS the real pad, and any other
+        // pad of the same name is a different controller.
+        for (int i = 0; i < count; i++) {
+            if (all[i].rdev != source->rdev && strcmp(all[i].uniq, source->uniq) == 0) {
+                return -1;
+            }
+        }
     }
     int match = -1;
     int matches = 0;
     for (int i = 0; i < count; i++) {
+        // A known uniq that disagrees says this is another pad of the same model.
+        int uniq_disagrees = source->uniq[0] != '\0' && all[i].uniq[0] != '\0' &&
+                             strcmp(all[i].uniq, source->uniq) != 0;
         if (all[i].rdev != source->rdev && all[i].has_ff_rumble && source->name[0] != '\0' &&
-            strcmp(all[i].name, source->name) == 0) {
+            !uniq_disagrees && strcmp(all[i].name, source->name) == 0) {
             match = i;
             matches++;
         }

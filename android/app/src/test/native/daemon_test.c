@@ -568,6 +568,20 @@ static void test_pick_ff_node_ambiguous_returns_none(void) {
     CHECK(pad_out_pick(&twins[2], twins, 3) == -1);
 }
 
+// The source's uniq names its real pad, and that pad has no FF: a same-name pad with FF is a
+// different controller, and better no rumble than the wrong pad.
+static void test_pick_uniq_disagrees_returns_none(void) {
+    struct pad_candidate all[3] = {
+        candidate("/sys/class/input/event8", "Wireless Controller", "aa:bb", 0x2dc8, 0, 72),
+        candidate("/sys/class/input/event9", "Wireless Controller", "aa:bb", 0x2020, 0, 73),
+        candidate("/sys/class/input/event10", "Wireless Controller", "cc:dd", 0x2dc8, 1, 74),
+    };
+    CHECK(pad_out_pick(&all[1], all, 3) == -1);
+    // Same with an FF pad that reports no uniq at all.
+    all[2] = candidate("/sys/class/input/event10", "Wireless Controller", "", 0x2dc8, 1, 74);
+    CHECK(pad_out_pick(&all[1], all, 3) == -1);
+}
+
 static void test_pick_ff_node_none(void) {
     struct pad_candidate all[2] = {
         candidate("/sys/class/input/event8", "Wireless Controller", "aa:bb", 0x054c, 0, 72),
@@ -969,6 +983,41 @@ static void test_config_rumble_off_destroys_sink(void) {
     CHECK(s.rumble_state == RUMBLE_OFF);
     CHECK(s.config_generation == 9);
     CHECK(shell_count == 1);
+    CHECK(strcmp(shell_log[0], "settings put system vibrate_input_devices 0") == 0);
+    CHECK(access(state, F_OK) != 0);
+}
+
+// The exit path frees the pad (and a claimed USB interface) BEFORE the slow `settings` restore: the
+// stop command sends KILL half a second after TERM, and a restore that spawns a JVM can eat all of it.
+static struct mirror_state *exiting = NULL;
+static int pad_was_free_at_restore = -1;
+static int sink_was_gone_at_restore = -1;
+static int shell_watching_exit(const char *command, char *out, size_t size) {
+    pad_was_free_at_restore = exiting->pad.upload == NULL;
+    sink_was_gone_at_restore = !rumble_sink_active(&exiting->sink);
+    return fake_shell(command, out, size);
+}
+static void test_exit_frees_the_pad_before_the_restore(void) {
+    struct mirror_state s;
+    init_state(&s);
+    fake_pad(&s.pad);
+    char state[64];
+    temp_path(state, sizeof(state), "rumble_exit");
+    write_text(state, "0\n");
+    s.rumble_state_path = state;
+    s.rumble_started = 1;
+    s.sink.fd = open("/dev/null", O_RDWR);
+    ff_map_init(&s.sink.map);
+    s.sink.out = &s.pad;
+    fake_settings("1");
+    vibrate_shell = shell_watching_exit;
+    exiting = &s;
+
+    shutdown_outputs(&s);
+
+    CHECK(shell_count == 1);
+    CHECK(pad_was_free_at_restore == 1);
+    CHECK(sink_was_gone_at_restore == 1);
     CHECK(strcmp(shell_log[0], "settings put system vibrate_input_devices 0") == 0);
     CHECK(access(state, F_OK) != 0);
 }
@@ -1432,6 +1481,8 @@ int main(void) {
         {"source arg usb", test_source_arg_usb},
         {"usb events reach combos", test_usb_events_reach_combos},
         {"usb unplug ends run", test_usb_unplug_ends_run},
+        {"exit frees the pad before the restore", test_exit_frees_the_pad_before_the_restore},
+        {"pick uniq disagrees returns none", test_pick_uniq_disagrees_returns_none},
     };
     size_t count = sizeof(tests) / sizeof(tests[0]);
     for (size_t i = 0; i < count; i++) {

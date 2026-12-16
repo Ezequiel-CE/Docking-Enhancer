@@ -625,6 +625,33 @@ static void rumble_stop(struct mirror_state *s) {
     }
 }
 
+// Everything that drives the pad goes away on exit: the sink, the pad output, a claimed USB
+// interface, and last the vibration setting. Last because it is the slow one (`settings` starts a
+// JVM) and the stop command follows TERM with KILL: whatever is still owed when that lands waits for
+// the next heal, and a pad left without its driver is the costlier loss. The setting's record stays
+// on disk until the restore succeeds, so a heal can always finish it.
+static void shutdown_outputs(struct mirror_state *s) {
+    int restore = rumble_sink_active(&s->sink);
+    if (restore) {
+        rumble_sink_destroy(&s->sink);
+    }
+    pad_out_close(&s->pad);
+    if (s->usb_source && s->source_fd >= 0) {
+        // Hand the pad back to its kernel driver (if it had one) and drop the claim's record.
+        if (s->urb_pending) {
+            ioctl(s->source_fd, USBDEVFS_DISCARDURB, &s->urb);
+            struct usbdevfs_urb *done = NULL;
+            ioctl(s->source_fd, USBDEVFS_REAPURBNDELAY, &done);
+            s->urb_pending = 0;
+        }
+        xinput_usb_release(s->source_fd, s->usb.iface, s->usb_state_path);
+        s->source_fd = -1;
+    }
+    if (restore) {
+        vibrate_setting_restore(s->rumble_state_path);
+    }
+}
+
 /*
  * Bring rumble to what the config asks for. Failure anywhere only costs the rumble: the sink is not
  * made, or is taken down, and the mirror goes on as before.
@@ -1543,20 +1570,10 @@ int main(int argc, char **argv) {
         }
     }
 
-    // Then rumble: the sink goes, and with it the reason the handheld's motor was silenced.
-    rumble_stop(&s);
-    pad_out_close(&s.pad);
+    // Then the pad's outputs, the USB claim, and the vibration setting, in that order.
+    shutdown_outputs(&s);
 
-    if (s.usb_source) {
-        // Hand the pad back to its kernel driver (if it had one) and drop the claim's record.
-        if (s.urb_pending) {
-            ioctl(s.source_fd, USBDEVFS_DISCARDURB, &s.urb);
-            struct usbdevfs_urb *done = NULL;
-            ioctl(s.source_fd, USBDEVFS_REAPURBNDELAY, &done);
-        }
-        xinput_usb_release(s.source_fd, s.usb.iface, usb_state_path);
-        s.source_fd = -1;
-    } else if (ioctl(s.source_fd, EVIOCGRAB, 0) < 0) {
+    if (!s.usb_source && ioctl(s.source_fd, EVIOCGRAB, 0) < 0) {
         fprintf(stderr, "Failed to release source %s: %s\n", source_path, strerror(errno));
     }
 
