@@ -1,0 +1,28 @@
+diff --git a/cmake/sdlchecks.cmake b/cmake/sdlchecks.cmake
+index b60a871..97601e6 100644
+--- a/cmake/sdlchecks.cmake
++++ b/cmake/sdlchecks.cmake
+@@ -1270,7 +1270,9 @@ macro(CheckHIDAPI)
+         cmake_pop_check_state()
+         if(HAVE_LIBUSB_H)
+           set(HAVE_LIBUSB TRUE)
+-          target_get_dynamic_library(dynamic_libusb LibUSB::LibUSB)
++          if(SDL_HIDAPI_LIBUSB_SHARED)
++            target_get_dynamic_library(dynamic_libusb LibUSB::LibUSB)
++          endif()
+           if(SDL_HIDAPI_LIBUSB_SHARED AND dynamic_libusb)
+             set(HAVE_HIDAPI_LIBUSB_SHARED ON)
+             set(SDL_LIBUSB_DYNAMIC "\"${dynamic_libusb}\"")
+diff --git a/include/SDL3/SDL_platform_defines.h b/include/SDL3/SDL_platform_defines.h
+index 7de110e..489959c 100644
+--- a/include/SDL3/SDL_platform_defines.h
++++ b/include/SDL3/SDL_platform_defines.h
+@@ -101,7 +101,7 @@
+ #define SDL_PLATFORM_LINUX 1
+ #endif
+ 
+-#if defined(ANDROID) || defined(__ANDROID__)
++#if (defined(ANDROID) || defined(__ANDROID__)) && !defined(SDL_ANDROID_AS_LINUX)
+ 
+ /**
+  * A preprocessor macro that is only defined if compiling for Android.

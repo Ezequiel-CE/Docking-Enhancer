@@ -28,6 +28,19 @@ if (-not (Test-Path $Clang)) {
 
 New-Item -ItemType Directory -Force -Path $AssetDir | Out-Null
 
+# SDL3 and the libraries it needs, built (or found up to date) out of third-party/sdl.
+& (Join-Path $PSScriptRoot "build-sdl-deps.ps1")
+$Deps = Join-Path $Root "android/app/build/sdl-deps"
+# libudev is whole-archive: nothing in our code calls it, SDL looks its symbols up at run time with
+# dlsym, and --export-dynamic is what makes them visible to that lookup.
+$Link = @(
+    "-I$Deps/include",
+    "-Wl,--gc-sections", "-Wl,-s", "-Wl,--export-dynamic",
+    "$Deps/lib/libSDL3.a", "$Deps/lib/libusb-1.0.a",
+    "-Wl,--whole-archive", "$Deps/lib/libudev.a", "-Wl,--no-whole-archive",
+    "-llog", "-ldl", "-lm"
+)
+
 # -Werror because the artifact this produces is COMMITTED: a warning introduced in a change is
 # invisible to anyone who doesn't happen to run this script, so the build has to be the thing that
 # refuses. The hardening flags are not optional for a process that runs as root holding an exclusive
@@ -44,7 +57,7 @@ $CFlags = @(
     "-Wl,-z,noexecstack"
 )
 
-& $Clang @CFlags @Sources -o $Output
+& $Clang @CFlags @Sources @Link -o $Output
 if ($LASTEXITCODE -ne 0) {
     throw "NDK build failed with exit code $LASTEXITCODE"
 }
@@ -56,3 +69,4 @@ Set-Content -Path "$Output.sha256" -Value $Hash -Encoding ascii -NoNewline
 
 Write-Host "Built $Output"
 Write-Host "  sha256 $Hash"
+Write-Host ("  size   {0:N0} bytes" -f (Get-Item $Output).Length)

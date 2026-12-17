@@ -34,3 +34,7 @@ android/app/src/main/assets/input_mirror/input_mirror binary
 *.aab     binary
 *.jks     binary
 *.keystore binary
+
+# Patches to third-party sources are applied with `git apply`, which wants the line endings they were
+# made with.
+*.patch text eol=lf

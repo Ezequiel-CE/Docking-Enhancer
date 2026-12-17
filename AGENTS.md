@@ -24,6 +24,7 @@
 - Check the committed binary matches its sources: `powershell -File scripts/check-input-mirror-sync.ps1`.
 - Compile without packaging (fastest sanity check): `./gradlew :app:compileDebugKotlin`
 - Build native mirror binary: `powershell -ExecutionPolicy Bypass -File scripts/build-input-mirror.ps1`
+  (first builds SDL3/libusb/libudev-zero via `scripts/build-sdl-deps.ps1`; needs the SDK's CMake).
 - Release APK: `./gradlew :app:assembleRelease`. Left UNSIGNED unless `android/keystore.properties`
   exists — deliberate, so a missing keystore never silently ships a debug-signed build.
 

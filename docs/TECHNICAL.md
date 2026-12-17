@@ -262,6 +262,21 @@ source is newer than it, and the tracked `pre-commit` hook (install once with
 `scripts/install-hooks.ps1`) refuses a commit that touches `native/*.c` without staging the rebuilt
 binary. That trio is as close to CI as a project needing a handheld to test can get.
 
+### The controller driver layer (SDL3)
+
+The daemon links SDL3 statically, with libusb and libudev-zero, for its controller drivers (see
+`docs/superpowers/specs/2026-12-17-sdl-input-design.md`). `scripts/build-input-mirror.ps1` first runs
+`scripts/build-sdl-deps.ps1`, which downloads the versions pinned in `third-party/sdl/VERSIONS`
+(refusing any archive whose SHA-256 differs), applies `third-party/sdl/patches`, and builds the three
+static libraries into `android/app/build/sdl-deps`. That step needs the SDK's CMake (SDK Manager →
+CMake) besides the NDK, and runs only when those inputs change.
+
+SDL is built for the handheld as a **Linux** target (`third-party/sdl/linux-ndk.cmake`): its Android
+backends need Java, which a root daemon does not have. The patch keeps `SDL_PLATFORM_LINUX` defined on
+bionic and lets libusb link statically. libudev-zero answers SDL's libudev calls from sysfs, since
+Android runs no udev daemon; SDL finds those symbols with `dlsym`, so the daemon links it whole and with
+`--export-dynamic`.
+
 It targets `arm64-v8a` and drops the result into
 `android/app/src/main/assets/input_mirror/input_mirror`, which is tracked intentionally so users
 don't need an NDK. **Rebuild and commit it in the same commit as any native source change**, or the
