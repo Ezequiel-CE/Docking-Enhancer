@@ -6,9 +6,11 @@ import java.io.File
  * Runs `input_mirror --scan` for the controller list, which is read on every supervisor tick.
  *
  * A scan starts SDL and opens each pad it finds, for about a second, so it runs only when something
- * that could change its answer has: the hidraw nodes, the USB devices, the mirror's pid or the
- * binary. The pad a running mirror holds is skipped (`--skip`: opening it again would send it SDL's
- * init a second time) and its line kept from the previous answer, so the list never loses it. Otherwise the last answer is read from [cacheFile].
+ * that could change its answer has: the hidraw nodes and the device behind each (a pad switching
+ * mode keeps its node's name), the USB devices and their numbers, the mirror's pid or the
+ * binary; otherwise the last answer is read from [cacheFile]. The pad a running mirror holds is
+ * skipped (`--skip`: opening it again would send it SDL's init a second time) and its line kept
+ * from the previous answer, so the list never loses it.
  * The script runs as root, so the cache is written where the daemon's own files are.
  */
 internal class SdlScanner(
@@ -27,7 +29,7 @@ internal class SdlScanner(
     private fun script(binary: String, cache: String, heartbeat: String): String = """
         B='@B@'; C='@C@'; HB='@HB@'
         P=¤(pidof input_mirror | cut -d' ' -f1)
-        sig="¤(ls /sys/class/hidraw 2>/dev/null | tr '\n' ' ')|¤(ls /sys/bus/usb/devices 2>/dev/null | tr '\n' ' ')|¤P|¤(ls -l "¤B" 2>/dev/null)"
+        sig="¤(ls -l /sys/class/hidraw 2>/dev/null | tr '\n' ' ')|¤(ls /sys/bus/usb/devices 2>/dev/null | tr '\n' ' ')|¤(cat /sys/bus/usb/devices/*/devnum 2>/dev/null | tr '\n' ' ')|¤P|¤(ls -l "¤B" 2>/dev/null)"
         if [ "¤sig" != "¤(cat "¤C.sig" 2>/dev/null)" ]; then
           # The running mirror's source, from its own command line: it is there from the first
           # instant, before any heartbeat. An sdl: source is skipped, and its line carried over.

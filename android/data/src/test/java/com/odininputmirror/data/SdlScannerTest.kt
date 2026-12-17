@@ -45,6 +45,11 @@ class SdlScannerTest {
         assertTrue(script.contains("\"${'$'}B\" --scan"))
         // The cache is reused while the hidraw nodes, USB devices, mirror pid and binary stay the same.
         assertTrue(script.contains("/sys/class/hidraw") && script.contains("/sys/bus/usb/devices"))
+        // A pad switching mode keeps its node names (hidraw0, the same USB port) but comes back as a
+        // new device: the signature follows each hidraw node's device and each USB device's number,
+        // or the old mode's pad stays listed.
+        assertTrue(script.contains("ls -l /sys/class/hidraw"))
+        assertTrue(script.contains("/sys/bus/usb/devices/*/devnum"))
         assertTrue(script.contains("pidof input_mirror"))
         // The pad the mirror holds is named in its heartbeat; the scan leaves it alone.
         assertTrue(script.contains("'/data/user/0/com.odininputmirror/files/input_mirror.heartbeat'"))
