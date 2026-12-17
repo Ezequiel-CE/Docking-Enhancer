@@ -961,8 +961,8 @@ PID_BEFORE=$(mirror_pid)
 if [ -z "$PID_BEFORE" ]; then
     bad "el daemon arranco con un pad que vibra"
 else
-    if grep -q '^upload [0-9]* 32768 32768 150$' $FFLOG && grep -q '^play [0-9]* 1$' $FFLOG; then
-        ok "zumbido de activacion de 150 ms en el pad"
+    if grep -q '^upload [0-9]* 32768 32768 250$' $FFLOG && grep -q '^play [0-9]* 1$' $FFLOG; then
+        ok "zumbido de activacion de 250 ms en el pad"
     else
         bad "no llego el zumbido de activacion [$(tr '\n' ';' < $FFLOG)]"
     fi

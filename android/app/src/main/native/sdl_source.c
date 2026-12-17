@@ -99,6 +99,25 @@ static SDL_JoystickID find_pad(int *order) {
     return found;
 }
 
+// The serial HIDAPI enumerated for a path, read without opening the pad. Spaces and control
+// characters become '_': the scan line is tab-separated.
+static void hid_serial_for_path(const char *path, char *out, size_t size) {
+    out[0] = '\0';
+    SDL_hid_device_info *all = SDL_hid_enumerate(0, 0);
+    for (SDL_hid_device_info *d = all; d != NULL; d = d->next) {
+        if (d->path != NULL && strcmp(d->path, path) == 0 && d->serial_number != NULL) {
+            size_t i = 0;
+            for (; d->serial_number[i] != 0 && i + 1 < size; i++) {
+                wchar_t c = d->serial_number[i];
+                out[i] = c > 0x20 && c < 0x7f ? (char)c : '_';
+            }
+            out[i] = '\0';
+            break;
+        }
+    }
+    SDL_hid_free_enumeration(all);
+}
+
 static void fill_info(SDL_Gamepad *pad, struct sdl_info *info) {
     memset(info, 0, sizeof(*info));
     SDL_GUIDToString(SDL_GetGamepadGUIDForID(SDL_GetGamepadID(pad)), info->guid, sizeof(info->guid));
@@ -108,7 +127,13 @@ static void fill_info(SDL_Gamepad *pad, struct sdl_info *info) {
     }
     sdl_map_display_name(info->guid, SDL_GetGamepadVendor(pad), info->driver, SDL_GetGamepadName(pad), info->name,
                          sizeof(info->name));
-    copy_str(info->serial, sizeof(info->serial), SDL_GetGamepadSerial(pad));
+    // The serial the pad enumerates with (its USB serial, or its Bluetooth MAC), as a scan reads it
+    // without opening the pad, and as the kernel reported it before SDL: a favourite saved from
+    // either list is the same pad in the other. SDL's own serial (read during its handshake) is not.
+    const char *path = SDL_GetGamepadPath(pad);
+    if (path != NULL) {
+        hid_serial_for_path(path, info->serial, sizeof(info->serial));
+    }
     info->vendor = SDL_GetGamepadVendor(pad);
     info->product = SDL_GetGamepadProduct(pad);
     info->can_rumble = SDL_GetBooleanProperty(SDL_GetGamepadProperties(pad),
@@ -206,9 +231,15 @@ static void *thread_main(void *unused) {
     sdl_map_set_quirks(&map, sdl_map_quirks_for_guid(st.info.guid));
     struct input_event batch[BATCH_MAX + 1];
     int count = 0;
+    long long last_input = now_ms();
     while (!st.quit) {
+        // SDL's own wait polls every millisecond while a pad is open, whatever the pad does. Pumped
+        // here instead, on a cadence that slows down once the pad goes quiet; a rumble request
+        // still wakes the thread at once.
+        struct pollfd cmd = {.fd = st.cmd_r, .events = POLLIN};
+        poll(&cmd, 1, sdl_pump_interval_ms(now_ms() - last_input));
         SDL_Event e;
-        int have = SDL_WaitEventTimeout(&e, 5);
+        int have = SDL_PollEvent(&e);
         while (have) {
             struct input_event *slot = &batch[count];
             int room = BATCH_MAX - count;
@@ -216,11 +247,13 @@ static void *thread_main(void *unused) {
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
             case SDL_EVENT_GAMEPAD_BUTTON_UP:
                 if (e.gbutton.which == id) {
+                    last_input = now_ms();
                     count += sdl_map_button(&map, e.gbutton.button, e.gbutton.down, slot, room);
                 }
                 break;
             case SDL_EVENT_GAMEPAD_AXIS_MOTION:
                 if (e.gaxis.which == id) {
+                    last_input = now_ms();
                     count += sdl_map_axis(e.gaxis.axis, e.gaxis.value, slot, room);
                 }
                 break;
@@ -347,6 +380,11 @@ static int sdl_rumble(unsigned short strong, unsigned short weak, unsigned short
 
 #define SCAN_MAX 16
 
+// Every pad these drivers handle has motors; the mirror learns the truth when it opens the pad.
+static int type_can_rumble(SDL_GamepadType type) {
+    return type != SDL_GAMEPAD_TYPE_UNKNOWN && type != SDL_GAMEPAD_TYPE_STANDARD;
+}
+
 static int sdl_scan(int settle_ms, const char *skip, sdl_scan_emit emit, void *ctx) {
     if (st.running) {
         return -1;
@@ -391,28 +429,24 @@ static int sdl_scan(int settle_ms, const char *skip, sdl_scan_emit emit, void *c
         }
         int n = seen_count[slot]++;
 
+        // Listed without opening: opening a pad runs its driver's setup (report mode, lights, player
+        // LED), and a pad Android is using directly must come out of a scan the way it went in.
         struct sdl_info info;
-        SDL_Gamepad *pad = SDL_OpenGamepad(ids[i]);
-        if (pad != NULL) {
-            fill_info(pad, &info);
-        } else {
-            // Held elsewhere (the running mirror): what SDL knows without opening it.
-            memset(&info, 0, sizeof(info));
-            SDL_GUIDToString(SDL_GetGamepadGUIDForID(ids[i]), info.guid, sizeof(info.guid));
-            copy_str(info.driver, sizeof(info.driver), SDL_GetGamepadStringForType(SDL_GetGamepadTypeForID(ids[i])));
-            info.vendor = SDL_GetGamepadVendorForID(ids[i]);
-            sdl_map_display_name(info.guid, info.vendor, info.driver, SDL_GetGamepadNameForID(ids[i]), info.name,
-                                 sizeof(info.name));
-            info.product = SDL_GetGamepadProductForID(ids[i]);
-        }
+        memset(&info, 0, sizeof(info));
+        SDL_GamepadType type = SDL_GetGamepadTypeForID(ids[i]);
+        SDL_GUIDToString(SDL_GetGamepadGUIDForID(ids[i]), info.guid, sizeof(info.guid));
+        copy_str(info.driver, sizeof(info.driver), SDL_GetGamepadStringForType(type));
         if (info.driver[0] == '\0') {
             copy_str(info.driver, sizeof(info.driver), "standard");
         }
+        info.vendor = SDL_GetGamepadVendorForID(ids[i]);
+        info.product = SDL_GetGamepadProductForID(ids[i]);
+        sdl_map_display_name(info.guid, info.vendor, info.driver, SDL_GetGamepadNameForID(ids[i]), info.name,
+                             sizeof(info.name));
+        hid_serial_for_path(path, info.serial, sizeof(info.serial));
+        info.can_rumble = type_can_rumble(type);
         info.n = n;
         emit(&info, path, n, ctx);
-        if (pad != NULL) {
-            SDL_CloseGamepad(pad);
-        }
     }
     SDL_free(ids);
     SDL_Quit();

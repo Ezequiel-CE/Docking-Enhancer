@@ -121,6 +121,12 @@ void sdl_map_set_quirks(struct sdl_map_state *st, int quirks) {
     st->quirks = quirks;
 }
 
+int sdl_pump_interval_ms(long long since_input_ms) {
+    // 1 ms in use: as quick as SDL's own wait was. 8 ms idle: an eighth of the wake-ups, and the first
+    // press after a pause waits at most 8 ms more.
+    return since_input_ms < 1000 ? 1 : 8;
+}
+
 int sdl_map_button(struct sdl_map_state *st, int sdl_button, int down, struct input_event *out, int max) {
     if ((st->quirks & SDLM_QUIRK_TOUCHPAD_IS_SELECT) && sdl_button == SDLM_BUTTON_TOUCHPAD) {
         return sdlm_put(out, max, EV_KEY, BTN_SELECT, down ? 1 : 0);

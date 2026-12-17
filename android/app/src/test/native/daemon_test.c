@@ -1156,6 +1156,16 @@ static void test_sdl_map_face_buttons_match_the_odin(void) {
     CHECK(sdl_map_button(&st, 3, 1, out, 4) == 1 && out[0].code == 0x134);  // north: Y
 }
 
+// SDL cannot sleep until a pad reports: it is pumped on a timer. Every 1 ms while the pad is in use,
+// so input is as quick as before; after a second without input, every 8 ms, so an idle pad no longer
+// wakes the handheld a thousand times a second.
+static void test_sdl_pump_interval_backs_off_when_idle(void) {
+    CHECK(sdl_pump_interval_ms(0) == 1);
+    CHECK(sdl_pump_interval_ms(999) == 1);
+    CHECK(sdl_pump_interval_ms(1000) == 8);
+    CHECK(sdl_pump_interval_ms(600000) == 8);
+}
+
 static void test_sdl_map_drops_touchpad(void) {
     struct sdl_map_state st;
     sdl_map_init(&st);
@@ -1354,6 +1364,8 @@ static void note_exit_step(const char *step) {
     exit_steps++;
 }
 static int fake_sdl_index = -9;
+static int fake_sdl_read_fd = -1;
+static int fake_sdl_read_open_at_stop = -1;
 static int fake_sdl_start(const char *path, int index, int timeout_ms, struct sdl_info *info) {
     (void)timeout_ms;
     fake_sdl_starts++;
@@ -1367,6 +1379,7 @@ static int fake_sdl_start(const char *path, int index, int timeout_ms, struct sd
         return -1;
     }
     fake_sdl_write_fd = fds[1];
+    fake_sdl_read_fd = fds[0];
     memset(info, 0, sizeof(*info));
     snprintf(info->driver, sizeof(info->driver), "ps4");
     snprintf(info->name, sizeof(info->name), "Fake Pad");
@@ -1385,6 +1398,7 @@ static int fake_sdl_rumble(unsigned short strong, unsigned short weak, unsigned 
 }
 static void fake_sdl_stop(void) {
     fake_sdl_stops++;
+    fake_sdl_read_open_at_stop = fake_sdl_read_fd >= 0 && fcntl(fake_sdl_read_fd, F_GETFD) != -1;
     note_exit_step("sdl stop");
 }
 static int fake_sdl_scans = 0;
@@ -1888,6 +1902,22 @@ static void test_source_arg_sdl(void) {
 // The pad's own evdev nodes, when the firmware left them, are found from its hidraw node: all of
 // them (pad, touchpad, motion sensors) are held, so Android reads none of them while SDL drives the
 // pad, and each may then be hidden whatever its vendor. The firmware's twin is hidden by its vendor.
+// Stopping SDL closes the read end of its event pipe first: a thread blocked writing into a full pipe
+// then fails instead of holding the join, and the daemon's exit, forever.
+static void sdl_stop_closes_the_pipe_first(void) {
+    char hid[] = "/tmp/sdl_stopXXXXXX";
+    make_hid_sysfs(hid);
+    struct mirror_state s;
+    init_state(&s);
+    fake_sdl_fail = 0;
+    CHECK(open_source(&s, "sdl:/dev/hidraw0#0", hid, INPUT_DRIVER_AUTO) == 0);
+    fake_sdl_read_open_at_stop = -1;
+    sdl_source_stop(&s);
+    CHECK(fake_sdl_read_open_at_stop == 0);
+    CHECK(s.source_fd == -1);
+    close(fake_sdl_write_fd);
+}
+
 static void sdl_source_hides_its_twin(void) {
     char hid[] = "/tmp/sdl_twinXXXXXX";
     make_hid_sysfs(hid);
@@ -2017,6 +2047,7 @@ int main(void) {
         {"sdl map dpad to hat", test_sdl_map_dpad_to_hat},
         {"sdl map trigger range", test_sdl_map_trigger_range},
         {"sdl map face buttons match the odin", test_sdl_map_face_buttons_match_the_odin},
+        {"sdl pump interval backs off when idle", test_sdl_pump_interval_backs_off_when_idle},
         {"sdl map drops touchpad", test_sdl_map_drops_touchpad},
         {"sdl map gamesir ps4 swaps select and capture", test_sdl_map_gamesir_ps4_swaps_select_and_capture},
         {"sdl map display name", test_sdl_map_display_name},
@@ -2045,6 +2076,7 @@ int main(void) {
         {"source arg usb", test_source_arg_usb},
         {"usb source without sdl ends the run", usb_source_without_sdl_ends_the_run},
         {"source arg sdl", test_source_arg_sdl},
+        {"sdl stop closes the pipe first", sdl_stop_closes_the_pipe_first},
         {"sdl source hides its twin", sdl_source_hides_its_twin},
         {"exit frees the pad before the restore", test_exit_frees_the_pad_before_the_restore},
         {"pick uniq disagrees returns none", test_pick_uniq_disagrees_returns_none},

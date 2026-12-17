@@ -655,6 +655,12 @@ static void sdl_source_stop(struct mirror_state *s) {
     if (!s->sdl_active) {
         return;
     }
+    // The read end of SDL's event pipe goes first: a thread blocked writing into a full pipe then
+    // fails with EPIPE (it takes no signals) instead of holding the join, and the run, forever.
+    if (s->source_fd >= 0) {
+        close(s->source_fd);
+        s->source_fd = -1;
+    }
     sdl->stop();
     s->sdl_active = 0;
     if (s->sdl_usb && s->usb_state_path != NULL) {
@@ -1306,8 +1312,6 @@ static int open_source(struct mirror_state *s, const char *source_path, const ch
         if (s->grab_fd < 0) {
             fprintf(stderr, "Failed to open source %s: %s\n", source_path, strerror(errno));
             sdl_source_stop(s);
-            close(s->source_fd);
-            s->source_fd = -1;
             return -1;
         }
         return 0;
@@ -1707,7 +1711,7 @@ int main(int argc, char **argv) {
         pad_opened = pad_out_open(&s.pad, s.source_fd);
     }
     if (pad_opened == 0 && s.activation_buzz) {
-        pad_out_rumble(&s.pad, 0x8000, 0x8000, 150);
+        pad_out_rumble(&s.pad, 0x8000, 0x8000, 250);
     }
     // A setting a previous daemon left switched on is recorded in the state file still, and
     // rumble_sync keeps that record rather than writing its own over it.

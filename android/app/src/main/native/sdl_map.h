@@ -64,6 +64,12 @@ int sdl_map_quirks_for_guid(const char *guid);
 
 void sdl_map_set_quirks(struct sdl_map_state *st, int quirks);
 
+/**
+ * How long the SDL thread sleeps between pumps, given how long ago the pad last sent input. SDL
+ * cannot block until a pad reports, so it is polled: fast while the pad is in use, slow once idle.
+ */
+int sdl_pump_interval_ms(long long since_input_ms);
+
 /** The pad an SDL type string ("ps4", "xbox360", "switchpro") passes as, for a name; NULL if none. */
 const char *sdl_map_mode_label(const char *type);
 
