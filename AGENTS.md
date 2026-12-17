@@ -114,6 +114,10 @@
   the Odin, but it describes the pad rather than the firmware: it misfires when a firmware clones the
   real pad's bits and still translates its codes, and when a pad's own bits happen to equal the
   template. Revisit if a measurement contradicts the chosen rule.
+- **GameSir over Bluetooth:** `known_pads` in `sdl_map.c` fingerprints the GameSir by its USB-mode
+  name CRC (PS4 mode) and version 0x0179 (Switch mode). Over Bluetooth either may differ, and the pad
+  would fall back to "PS4 Controller" without the Select quirk. Check with `input_mirror --scan` and
+  the pad paired over Bluetooth in each mode; add the guids it prints.
 - **Retroid Pocket 6:** the rule assumes its twin's bits equal its built-in pad's (2022:3001). Confirm
   with a `/proc/bus/input/devices` dump taken with an external pad connected.
 
