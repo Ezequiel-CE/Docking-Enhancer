@@ -129,7 +129,8 @@ rumbles with the 360 packet. The app lists such pads from `/sys/bus/usb/devices`
 | `--hide-node PATH` (repeatable) | A node to unlink while running and recreate on exit. |
 | `--hidden-state-file PATH` | Where the daemon records what it hid (`input_mirror.hidden`), so a crash can be healed. |
 | `--rumble-state-file PATH` | Where the daemon records `vibrate_input_devices` before setting it to 1 (`input_mirror.rumble`). Without it the daemon never touches the setting, so it never creates the rumble sink. |
-| `--usb-state-file PATH` | Where the daemon records a claimed USB pad as `bus dev iface` (`input_mirror.usb`), so a crash can hand it back to its kernel driver. |
+| `--usb-state-file PATH` | Where the daemon records a claimed USB pad as `bus dev iface` (`input_mirror.usb`), so a crash can hand it back to its kernel driver. SDL's libusb hold on a pad is recorded the same way. |
+| `--input-driver auto\|sdl\|kernel` | Who reads the pad. `auto` (the default): SDL when the source is a pad SDL has a HIDAPI driver for (its hidraw node, or its USB interface through libusb), the kernel otherwise or when SDL does not open it within 3 s. `sdl`: SDL or exit. `kernel`: never SDL. |
 | `--config-file PATH` | The live config (`input_mirror.config.json`). |
 | `--control-fifo PATH` | The command channel (`input_mirror.ctl`). |
 | `--capture-file PATH` | Where capture results are appended (`input_mirror.capture`). |
@@ -178,6 +179,8 @@ A capture step with no command for 30 s ends on its own, so a crashed wizard can
 the liveness check reads (stale after 5 s). Line 2 is `generation N`, the config the daemon is
 actually running. Line 3 is `rumble ok|no_ff|off`: game vibration is reaching the external pad, the
 pad cannot take it (no force feedback the daemon can reach), or it is off (turned off, or it failed).
+Line 4 is `input sdl <type>` (SDL reads the pad; `<type>` is SDL's name for it, such as `ps4` or
+`xbox360`) or `input kernel`. Each line is `key value`, and a reader skips keys it does not know.
 The pid file holds the daemon's pid; the daemon deletes both on exit, but only if
 they are still its own.
 

@@ -19,4 +19,6 @@ enum class RumbleState {
 data class DaemonHeartbeat(
     val generation: Long? = null,
     val rumble: RumbleState? = null,
+    /** Who reads the pad: "sdl <type>" (SDL's driver, e.g. "sdl ps4") or "kernel". */
+    val inputDriver: String? = null,
 )

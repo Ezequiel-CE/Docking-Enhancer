@@ -72,6 +72,7 @@ internal const val HEARTBEAT_STALE_MS = 5000L
 // heartbeat stays the timestamp the liveness check reads; everything after is "key value" pairs.
 internal const val GENERATION_PREFIX = "generation "
 internal const val RUMBLE_PREFIX = "rumble "
+internal const val INPUT_PREFIX = "input "
 // Commands the control fifo carries. It is a channel rather than a signal precisely so that the
 // mapping wizard's capture steps could join it without any new machinery.
 internal const val RELOAD_COMMAND = "reload\n"

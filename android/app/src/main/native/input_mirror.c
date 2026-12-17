@@ -21,6 +21,8 @@
 #include "mouse.h"
 #include "pad_out.h"
 #include "rumble_sink.h"
+#include "sdl_map.h"
+#include "sdl_resolve.h"
 #include "sdl_source.h"
 #include "vibrate_setting.h"
 #include "xinput_usb.h"
@@ -411,6 +413,16 @@ struct mirror_state {
     // Where a claimed USB pad is recorded while the daemon holds it (see xinput_usb.h).
     const char *usb_state_path;
 
+    // Who reads the pad. With SDL (sdl_active), `source_fd` is the SDL thread's event pipe and
+    // `grab_fd` the pad's evdev node, if it has one: still grabbed and hidden so Android never sees the
+    // pad twice, its events drained and dropped. `sdl_usb`: SDL holds a USB interface through libusb,
+    // recorded in usb_state_path like our own claim. `input_driver` is what the heartbeat reports.
+    int sdl_active;
+    int sdl_usb;
+    int sdl_can_rumble;
+    int grab_fd;
+    char input_driver[48];
+
     // A 360 pad read straight from usbfs instead of an evdev node (source "usb:BUS:DEV:IFACE").
     // `source_fd` is then the usbfs fd, and the pad's reports arrive through one interrupt URB kept
     // in flight: completed, turned into events, and put back.
@@ -429,6 +441,8 @@ static void init_state(struct mirror_state *s) {
     mouse_init(&s->mouse);
     s->source_fd = -1;
     s->target_fd = -1;
+    s->grab_fd = -1;
+    snprintf(s->input_driver, sizeof(s->input_driver), "kernel");
     s->control_fd = -1;
     s->heartbeat_fd = -1;
     s->activation_buzz = 1;
@@ -498,9 +512,10 @@ static void write_heartbeat(struct mirror_state *s) {
     // Line 1 stays exactly the timestamp: the app judges liveness by this file's mtime and
     // non-emptiness, and nothing appended below may disturb that. Line 2 carries the generation of
     // the config actually in force, which is how a reload is acknowledged.
-    char stamp[128];
-    int length = snprintf(stamp, sizeof(stamp), "%lld\ngeneration %lld\nrumble %s\n", now_ms(),
-                          s->config_generation, rumble_state_name(s->rumble_state));
+    char stamp[192];
+    int length = snprintf(stamp, sizeof(stamp), "%lld\ngeneration %lld\nrumble %s\ninput %s\n", now_ms(),
+                          s->config_generation, rumble_state_name(s->rumble_state),
+                          s->input_driver[0] != '\0' ? s->input_driver : "kernel");
     if (length <= 0 || (size_t)length >= sizeof(stamp)) {
         return;
     }
@@ -632,7 +647,23 @@ static void rumble_stop(struct mirror_state *s) {
 // JVM) and the stop command follows TERM with KILL: whatever is still owed when that lands waits for
 // the next heal, and a pad left without its driver is the costlier loss. The setting's record stays
 // on disk until the restore succeeds, so a heal can always finish it.
+// Hand the pad back: SDL closes it (reattaching a kernel driver it detached from a USB pad), and a
+// clean stop settles the USB record, which only a crash leaves for the heal.
+static void sdl_source_stop(struct mirror_state *s) {
+    if (!s->sdl_active) {
+        return;
+    }
+    sdl->stop();
+    s->sdl_active = 0;
+    if (s->sdl_usb && s->usb_state_path != NULL) {
+        unlink(s->usb_state_path);
+    }
+    s->sdl_usb = 0;
+}
+
 static void shutdown_outputs(struct mirror_state *s) {
+    // SDL first: it is what holds the pad, and stopping it is what frees it.
+    sdl_source_stop(s);
     int restore = rumble_sink_active(&s->sink);
     if (restore) {
         rumble_sink_destroy(&s->sink);
@@ -1103,7 +1134,7 @@ static int sdl_motor_send(void *ctx, unsigned short strong, unsigned short weak,
     return sdl->rumble(strong, weak, duration_ms);
 }
 
-__attribute__((unused)) static int sdl_out_open(struct pad_out *o) {
+static int sdl_out_open(struct pad_out *o) {
     return motor_out_open(o, sdl_motor_send, NULL, NULL);
 }
 
@@ -1138,6 +1169,121 @@ static int source_read(struct mirror_state *s) {
         return -1;
     }
     return 0;
+}
+
+enum input_driver { INPUT_DRIVER_AUTO, INPUT_DRIVER_SDL, INPUT_DRIVER_KERNEL };
+
+// How long SDL may take to open a pad (its driver's handshake included) before the kernel takes it.
+static const int SDL_OPEN_TIMEOUT_MS = 3000;
+
+// --input-driver: auto (SDL when it has a driver for the pad, else the kernel), sdl (SDL or nothing,
+// for testing), kernel (never SDL).
+static int parse_input_driver(const char *value, int *out) {
+    if (strcmp(value, "auto") == 0) {
+        *out = INPUT_DRIVER_AUTO;
+    } else if (strcmp(value, "sdl") == 0) {
+        *out = INPUT_DRIVER_SDL;
+    } else if (strcmp(value, "kernel") == 0) {
+        *out = INPUT_DRIVER_KERNEL;
+    } else {
+        return -1;
+    }
+    return 0;
+}
+
+/*
+ * Try to have SDL read the source: an evdev node through its pad's hidraw node, a "usb:" source
+ * through libusb. Returns 0 with `source_fd` set to SDL's event pipe, or -1 when the kernel is to
+ * read it (driver "kernel", no HIDAPI device behind the source, or SDL did not open it in time).
+ *
+ * A USB interface is recorded BEFORE SDL starts, because SDL detaches its kernel driver: a KILL
+ * from then on leaves the record the heal uses to give the pad back, exactly as our own claim does.
+ */
+static int choose_sdl(struct mirror_state *s, const char *source_path, const char *sysfs_root, int driver) {
+    snprintf(s->input_driver, sizeof(s->input_driver), "kernel");
+    if (driver == INPUT_DRIVER_KERNEL) {
+        return -1;
+    }
+    char path[256];
+    int bus = 0, dev = 0, iface = 0;
+    int usb = parse_usb_source(source_path, &bus, &dev, &iface) == 0;
+    if (usb) {
+        if (sdl_resolve_usb(sysfs_root, bus, dev, iface, path, sizeof(path)) != 0) {
+            return -1;
+        }
+        struct xinput_usb_dev record;
+        memset(&record, 0, sizeof(record));
+        record.bus = bus;
+        record.dev = dev;
+        record.iface = iface;
+        if (usb_state_write(s->usb_state_path, &record) != 0) {
+            fprintf(stderr, "sdl: cannot record the USB pad; not handing it to SDL\n");
+            return -1;
+        }
+    } else {
+        const char *name = strrchr(source_path, '/');
+        name = name != NULL ? name + 1 : source_path;
+        if (sdl_resolve_evdev(sysfs_root, name, path, sizeof(path)) != 0) {
+            return -1;  // no hidraw node: not a pad SDL has a HIDAPI driver for
+        }
+    }
+    struct sdl_info info;
+    memset(&info, 0, sizeof(info));
+    int fd = sdl->start(path, -1, SDL_OPEN_TIMEOUT_MS, &info);
+    if (fd < 0) {
+        // start() has stopped SDL already, so a detached driver is back: the record is settled.
+        if (usb && s->usb_state_path != NULL) {
+            unlink(s->usb_state_path);
+        }
+        fprintf(stderr, "sdl: did not open %s; the kernel driver reads %s\n", path, source_path);
+        return -1;
+    }
+    s->source_fd = fd;
+    s->sdl_active = 1;
+    s->sdl_usb = usb;
+    s->sdl_can_rumble = info.can_rumble;
+    snprintf(s->input_driver, sizeof(s->input_driver), "sdl %s", info.driver);
+    fprintf(stderr, "sdl: reading %s through %s (%s, %04x:%04x)\n", source_path, path, info.driver,
+            info.vendor, info.product);
+    return 0;
+}
+
+#define POLL_SLOTS 4
+
+// Where each watched fd sits in the poll set; -1 when it is not watched.
+struct poll_index {
+    int source;
+    int grab;
+    int control;
+    int sink;
+};
+
+// The fds the loop waits on: the source (and, under SDL, the evdev node it keeps grabbed), the
+// control fifo, and the rumble sink. Rebuilt every pass, so a reload never drops the source.
+static int build_poll_set(const struct mirror_state *s, struct pollfd *fds, struct poll_index *at) {
+    memset(fds, 0, sizeof(*fds) * POLL_SLOTS);
+    at->grab = at->control = at->sink = -1;
+    int count = 0;
+    fds[count].fd = s->source_fd;
+    // usbfs reports a completed URB as writable, not readable.
+    fds[count].events = s->usb_source ? POLLOUT : POLLIN;
+    at->source = count++;
+    if (s->grab_fd >= 0) {
+        fds[count].fd = s->grab_fd;
+        fds[count].events = POLLIN;
+        at->grab = count++;
+    }
+    if (s->control_fd >= 0) {
+        fds[count].fd = s->control_fd;
+        fds[count].events = POLLIN;
+        at->control = count++;
+    }
+    if (rumble_sink_active(&s->sink)) {
+        fds[count].fd = s->sink.fd;
+        fds[count].events = POLLIN;
+        at->sink = count++;
+    }
+    return count;
 }
 
 // Put back what a crashed session left behind: hidden nodes first (a pad missing from every game is
@@ -1183,7 +1329,7 @@ int main(int argc, char **argv) {
     }
 
     if (argc < 3) {
-        fprintf(stderr, "Usage: %s /dev/input/eventSOURCE /dev/input/eventTARGET [--home-as-back] [--combo-hold-kill-app] [--virtual-mouse] [--nintendo-layout] [--hide-node PATH]... [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH] [--config-file PATH] [--control-fifo PATH] [--capture-file PATH] [--pid-file PATH] [--heartbeat-file PATH]\n       %s --heal [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH]\n", argv[0], argv[0]);
+        fprintf(stderr, "Usage: %s /dev/input/eventSOURCE /dev/input/eventTARGET [--home-as-back] [--combo-hold-kill-app] [--virtual-mouse] [--nintendo-layout] [--hide-node PATH]... [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH] [--input-driver auto|sdl|kernel] [--config-file PATH] [--control-fifo PATH] [--capture-file PATH] [--pid-file PATH] [--heartbeat-file PATH]\n       %s --heal [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH]\n", argv[0], argv[0]);
         return EXIT_FAILURE;
     }
 
@@ -1201,6 +1347,7 @@ int main(int argc, char **argv) {
     int combo_hold_kill_app = 0;
     int virtual_mouse = 0;
     int nintendo_layout = 0;
+    int input_driver = INPUT_DRIVER_AUTO;
     const char *hide_paths[MAX_HIDE_NODES];
     int hide_count = 0;
 
@@ -1222,6 +1369,14 @@ int main(int argc, char **argv) {
 
         if (strcmp(argv[index], "--usb-state-file") == 0 && index + 1 < argc) {
             usb_state_path = argv[++index];
+            continue;
+        }
+
+        if (strcmp(argv[index], "--input-driver") == 0 && index + 1 < argc) {
+            if (parse_input_driver(argv[++index], &input_driver) != 0) {
+                fprintf(stderr, "Unknown input driver: %s\n", argv[index]);
+                return EXIT_FAILURE;
+            }
             continue;
         }
 
@@ -1297,10 +1452,30 @@ int main(int argc, char **argv) {
     s.capture.log_path = capture_file_path;
 
     int usb_bus = 0, usb_dev = 0, usb_iface = 0;
-    if (parse_usb_source(source_path, &usb_bus, &usb_dev, &usb_iface) == 0) {
-        // A pad the kernel cannot drive (or drives without rumble): read it over usbfs. A claim a
-        // crashed daemon left is handed back to the kernel first, so this one starts clean.
+    const int usb_named = parse_usb_source(source_path, &usb_bus, &usb_dev, &usb_iface) == 0;
+    if (usb_named) {
+        // A claim a crashed daemon left (ours or SDL's) is handed back to the kernel first, so this
+        // one starts clean.
         usb_heal_from_state(usb_state_path);
+    }
+
+    // SDL first, when it has a driver for the pad; the kernel path otherwise (or when SDL fails).
+    if (choose_sdl(&s, source_path, "/sys", input_driver) == 0) {
+        if (!usb_named) {
+            // The pad's evdev node stays ours: grabbed and hidden, so Android never sees it twice.
+            s.grab_fd = open(source_path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+            if (s.grab_fd < 0) {
+                fprintf(stderr, "Failed to open source %s: %s\n", source_path, strerror(errno));
+                sdl_source_stop(&s);
+                close(s.source_fd);
+                return EXIT_FAILURE;
+            }
+        }
+    } else if (input_driver == INPUT_DRIVER_SDL) {
+        fprintf(stderr, "SDL cannot read %s, and --input-driver sdl allows nothing else\n", source_path);
+        return EXIT_FAILURE;
+    } else if (usb_named) {
+        // A pad the kernel cannot drive (or drives without rumble): read it over usbfs.
         struct xinput_usb_dev found[8];
         int found_count = xinput_usb_scan("/sys", found, 8);
         int match = -1;
@@ -1329,11 +1504,19 @@ int main(int argc, char **argv) {
             return EXIT_FAILURE;
         }
     }
+    // The node to grab and hide as our own source: the evdev source, or the node SDL's pad keeps.
+    const int grab_target = s.sdl_active ? s.grab_fd : (s.usb_source ? -1 : s.source_fd);
 
     s.target_fd = open(target_path, O_RDWR | O_CLOEXEC);
     if (s.target_fd < 0) {
         fprintf(stderr, "Failed to open target %s: %s\n", target_path, strerror(errno));
-        if (s.usb_source) {
+        if (s.sdl_active) {
+            sdl_source_stop(&s);
+            close(s.source_fd);
+            if (s.grab_fd >= 0) {
+                close(s.grab_fd);
+            }
+        } else if (s.usb_source) {
             xinput_usb_release(s.source_fd, s.usb.iface, usb_state_path);
         } else {
             close(s.source_fd);
@@ -1353,7 +1536,11 @@ int main(int argc, char **argv) {
     //
     // The travel is what lets a remapped axis be rescaled between controllers that disagree about
     // their ranges (a trigger reporting 0..255 into one expecting -32767..32767, say).
-    if (s.usb_source) {
+    if (s.sdl_active) {
+        // SDL's gamepad API has one travel for every pad: the one sdl_map writes.
+        sdl_axis_ranges(s.source_axes);
+        mouse_bind_axis_ranges(&s.mouse, s.source_axes);
+    } else if (s.usb_source) {
         // No evdev node to ask: the travel is the 360 report's, the same xpad declares.
         x360_axis_ranges(s.source_axes);
         mouse_bind_axis_ranges(&s.mouse, s.source_axes);
@@ -1389,15 +1576,19 @@ int main(int argc, char **argv) {
     // Created once and kept for the whole session, so it has long been enumerated when it is needed.
     mouse_create_touch_device(&s.mouse);
 
-    // A claimed usbfs interface is already ours alone; only an evdev source needs the grab.
-    if (!s.usb_source && ioctl(s.source_fd, EVIOCGRAB, 1) < 0) {
+    // A claimed usbfs interface (ours or SDL's) is already ours alone; an evdev node needs the grab.
+    if (grab_target >= 0 && ioctl(grab_target, EVIOCGRAB, 1) < 0) {
         fprintf(stderr, "Failed to grab source %s: %s\n", source_path, strerror(errno));
         mouse_destroy(&s.mouse);
         if (s.control_fd >= 0) {
             close(s.control_fd);
         }
         close(s.target_fd);
+        sdl_source_stop(&s);
         close(s.source_fd);
+        if (s.grab_fd >= 0) {
+            close(s.grab_fd);
+        }
         return EXIT_FAILURE;
     }
 
@@ -1416,7 +1607,8 @@ int main(int argc, char **argv) {
     // The grabbed source's device number: a node carrying it is our own source by construction, so it
     // may be hidden whatever its vendor (see hide_node).
     struct stat source_st;
-    dev_t source_rdev = fstat(s.source_fd, &source_st) == 0 ? source_st.st_rdev : 0;
+    const int rdev_fd = s.sdl_active ? s.grab_fd : s.source_fd;
+    dev_t source_rdev = rdev_fd >= 0 && fstat(rdev_fd, &source_st) == 0 ? source_st.st_rdev : 0;
     // The target carries the hide vendor by definition, so the vendor check alone would let it go:
     // it is named here to be refused outright.
     struct stat target_st;
@@ -1427,9 +1619,14 @@ int main(int argc, char **argv) {
     write_hidden_state(hidden_state_path, hidden, hide_count);
 
     // Rumble is a bonus on top of the mirror: a pad we cannot drive just gets none.
-    int pad_opened = s.usb_source
-        ? (s.usb.ep_out != 0 ? x360_out_open(&s.pad, s.source_fd, s.usb.ep_out, x360_usbfs_send) : -1)
-        : pad_out_open(&s.pad, s.source_fd);
+    int pad_opened;
+    if (s.sdl_active) {
+        pad_opened = s.sdl_can_rumble ? sdl_out_open(&s.pad) : -1;
+    } else if (s.usb_source) {
+        pad_opened = s.usb.ep_out != 0 ? x360_out_open(&s.pad, s.source_fd, s.usb.ep_out, x360_usbfs_send) : -1;
+    } else {
+        pad_opened = pad_out_open(&s.pad, s.source_fd);
+    }
     if (pad_opened == 0 && s.activation_buzz) {
         pad_out_rumble(&s.pad, 0x8000, 0x8000, 150);
     }
@@ -1471,24 +1668,11 @@ int main(int argc, char **argv) {
         // Watch the source and the control fifo together. Adding the fifo here rather than checking
         // it on a timer is what keeps a settings change effectively instant while leaving the grab,
         // and the forwarding path, completely untouched.
-        struct pollfd fds[3];
-        memset(fds, 0, sizeof(fds));
-        fds[0].fd = s.source_fd;
-        // usbfs reports a completed URB as writable, not readable.
-        fds[0].events = s.usb_source ? POLLOUT : POLLIN;
-        int poll_count = 1;
-        int control_index = -1;
-        int sink_index = -1;
-        if (s.control_fd >= 0) {
-            fds[poll_count].fd = s.control_fd;
-            fds[poll_count].events = POLLIN;
-            control_index = poll_count++;
-        }
-        if (rumble_sink_active(&s.sink)) {
-            fds[poll_count].fd = s.sink.fd;
-            fds[poll_count].events = POLLIN;
-            sink_index = poll_count++;
-        }
+        struct pollfd fds[POLL_SLOTS];
+        struct poll_index at;
+        int poll_count = build_poll_set(&s, fds, &at);
+        const int control_index = at.control;
+        const int sink_index = at.sink;
 
         int poll_result = poll(fds, (nfds_t)poll_count, timeout_ms);
         if (poll_result < 0) {
@@ -1556,21 +1740,35 @@ int main(int argc, char **argv) {
         // worst possible answer: the user sees "on" and the pad does nothing. Leaving through the
         // normal shutdown puts the hidden node back and lets the supervisor start a fresh daemon on
         // whatever node the controller comes back as.
-        if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+        if (fds[at.source].revents & (POLLERR | POLLHUP | POLLNVAL)) {
             fprintf(stderr, "source %s went away (revents 0x%x); shutting down\n",
-                    source_path, fds[0].revents);
+                    source_path, fds[at.source].revents);
             break;
+        }
+        if (at.grab >= 0) {
+            // The node SDL's pad keeps: its events are already coming through SDL. Drop them, and
+            // treat its loss like the source's.
+            if (fds[at.grab].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+                fprintf(stderr, "source %s went away (revents 0x%x); shutting down\n",
+                        source_path, fds[at.grab].revents);
+                break;
+            }
+            if (fds[at.grab].revents & POLLIN) {
+                struct input_event dropped[EVENT_BATCH_SIZE];
+                while (read(s.grab_fd, dropped, sizeof(dropped)) > 0) {
+                }
+            }
         }
 
         if (s.usb_source) {
-            if ((fds[0].revents & POLLOUT) && usb_service(&s) != 0) {
+            if ((fds[at.source].revents & POLLOUT) && usb_service(&s) != 0) {
                 fprintf(stderr, "source %s went away or the target failed; shutting down\n", source_path);
                 break;
             }
             continue;
         }
 
-        if (!(fds[0].revents & POLLIN)) {
+        if (!(fds[at.source].revents & POLLIN)) {
             continue;
         }
 
@@ -1597,8 +1795,11 @@ int main(int argc, char **argv) {
     // Then the pad's outputs, the USB claim, and the vibration setting, in that order.
     shutdown_outputs(&s);
 
-    if (!s.usb_source && ioctl(s.source_fd, EVIOCGRAB, 0) < 0) {
+    if (grab_target >= 0 && ioctl(grab_target, EVIOCGRAB, 0) < 0) {
         fprintf(stderr, "Failed to release source %s: %s\n", source_path, strerror(errno));
+    }
+    if (s.grab_fd >= 0) {
+        close(s.grab_fd);
     }
 
     // Shut mouse mode down the same way the user's own toggle does. Destroying the pointer device

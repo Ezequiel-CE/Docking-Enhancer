@@ -312,6 +312,14 @@ class RootMirrorProcessRepositoryTest {
     }
 
     @Test
+    fun heartbeatReadsTheInputDriver() {
+        assertEquals("sdl ps4", parseHeartbeat(listOf("1", "generation 3", "input sdl ps4")).inputDriver)
+        assertEquals("kernel", parseHeartbeat(listOf("1", "input kernel")).inputDriver)
+        // A daemon predating the SDL driver says nothing about it.
+        assertNull(parseHeartbeat(listOf("1", "generation 3", "rumble ok")).inputDriver)
+    }
+
+    @Test
     fun configJsonCarriesRumble() {
         repository.start(
             MirrorStartRequest(

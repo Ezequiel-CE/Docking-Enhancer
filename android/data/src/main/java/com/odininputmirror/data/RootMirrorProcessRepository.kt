@@ -339,6 +339,7 @@ internal fun parseHeartbeat(lines: List<String>): DaemonHeartbeat {
             "off" -> RumbleState.OFF
             else -> null
         },
+        inputDriver = valueOf(INPUT_PREFIX)?.takeIf { it.isNotEmpty() },
     )
 }
 

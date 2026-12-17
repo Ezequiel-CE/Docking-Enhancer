@@ -1529,8 +1529,22 @@ static int fake_sdl_write_fd = -1;
 static int fake_sdl_rumbles = 0;
 static unsigned short fake_sdl_last[3];
 static int fake_sdl_stops = 0;
+static int fake_sdl_fail = 0;
+static int fake_sdl_starts = 0;
+static char fake_sdl_path[64];
+static char exit_order[8][16];
+static int exit_steps = 0;
+static void note_exit_step(const char *step) {
+    if (exit_steps < 8) snprintf(exit_order[exit_steps], sizeof(exit_order[0]), "%s", step);
+    exit_steps++;
+}
 static int fake_sdl_start(const char *path, int index, int timeout_ms, struct sdl_info *info) {
-    (void)path; (void)index; (void)timeout_ms;
+    (void)index; (void)timeout_ms;
+    fake_sdl_starts++;
+    snprintf(fake_sdl_path, sizeof(fake_sdl_path), "%s", path);
+    if (fake_sdl_fail) {
+        return -1;
+    }
     int fds[2];
     if (pipe(fds) != 0) {
         return -1;
@@ -1550,6 +1564,7 @@ static int fake_sdl_rumble(unsigned short strong, unsigned short weak, unsigned 
 }
 static void fake_sdl_stop(void) {
     fake_sdl_stops++;
+    note_exit_step("sdl stop");
 }
 static const struct sdl_ops fake_sdl_ops = {fake_sdl_start, fake_sdl_rumble, fake_sdl_stop};
 const struct sdl_ops *sdl = &fake_sdl_ops;
@@ -1603,6 +1618,207 @@ static void sdl_rumble_goes_to_sdl(void) {
     CHECK(pad_out_play(&o, id, 0) == 0);
     CHECK(fake_sdl_rumbles == 2 && fake_sdl_last[0] == 0 && fake_sdl_last[1] == 0);
     pad_out_close(&o);
+}
+
+// ---- choosing SDL or the kernel for a source -------------------------------------------------------
+
+static int reconnects = 0, reconnect_bus = 0, reconnect_dev = 0, reconnect_iface = -1;
+static void fake_reconnect(int bus, int dev, int iface) {
+    reconnects++;
+    reconnect_bus = bus;
+    reconnect_dev = dev;
+    reconnect_iface = iface;
+}
+
+static void kill_mid_sdl_usb_leaves_a_record_heal_uses(void) {
+    char root[] = "/tmp/sdl_usbXXXXXX";
+    make_usb_sysfs(root);
+    make_usb_pad(root, "1-1.2.1", "1\n", "7\n");
+    char state[64];
+    temp_path(state, sizeof(state), "sdl_usb_state");
+    struct mirror_state s;
+    fresh_state(&s);
+    s.usb_state_path = state;
+    fake_sdl_fail = 0;
+    CHECK(choose_sdl(&s, "usb:1:7:0", root, INPUT_DRIVER_AUTO) == 0);
+    CHECK(strcmp(fake_sdl_path, "1-1.2.1:1.0") == 0);
+    CHECK(strcmp(s.input_driver, "sdl ps4") == 0);
+    int bus = 0, dev = 0, iface = -1;
+    CHECK(usb_state_read(state, &bus, &dev, &iface) == 0 && bus == 1 && dev == 7 && iface == 0);
+    // KILL lands here: nothing stops SDL, and the next heal gives the pad back to its driver.
+    reconnects = 0;
+    usb_reconnect = fake_reconnect;
+    heal(NULL, NULL, state);
+    CHECK(reconnects == 1 && reconnect_bus == 1 && reconnect_dev == 7 && reconnect_iface == 0);
+    CHECK(access(state, F_OK) != 0);
+    close(fake_sdl_write_fd);
+    close(s.source_fd);
+}
+
+static void clean_sdl_stop_removes_the_record(void) {
+    char root[] = "/tmp/sdl_usbXXXXXX";
+    make_usb_sysfs(root);
+    make_usb_pad(root, "1-1.2.1", "1\n", "7\n");
+    char state[64];
+    temp_path(state, sizeof(state), "sdl_usb_state");
+    struct mirror_state s;
+    fresh_state(&s);
+    s.usb_state_path = state;
+    fake_sdl_fail = 0;
+    CHECK(choose_sdl(&s, "usb:1:7:0", root, INPUT_DRIVER_AUTO) == 0);
+    CHECK(access(state, F_OK) == 0);
+    int stops = fake_sdl_stops;
+    sdl_source_stop(&s);
+    CHECK(fake_sdl_stops == stops + 1);
+    CHECK(access(state, F_OK) != 0);
+    close(fake_sdl_write_fd);
+    close(s.source_fd);
+}
+
+static int shell_noting_restore(const char *command, char *out, size_t size) {
+    note_exit_step("restore");
+    return fake_shell(command, out, size);
+}
+
+static void exit_stops_sdl_before_the_restore(void) {
+    char root[] = "/tmp/sdl_resolveXXXXXX";
+    make_hid_sysfs(root);
+    struct mirror_state s;
+    init_state(&s);
+    fake_sdl_fail = 0;
+    CHECK(choose_sdl(&s, "/dev/input/event9", root, INPUT_DRIVER_AUTO) == 0);
+    CHECK(strcmp(fake_sdl_path, "/dev/hidraw0") == 0);
+    CHECK(sdl_out_open(&s.pad) == 0);
+    char state[64];
+    temp_path(state, sizeof(state), "rumble_sdl_exit");
+    write_text(state, "0\n");
+    s.rumble_state_path = state;
+    s.rumble_started = 1;
+    s.sink.fd = open("/dev/null", O_RDWR);
+    ff_map_init(&s.sink.map);
+    s.sink.out = &s.pad;
+    fake_settings("1");
+    vibrate_shell = shell_noting_restore;
+    exit_steps = 0;
+
+    shutdown_outputs(&s);
+
+    CHECK(exit_steps == 2);
+    CHECK(strcmp(exit_order[0], "sdl stop") == 0);
+    CHECK(strcmp(exit_order[1], "restore") == 0);
+    CHECK(s.pad.upload == NULL);
+    close(fake_sdl_write_fd);
+    close(s.source_fd);
+}
+
+static void reload_keeps_the_sdl_source(void) {
+    char root[] = "/tmp/sdl_resolveXXXXXX";
+    make_hid_sysfs(root);
+    struct mirror_state s;
+    fresh_state(&s);
+    fake_sdl_fail = 0;
+    CHECK(choose_sdl(&s, "/dev/input/event9", root, INPUT_DRIVER_AUTO) == 0);
+    int sdl_fd = s.source_fd;
+    int grab[2];
+    CHECK(pipe(grab) == 0);
+    s.grab_fd = grab[0];  // the evdev node, held grabbed and drained
+    int starts = fake_sdl_starts, stops = fake_sdl_stops;
+
+    struct binding swap = {BIND_KEY, BTN_SOUTH, 0, BIND_KEY, BTN_EAST, 0};
+    struct config next = {.generation = 7, .binding_count = 1};
+    next.bindings[0] = swap;
+    apply_config(&s, &next);
+
+    CHECK(s.config_generation == 7 && s.mapping.count == 1);
+    CHECK(fake_sdl_starts == starts && fake_sdl_stops == stops);
+    struct pollfd fds[POLL_SLOTS];
+    struct poll_index at;
+    int count = build_poll_set(&s, fds, &at);
+    CHECK(count >= 2);
+    CHECK(fds[at.source].fd == sdl_fd && fds[at.source].events == POLLIN);
+    CHECK(at.grab >= 0 && fds[at.grab].fd == grab[0]);
+
+    // And the swapped mapping applies to what SDL sends.
+    struct input_event batch[2];
+    memset(batch, 0, sizeof(batch));
+    batch[0].type = EV_KEY;
+    batch[0].code = BTN_SOUTH;
+    batch[0].value = 1;
+    batch[1].type = EV_SYN;
+    CHECK(write(fake_sdl_write_fd, batch, sizeof(batch)) == (ssize_t)sizeof(batch));
+    CHECK(source_read(&s) == 0);
+    struct input_event got[8];
+    int n = read_target(got, 8);
+    CHECK(find_event(got, n, EV_KEY, BTN_EAST, 1));
+    close(fake_sdl_write_fd);
+    close(sdl_fd);
+    close(grab[0]);
+    close(grab[1]);
+}
+
+static void sdl_open_timeout_falls_back_to_kernel(void) {
+    char root[] = "/tmp/sdl_resolveXXXXXX";
+    make_hid_sysfs(root);
+    struct mirror_state s;
+    fresh_state(&s);
+    char beat[64];
+    temp_path(beat, sizeof(beat), "sdl_beat");
+    s.heartbeat_file_path = beat;
+    s.heartbeat_fd = -1;
+    fake_sdl_fail = 1;
+    int starts = fake_sdl_starts;
+    CHECK(choose_sdl(&s, "/dev/input/event9", root, INPUT_DRIVER_AUTO) < 0);
+    fake_sdl_fail = 0;
+    CHECK(fake_sdl_starts == starts + 1);
+    CHECK(strcmp(s.input_driver, "kernel") == 0);
+
+    // The kernel path: the evdev node is the source again.
+    int evdev[2];
+    CHECK(pipe(evdev) == 0);
+    s.source_fd = evdev[0];
+    struct input_event batch[2];
+    memset(batch, 0, sizeof(batch));
+    batch[0].type = EV_KEY;
+    batch[0].code = BTN_SOUTH;
+    batch[0].value = 1;
+    batch[1].type = EV_SYN;
+    CHECK(write(evdev[1], batch, sizeof(batch)) == (ssize_t)sizeof(batch));
+    CHECK(source_read(&s) == 0);
+    struct input_event got[8];
+    int n = read_target(got, 8);
+    CHECK(find_event(got, n, EV_KEY, BTN_SOUTH, 1));
+
+    write_heartbeat(&s);
+    char text[256] = {0};
+    FILE *f = fopen(beat, "r");
+    CHECK(f != NULL);
+    if (f != NULL) {
+        size_t got_bytes = fread(text, 1, sizeof(text) - 1, f);
+        (void)got_bytes;
+        fclose(f);
+    }
+    CHECK(strstr(text, "\ninput kernel\n") != NULL);
+    if (s.heartbeat_fd >= 0) close(s.heartbeat_fd);
+    unlink(beat);
+    close(evdev[0]);
+    close(evdev[1]);
+}
+
+static void input_driver_kernel_never_starts_sdl(void) {
+    char root[] = "/tmp/sdl_resolveXXXXXX";
+    make_hid_sysfs(root);
+    struct mirror_state s;
+    fresh_state(&s);
+    fake_sdl_fail = 0;
+    int starts = fake_sdl_starts;
+    CHECK(choose_sdl(&s, "/dev/input/event9", root, INPUT_DRIVER_KERNEL) < 0);
+    CHECK(fake_sdl_starts == starts);
+    CHECK(strcmp(s.input_driver, "kernel") == 0);
+    int driver = -1;
+    CHECK(parse_input_driver("kernel", &driver) == 0 && driver == INPUT_DRIVER_KERNEL);
+    CHECK(parse_input_driver("auto", &driver) == 0 && driver == INPUT_DRIVER_AUTO);
+    CHECK(parse_input_driver("sdl", &driver) == 0 && driver == INPUT_DRIVER_SDL);
+    CHECK(parse_input_driver("evdev", &driver) != 0);
 }
 
 // ---- a usbfs source in the mirror loop ----------------------------------------------------------
@@ -1786,6 +2002,12 @@ int main(void) {
         {"sdl events reach the target", sdl_events_reach_the_target},
         {"sdl removed ends the run", sdl_removed_ends_the_run},
         {"sdl rumble goes to sdl", sdl_rumble_goes_to_sdl},
+        {"kill mid sdl usb leaves a record heal uses", kill_mid_sdl_usb_leaves_a_record_heal_uses},
+        {"clean sdl stop removes the record", clean_sdl_stop_removes_the_record},
+        {"exit stops sdl before the restore", exit_stops_sdl_before_the_restore},
+        {"reload keeps the sdl source", reload_keeps_the_sdl_source},
+        {"sdl open timeout falls back to kernel", sdl_open_timeout_falls_back_to_kernel},
+        {"input driver kernel never starts sdl", input_driver_kernel_never_starts_sdl},
         {"source arg usb", test_source_arg_usb},
         {"usb events reach combos", test_usb_events_reach_combos},
         {"usb unplug ends run", test_usb_unplug_ends_run},

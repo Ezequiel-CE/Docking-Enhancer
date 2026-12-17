@@ -483,6 +483,17 @@ void xinput_usb_release(int fd, int iface, const char *state_path) {
     }
 }
 
+static void usbfs_reconnect(int bus, int dev, int iface) {
+    int fd = usbfs_open(bus, dev);
+    if (fd >= 0) {
+        usbfs_connect(fd, iface);
+        close(fd);
+    }
+}
+
+// Swappable so the host tests can watch a heal without a USB bus.
+static void (*usb_reconnect)(int bus, int dev, int iface) = usbfs_reconnect;
+
 void usb_heal_from_state(const char *path) {
     int bus = 0, dev = 0, iface = 0;
     if (usb_state_read(path, &bus, &dev, &iface) != 0) {
@@ -491,11 +502,8 @@ void usb_heal_from_state(const char *path) {
         }
         return;
     }
-    int fd = usbfs_open(bus, dev);
-    if (fd >= 0) {
-        usbfs_connect(fd, iface);
-        close(fd);
-    }
+    // Whoever took the interface (our usbfs claim, or SDL through libusb) is gone: give it back.
+    usb_reconnect(bus, dev, iface);
     // A pad unplugged since has no interface to give back; either way the record is settled.
     unlink(path);
 }
