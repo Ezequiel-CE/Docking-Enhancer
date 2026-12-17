@@ -28,13 +28,24 @@ internal class SdlScanner(
     // Shell `$` is written `¤` below, so Kotlin's templates stay out of it; the paths go in last.
     private fun script(binary: String, cache: String, heartbeat: String): String = """
         B='@B@'; C='@C@'; HB='@HB@'
-        P=¤(pidof input_mirror | cut -d' ' -f1)
+        # The running mirror: an input_mirror that is neither a scan nor a heal.
+        P=
+        for p in ¤(pidof input_mirror); do
+          case "¤(tr '\0' '\n' < /proc/¤p/cmdline 2>/dev/null | sed -n 2p)" in
+            --scan|--heal) ;;
+            *) P=¤p; break ;;
+          esac
+        done
         sig="¤(ls -l /sys/class/hidraw 2>/dev/null | tr '\n' ' ')|¤(ls /sys/bus/usb/devices 2>/dev/null | tr '\n' ' ')|¤(cat /sys/bus/usb/devices/*/devnum 2>/dev/null | tr '\n' ' ')|¤P|¤(ls -l "¤B" 2>/dev/null)"
         if [ "¤sig" != "¤(cat "¤C.sig" 2>/dev/null)" ]; then
-          # The running mirror's source, from its own command line: it is there from the first
-          # instant, before any heartbeat. An sdl: source is skipped, and its line carried over.
+          # The pad the running mirror drives through SDL is skipped, and its line carried over. Its
+          # heartbeat names it (an evdev source SDL drives under auto too); before the first beat,
+          # an sdl: source is on its command line.
           skip=
-          [ -n "¤P" ] && skip=¤(tr '\0' '\n' < /proc/¤P/cmdline 2>/dev/null | sed -n 2p | sed -n 's/^sdl:\(.*\)#[0-9]*¤/\1/p')
+          if [ -n "¤P" ]; then
+            skip=¤(grep '^pad' "¤HB" 2>/dev/null | head -1 | cut -f2 | sed -n 's/^sdl:\(.*\)#[0-9]*¤/\1/p')
+            [ -z "¤skip" ] && skip=¤(tr '\0' '\n' < /proc/¤P/cmdline 2>/dev/null | sed -n 2p | sed -n 's/^sdl:\(.*\)#[0-9]*¤/\1/p')
+          fi
           held=
           [ -n "¤skip" ] && held=¤( (grep -F "	sdl:¤skip#" "¤C"; grep '^pad' "¤HB") 2>/dev/null | head -1)
           if "¤B" --scan ¤{skip:+--skip "¤skip"} > "¤C.tmp" 2>/dev/null; then

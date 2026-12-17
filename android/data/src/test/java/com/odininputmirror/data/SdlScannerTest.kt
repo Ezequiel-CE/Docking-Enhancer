@@ -57,5 +57,9 @@ class SdlScannerTest {
         // ... and keeps its line from the previous answer, so the list never loses the pad it mirrors
         // while a restarted daemon has not written its heartbeat yet.
         assertTrue(script.contains("grep -F"))
+        // The mirror's pid is the daemon's, never a scan's or a heal's; and the pad to skip is the one
+        // its heartbeat names, which an evdev source SDL drives under auto has too.
+        assertTrue(script.contains("--scan|--heal"))
+        assertTrue(script.contains("cut -f2"))
     }
 }

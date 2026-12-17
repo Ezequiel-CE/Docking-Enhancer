@@ -235,6 +235,17 @@ internal class AndroidInputDeviceRepository(
         // daemon's to hide (it holds them); naming them here, as Android lists them one by one,
         // changed the hide set on every read and restarted the mirror each time.
         val hides = mutableMapOf<String, String>()
+        // The firmware's twin, read from /proc: Android lists it seconds later, and a hide node that
+        // shows up after the start restarts the mirror.
+        for (entry in procEntries) {
+            if (!handheld.isFirmwareVendor(entry.vendorId) ||
+                handheld.builtInProfile(entry.vendorId, entry.productId)?.builtInIdIsReserved == true
+            ) {
+                continue
+            }
+            val pad = pairedRealEntry(entry, procEntries)?.let { owner(it.sysfs) } ?: continue
+            hides.putIfAbsent(pad.source, entry.path)
+        }
         val kept = devices.filter { device ->
             if (device.isKnownInternal) {
                 return@filter true

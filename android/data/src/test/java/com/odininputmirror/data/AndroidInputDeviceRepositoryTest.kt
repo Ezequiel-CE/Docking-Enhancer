@@ -1420,6 +1420,22 @@ class AndroidInputDeviceRepositoryTest {
         assertEquals("2dc8:310a/sn/E4AA8FA3BA", listed[1].stableId)
     }
 
+    // Android lists the firmware's twin a few seconds after /proc has it. Read from /proc, the node to
+    // hide is known on the first tick, so the mirror never starts without it and restarts to add it.
+    @Test
+    fun sdlPadHidesItsTwinBeforeAndroidListsIt() {
+        val real = procEntry("Wireless Controller", BUS_USB, 0x054c, 0x09cc)
+            .copy(sysfs = "$hub/1-1.2.4/1-1.2.4:1.0/0003:054C:09CC.0004/input/input98")
+        val twin = procEntry("Wireless Controller", BUS_USB, ODIN_VENDOR, 0x0111)
+        val listed = repository.withSdlPads(
+            listOf(odinPad),
+            repository.sdlPadsFrom(gameSirLine, null, listOf(real, twin)),
+            listOf(real, twin),
+        )
+        assertEquals(listOf("/dev/input/event2", "sdl:/dev/hidraw2#0"), listed.map { it.path })
+        assertEquals(twin.path, listed[1].hideNodePath)
+    }
+
     private fun procEntry(
         name: String,
         bus: Int,
