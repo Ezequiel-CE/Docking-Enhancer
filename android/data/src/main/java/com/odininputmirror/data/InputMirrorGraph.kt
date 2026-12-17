@@ -65,6 +65,21 @@ class InputMirrorGraph private constructor(context: Context, forceDockMode: Bool
         },
         learnedVendorProvider = learnedHandheldStore::firmwareVendor,
         onLearnedVendorChanged = learnedHandheldStore::setFirmwareVendor,
+        sdlScan = SdlScanner(
+            shell = shell,
+            // The bundled daemon. Installed here when no mirror runs; while one does, a stale copy is
+            // left alone (it tells the supervisor the mirror is outdated) and nothing is scanned.
+            binary = {
+                when {
+                    files.isInstalledBinaryCurrent() -> files.installedBinary
+                    processRepository.isRunning() -> null
+                    else -> runCatching { files.ensureBinaryInstalled() }.getOrNull()
+                }
+            },
+            cacheFile = files.sdlScanCacheFile,
+            heartbeatFile = files.heartbeatFile,
+        )::scan,
+        openPadProvider = { processRepository.readHeartbeat()?.openPad },
     )
 
     // Profiles from the user, the bundled SDL_GameControllerDB (see third-party/gamecontrollerdb) or

@@ -1265,6 +1265,136 @@ class AndroidInputDeviceRepositoryTest {
         assertEquals(before, after)
     }
 
+    // -- SDL pads (input_mirror --scan) ---------------------------------------
+
+    private val hub = "/devices/platform/soc/a600000.ssusb/a600000.dwc3/xhci-hcd.2.auto/usb1/1-1/1-1.2"
+
+    private fun sdlLine(
+        source: String,
+        vidPid: String,
+        guid: String,
+        serial: String,
+        driver: String,
+        syspath: String,
+        name: String,
+    ) = listOf("pad", source, vidPid, guid, serial, driver, "1", syspath, name).joinToString("\t")
+
+    private val gameSirLine = sdlLine(
+        "sdl:/dev/hidraw2#0", "054c:09cc", "03008fe54c050000cc09000079016800", "8c-41-f2-0c-05-f0", "ps4",
+        "/sys$hub/1-1.2.4/1-1.2.4:1.0/0003:054C:09CC.0004", "PS4 Controller",
+    )
+
+    @Test
+    fun sdlPadReplacesItsKernelEntry() {
+        // The firmware republished the GameSir: the framework lists its twin, which is what we hide.
+        val real = procEntry("Wireless Controller", BUS_USB, 0x054c, 0x09cc)
+            .copy(sysfs = "$hub/1-1.2.4/1-1.2.4:1.0/0003:054C:09CC.0004/input/input98")
+        val twin = procEntry("Wireless Controller", BUS_USB, ODIN_VENDOR, 0x0111)
+        val twinDevice = ControllerDevice(
+            name = twin.name, path = twin.path, guid = "twin", controllerNumber = 2,
+            hideNodePath = twin.path, stableId = "old",
+        )
+
+        val listed = repository.withSdlPads(
+            listOf(odinPad, twinDevice),
+            repository.sdlPadsFrom(gameSirLine + "\n", null, listOf(real, twin)),
+            listOf(real, twin),
+        )
+
+        assertEquals(listOf("/dev/input/event2", "sdl:/dev/hidraw2#0"), listed.map { it.path })
+        val pad = listed[1]
+        assertEquals("PS4 Controller", pad.name)
+        assertEquals("03008fe54c050000cc09000079016800", pad.guid)
+        assertEquals(MappingKey("sdl:03008fe54c050000cc09000079016800"), pad.mappingKey)
+        assertEquals("054c:09cc/sn/8c-41-f2-0c-05-f0", pad.stableId)
+        assertEquals(twin.path, pad.hideNodePath)
+        assertFalse(pad.isInternal)
+    }
+
+    @Test
+    fun gamecubeAdapterListsOnePadPerPort() {
+        val adapter = "/sys$hub/1-1.2.1"
+        val scan = (0..2).joinToString("\n") { n ->
+            sdlLine("sdl:1-1.2.1:1.0#$n", "057e:0337", "gc$n", "", "gamecube", adapter, "Nintendo GameCube Controller")
+        }
+
+        val listed = repository.withSdlPads(listOf(odinPad), repository.sdlPadsFrom(scan, null, emptyList()), emptyList())
+
+        assertEquals(
+            listOf("057e:0337/port/1-1.2.1:1.0", "057e:0337/port/1-1.2.1:1.0#1", "057e:0337/port/1-1.2.1:1.0#2"),
+            listed.drop(1).map { it.stableId },
+        )
+        assertEquals(3, listed.drop(1).map { it.path }.toSet().size)
+    }
+
+    @Test
+    fun aPadSdlCannotDriveStaysOnTheKernelList() {
+        val other = procEntry("Some Arcade Stick", BUS_USB, 0x0f0d, 0x00c1)
+            .copy(sysfs = "$hub/1-1.2.5/1-1.2.5:1.0/0003:0F0D:00C1.0009/input/input120")
+        val otherDevice = ControllerDevice(name = other.name, path = other.path, guid = "stick", controllerNumber = 3)
+
+        val listed = repository.withSdlPads(
+            listOf(odinPad, otherDevice),
+            repository.sdlPadsFrom(gameSirLine, null, listOf(other)),
+            listOf(other),
+        )
+
+        assertEquals(listOf("/dev/input/event2", other.path, "sdl:/dev/hidraw2#0"), listed.map { it.path })
+    }
+
+    @Test
+    fun aFailedScanKeepsTheKernelList() {
+        val devices = listOf(odinPad, ControllerDevice(name = "Pad", path = "/dev/input/event5", guid = "p", controllerNumber = 2))
+        for (output in listOf("", "input_mirror: unknown option --scan\n", "pad\tsdl:x#0\tshort")) {
+            val pads = repository.sdlPadsFrom(output, null, emptyList())
+            assertTrue(pads.isEmpty())
+            assertEquals(devices, repository.withSdlPads(devices, pads, emptyList()))
+        }
+    }
+
+    @Test
+    fun theRunningPadIsListedFromTheHeartbeat() {
+        // The scan skips the pad the mirror holds; the heartbeat reports it in the same format.
+        val held = parseSdlPadLine(gameSirLine)!!
+        val eightBitDo = sdlLine(
+            "sdl:1-1.2.3:1.0#0", "2dc8:310a", "8bd", "E4AA8FA3BA", "xboxone", "/sys$hub/1-1.2.3", "8BitDo Ultimate 2C",
+        )
+
+        val pads = repository.sdlPadsFrom(eightBitDo, held, emptyList())
+        assertEquals(listOf("sdl:1-1.2.3:1.0#0", "sdl:/dev/hidraw2#0"), pads.map { it.source })
+        // Listed by both (a scan from before the start): once.
+        assertEquals(1, repository.sdlPadsFrom(gameSirLine, held, emptyList()).size)
+    }
+
+    @Test
+    fun internalPadAndTwinsNeverComeFromTheScan() {
+        val internal = procEntry("Xbox Wireless Controller", BUS_USB, ODIN_VENDOR, 0x0112)
+        val scan = listOf(
+            sdlLine("sdl:/dev/hidraw0#0", "2020:0112", "odin", "", "xbox360", "/sys/devices/virtual/x", "Odin"),
+            sdlLine("sdl:/dev/input/event7#0", "2020:0111", "twin", "", "standard", "", "Twin"),
+            gameSirLine,
+        ).joinToString("\n")
+
+        val listed = repository.withSdlPads(listOf(odinPad), repository.sdlPadsFrom(scan, null, listOf(internal)), listOf(internal))
+
+        assertEquals(listOf("/dev/input/event2", "sdl:/dev/hidraw2#0"), listed.map { it.path })
+        assertTrue(listed[0].isKnownInternal)
+    }
+
+    @Test
+    fun anSdlPadReplacesTheUsbEntryOfItsPort() {
+        val dongle = usbEntry().copy(interfaceName = "1-1.2.3:1.0", dev = 10, vendorId = 0x2dc8, productId = 0x310a)
+        val withUsb = repository.withUsbXInputPads(listOf(odinPad), listOf(dongle), emptyList())
+        val eightBitDo = sdlLine(
+            "sdl:1-1.2.3:1.0#0", "2dc8:310a", "8bd", "E4AA8FA3BA", "xboxone", "/sys$hub/1-1.2.3", "8BitDo Ultimate 2C",
+        )
+
+        val listed = repository.withSdlPads(withUsb, repository.sdlPadsFrom(eightBitDo, null, emptyList()), emptyList())
+
+        assertEquals(listOf("/dev/input/event2", "sdl:1-1.2.3:1.0#0"), listed.map { it.path })
+        assertEquals("2dc8:310a/sn/E4AA8FA3BA", listed[1].stableId)
+    }
+
     private fun procEntry(
         name: String,
         bus: Int,

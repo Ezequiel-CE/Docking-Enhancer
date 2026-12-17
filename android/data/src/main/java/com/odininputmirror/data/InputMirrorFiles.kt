@@ -43,7 +43,7 @@ internal class InputMirrorFiles(
     val rumbleStateFile: File
         get() = File(filesDir, "input_mirror.rumble")
 
-    // The USB pad the daemon took from its kernel driver to read over usbfs ("bus dev iface"),
+    // The USB pad SDL took from its kernel driver to read through libusb ("bus dev iface"),
     // handed back by the daemon on exit, or by --heal after a crash.
     val usbStateFile: File
         get() = File(filesDir, "input_mirror.usb")
@@ -58,6 +58,10 @@ internal class InputMirrorFiles(
 
     val controlFifo: File
         get() = File(filesDir, "input_mirror.ctl")
+
+    // The last `input_mirror --scan` answer, and what the devices looked like when it was taken.
+    val sdlScanCacheFile: File
+        get() = File(filesDir, "sdl_scan.cache")
 
     /**
      * Create the control fifo if it isn't already there.
@@ -108,8 +112,12 @@ internal class InputMirrorFiles(
      * own, keeps running: this is what tells the supervisor that the mirror on screen is still the
      * previous version's, and has to be restarted to pick up the fix that update shipped.
      */
+    // Where ensureBinaryInstalled puts the daemon.
+    val installedBinary: File
+        get() = File(File(filesDir, "bin"), "input_mirror")
+
     fun isInstalledBinaryCurrent(): Boolean {
-        val target = File(File(filesDir, "bin"), "input_mirror")
+        val target = installedBinary
         if (!target.isFile) {
             return false
         }

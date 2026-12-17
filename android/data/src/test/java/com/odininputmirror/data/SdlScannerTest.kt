@@ -1,0 +1,52 @@
+package com.odininputmirror.data
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+class SdlScannerTest {
+    private class RecordingShell(private val output: String) : MirrorShell {
+        val scripts = mutableListOf<Pair<String, String>>()
+        override val isAvailable = true
+        override fun exec(command: String) = true
+        override fun read(command: String) = ""
+        override fun readScript(name: String, script: String): String {
+            scripts += name to script
+            return output
+        }
+        override fun launchDaemon(command: String) = true
+    }
+
+    private val files = File("/data/user/0/com.odininputmirror/files")
+
+    @Test
+    fun noUsableBinaryMeansNoScan() {
+        val shell = RecordingShell("pad\t...")
+        val scanner = SdlScanner(shell, binary = { null }, cacheFile = File(files, "c"), heartbeatFile = File(files, "h"))
+
+        assertEquals("", scanner.scan())
+        assertTrue(shell.scripts.isEmpty())
+    }
+
+    @Test
+    fun theScanRunsOnlyWhenTheDevicesChangeAndSkipsTheMirroredPad() {
+        val shell = RecordingShell("listed")
+        val scanner = SdlScanner(
+            shell,
+            binary = { File(files, "bin/input_mirror") },
+            cacheFile = File(files, "sdl_scan.cache"),
+            heartbeatFile = File(files, "input_mirror.heartbeat"),
+        )
+
+        assertEquals("listed", scanner.scan())
+        val script = shell.scripts.single().second
+        assertTrue(script.contains("'/data/user/0/com.odininputmirror/files/bin/input_mirror' --scan"))
+        // The cache is reused while the hidraw nodes, USB devices, mirror pid and binary stay the same.
+        assertTrue(script.contains("/sys/class/hidraw") && script.contains("/sys/bus/usb/devices"))
+        assertTrue(script.contains("pidof input_mirror"))
+        // The pad the mirror holds is named in its heartbeat; the scan leaves it alone.
+        assertTrue(script.contains("'/data/user/0/com.odininputmirror/files/input_mirror.heartbeat'"))
+        assertTrue(script.contains("--skip"))
+    }
+}
