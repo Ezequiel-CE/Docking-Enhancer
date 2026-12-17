@@ -80,6 +80,34 @@ static int split_iface_name(const char *name, char *port, size_t port_size, int 
     return 0;
 }
 
+int sdl_resolve_hidraw_evdevs(const char *sysfs_root, const char *hidraw_name, char (*out)[64], int max) {
+    // The reverse of sdl_resolve_evdev: the event nodes whose HID device owns this hidraw node.
+    char want[64];
+    if ((size_t)snprintf(want, sizeof(want), "/dev/%s", hidraw_name) >= sizeof(want)) {
+        return 0;
+    }
+    char classdir[PATH_MAX];
+    snprintf(classdir, sizeof(classdir), "%s/class/input", sysfs_root);
+    DIR *d = opendir(classdir);
+    if (d == NULL) {
+        return 0;
+    }
+    int count = 0;
+    struct dirent *e;
+    while (count < max && (e = readdir(d)) != NULL) {
+        if (strncmp(e->d_name, "event", 5) != 0) {
+            continue;
+        }
+        char hidraw[64];
+        if (sdl_resolve_evdev(sysfs_root, e->d_name, hidraw, sizeof(hidraw)) == 0 && strcmp(hidraw, want) == 0 &&
+            (size_t)snprintf(out[count], 64, "/dev/input/%s", e->d_name) < 64) {
+            count++;
+        }
+    }
+    closedir(d);
+    return count;
+}
+
 int sdl_resolve_usb(const char *sysfs_root, int bus, int dev, int iface, char *out, size_t out_size) {
     char devices[PATH_MAX];
     snprintf(devices, sizeof(devices), "%s/bus/usb/devices", sysfs_root);

@@ -6,8 +6,9 @@ import java.io.File
  * Runs `input_mirror --scan` for the controller list, which is read on every supervisor tick.
  *
  * A scan starts SDL and opens each pad it finds, for about a second, so it runs only when something
- * that could change its answer has: the hidraw nodes, the USB devices, the mirror's pid (the pad it
- * holds is skipped, see `--skip`) or the binary. Otherwise the last answer is read from [cacheFile].
+ * that could change its answer has: the hidraw nodes, the USB devices, the mirror's pid or the
+ * binary. The pad a running mirror holds is skipped (`--skip`: opening it again would send it SDL's
+ * init a second time) and its line kept from the previous answer, so the list never loses it. Otherwise the last answer is read from [cacheFile].
  * The script runs as root, so the cache is written where the daemon's own files are.
  */
 internal class SdlScanner(
@@ -22,21 +23,31 @@ internal class SdlScanner(
         return shell.readScript(SCRIPT_NAME, script(daemon.invariantSeparatorsPath, cacheFile.invariantSeparatorsPath, heartbeatFile.invariantSeparatorsPath))
     }
 
+    // Shell `$` is written `¤` below, so Kotlin's templates stay out of it; the paths go in last.
     private fun script(binary: String, cache: String, heartbeat: String): String = """
-        B='$binary'; C='$cache'; HB='$heartbeat'
-        P=${'$'}(pidof input_mirror)
-        sig="${'$'}(ls /sys/class/hidraw 2>/dev/null | tr '\n' ' ')|${'$'}(ls /sys/bus/usb/devices 2>/dev/null | tr '\n' ' ')|${'$'}P|${'$'}(ls -l "${'$'}B" 2>/dev/null)"
-        if [ "${'$'}sig" != "${'$'}(cat "${'$'}C.sig" 2>/dev/null)" ]; then
+        B='@B@'; C='@C@'; HB='@HB@'
+        P=¤(pidof input_mirror | cut -d' ' -f1)
+        sig="¤(ls /sys/class/hidraw 2>/dev/null | tr '\n' ' ')|¤(ls /sys/bus/usb/devices 2>/dev/null | tr '\n' ' ')|¤P|¤(ls -l "¤B" 2>/dev/null)"
+        if [ "¤sig" != "¤(cat "¤C.sig" 2>/dev/null)" ]; then
+          # The running mirror's source, from its own command line: it is there from the first
+          # instant, before any heartbeat. An sdl: source is skipped, and its line carried over.
           skip=
-          [ -n "${'$'}P" ] && skip=${'$'}(grep '^pad' "${'$'}HB" 2>/dev/null | cut -f2 | sed 's/^sdl://; s/#[0-9]*${'$'}//')
-          if '$binary' --scan ${'$'}{skip:+--skip "${'$'}skip"} > "${'$'}C.tmp" 2>/dev/null; then
-            mv "${'$'}C.tmp" "${'$'}C"; echo "${'$'}sig" > "${'$'}C.sig"
+          [ -n "¤P" ] && skip=¤(tr '\0' '\n' < /proc/¤P/cmdline 2>/dev/null | sed -n 2p | sed -n 's/^sdl:\(.*\)#[0-9]*¤/\1/p')
+          held=
+          [ -n "¤skip" ] && held=¤( (grep -F "	sdl:¤skip#" "¤C"; grep '^pad' "¤HB") 2>/dev/null | head -1)
+          if "¤B" --scan ¤{skip:+--skip "¤skip"} > "¤C.tmp" 2>/dev/null; then
+            [ -n "¤held" ] && echo "¤held" >> "¤C.tmp"
+            mv "¤C.tmp" "¤C"; echo "¤sig" > "¤C.sig"
           else
-            rm -f "${'$'}C.tmp"
+            rm -f "¤C.tmp"
           fi
         fi
-        cat "${'$'}C" 2>/dev/null
+        cat "¤C" 2>/dev/null
     """.trimIndent()
+        .replace('¤', '$')
+        .replace("@B@", binary)
+        .replace("@C@", cache)
+        .replace("@HB@", heartbeat)
 
     private companion object {
         const val SCRIPT_NAME = "sdl_scan.sh"

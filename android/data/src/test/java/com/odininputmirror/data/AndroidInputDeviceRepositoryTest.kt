@@ -1311,6 +1311,31 @@ class AndroidInputDeviceRepositoryTest {
         assertFalse(pad.isInternal)
     }
 
+    // A DualShock the firmware did not republish: the framework lists its touchpad, motion sensors or
+    // pad, one at a time as it notices them. The daemon hides the pad's own nodes itself; naming one
+    // here changed the hide set on every read and restarted the mirror each time. Only a firmware
+    // twin, which the daemon cannot know, is the app's to name.
+    @Test
+    fun anSdlPadLeavesItsOwnNodesToTheDaemon() {
+        val base = "$hub/1-1.2.4/1-1.2.4:1.0/0003:054C:09CC.0004/input"
+        val touchpad = procEntry("Wireless Controller Touchpad", BUS_USB, 0x054c, 0x09cc)
+            .copy(sysfs = "$base/input284", keyBits = setOf(0x110, 0x14a))
+        val pad = procEntry("Wireless Controller", BUS_USB, 0x054c, 0x09cc)
+            .copy(sysfs = "$base/input283", keyBits = (0x130..0x13d).toSet())
+        val touchDevice = ControllerDevice(name = touchpad.name, path = touchpad.path, guid = "t", controllerNumber = 2, hideNodePath = touchpad.path)
+        val padDevice = ControllerDevice(name = pad.name, path = pad.path, guid = "p", controllerNumber = 3, hideNodePath = pad.path)
+
+        for (order in listOf(listOf(touchDevice, padDevice), listOf(padDevice, touchDevice))) {
+            val listed = repository.withSdlPads(
+                listOf(odinPad) + order,
+                repository.sdlPadsFrom(gameSirLine, null, listOf(touchpad, pad)),
+                listOf(touchpad, pad),
+            )
+            assertEquals(listOf("/dev/input/event2", "sdl:/dev/hidraw2#0"), listed.map { it.path })
+            assertNull(listed[1].hideNodePath)
+        }
+    }
+
     @Test
     fun gamecubeAdapterListsOnePadPerPort() {
         val adapter = "/sys$hub/1-1.2.1"

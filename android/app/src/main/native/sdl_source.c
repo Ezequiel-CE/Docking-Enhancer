@@ -201,6 +201,9 @@ static void *thread_main(void *unused) {
 
     struct sdl_map_state map;
     sdl_map_init(&map);
+    SDL_GamepadType type = SDL_GetGamepadType(pad);
+    sdl_map_set_playstation(&map, type == SDL_GAMEPAD_TYPE_PS3 || type == SDL_GAMEPAD_TYPE_PS4 ||
+                                      type == SDL_GAMEPAD_TYPE_PS5);
     struct input_event batch[BATCH_MAX + 1];
     int count = 0;
     while (!st.quit) {

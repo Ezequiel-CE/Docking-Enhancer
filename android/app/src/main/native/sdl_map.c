@@ -42,7 +42,17 @@ void sdl_map_init(struct sdl_map_state *st) {
     memset(st, 0, sizeof(*st));
 }
 
+void sdl_map_set_playstation(struct sdl_map_state *st, int playstation) {
+    st->playstation = playstation ? 1 : 0;
+}
+
 int sdl_map_button(struct sdl_map_state *st, int sdl_button, int down, struct input_event *out, int max) {
+    if (st->playstation && sdl_button == SDLM_BUTTON_TOUCHPAD) {
+        return sdlm_put(out, max, EV_KEY, BTN_SELECT, down ? 1 : 0);
+    }
+    if (st->playstation && sdl_button == SDLM_BUTTON_BACK) {
+        return sdlm_put(out, max, EV_KEY, KEY_RECORD, down ? 1 : 0);
+    }
     if (sdl_button >= SDLM_BUTTON_DPAD_UP && sdl_button <= SDLM_BUTTON_DPAD_RIGHT) {
         int dir = sdl_button - SDLM_BUTTON_DPAD_UP;  // 0 up, 1 down, 2 left, 3 right
         st->dpad[dir] = down ? 1 : 0;

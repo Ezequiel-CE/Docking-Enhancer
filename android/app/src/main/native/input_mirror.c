@@ -337,6 +337,9 @@ static const char *rumble_state_name(enum rumble_state state) {
 // All state carried across mirror-loop iterations: the fds, the option flags, and the runtime state
 // for the kill-app combo, the heartbeat, and virtual-mouse mode. Grouping it keeps the loop body a
 // readable dispatcher and lets each feature live in its own handler.
+// The most evdev nodes one pad has besides the one polled (a DualShock: touchpad, motion sensors).
+#define MAX_SIBLINGS 3
+
 struct mirror_state {
     int source_fd;
     int target_fd;
@@ -420,6 +423,13 @@ struct mirror_state {
     int sdl_usb;
     int sdl_can_rumble;
     int grab_fd;
+    // An sdl: source's other evdev nodes (a DualShock's touchpad and motion sensors): grabbed too, so
+    // Android reads none of the pad's nodes while SDL drives it, never polled.
+    int sibling_fds[MAX_SIBLINGS];
+    int sibling_count;
+    // The paths of every node held above (grab_fd's and the siblings'): the daemon hides them itself.
+    char held_paths[MAX_SIBLINGS + 1][64];
+    int held_count;
     char input_driver[48];
     char open_pad[768];  // the pad SDL holds, as a --scan line: a scan cannot open it while we do
 };
@@ -431,6 +441,8 @@ static void init_state(struct mirror_state *s) {
     s->source_fd = -1;
     s->target_fd = -1;
     s->grab_fd = -1;
+    s->sibling_count = 0;
+    s->held_count = 0;
     snprintf(s->input_driver, sizeof(s->input_driver), "kernel");
     s->control_fd = -1;
     s->heartbeat_fd = -1;
@@ -1102,6 +1114,62 @@ static int parse_input_driver(const char *value, int *out) {
     return 0;
 }
 
+// Append the nodes the daemon holds to the --hide-node list, each once and only while there is room.
+// The daemon hides its own nodes itself: the app could only name them once Android listed them,
+// one at a time, and each new name restarted the mirror.
+static void add_held_nodes(const char **paths, int *count, int max, char (*held)[64], int held_count) {
+    for (int i = 0; i < held_count; i++) {
+        int seen = 0;
+        for (int j = 0; j < *count && !seen; j++) {
+            seen = strcmp(paths[j], held[i]) == 0;
+        }
+        if (!seen && *count < max) {
+            paths[(*count)++] = held[i];
+        }
+    }
+}
+
+// `node` when it is one of the nodes in `owned` (the daemon holds it, so it may be hidden whatever its
+// vendor), else `fallback`, the source's own.
+static dev_t own_rdev_for(const dev_t *owned, int count, dev_t node, dev_t fallback) {
+    for (int i = 0; i < count; i++) {
+        if (owned[i] == node) {
+            return node;
+        }
+    }
+    return fallback;
+}
+
+// "sdl:<path>#<n>", as the scan lists a pad: SDL's device path and the pad's order there (0-15).
+static int parse_sdl_source(const char *source, char *path, size_t path_size, int *index) {
+    if (strncmp(source, "sdl:", 4) != 0) {
+        return -1;
+    }
+    const char *rest = source + 4;
+    const char *hash = strrchr(rest, '#');
+    if (hash == NULL || hash == rest || (size_t)(hash - rest) >= path_size) {
+        return -1;
+    }
+    const char *digits = hash + 1;
+    int value = 0;
+    if (*digits == '\0' || strlen(digits) > 2) {
+        return -1;
+    }
+    for (const char *p = digits; *p != '\0'; p++) {
+        if (*p < '0' || *p > '9') {
+            return -1;
+        }
+        value = value * 10 + (*p - '0');
+    }
+    if (value > 15) {
+        return -1;
+    }
+    memcpy(path, rest, (size_t)(hash - rest));
+    path[hash - rest] = '\0';
+    *index = value;
+    return 0;
+}
+
 /*
  * Try to have SDL read the source: an evdev node through its pad's hidraw node, a "usb:" source
  * through libusb. Returns 0 with `source_fd` set to SDL's event pipe, or -1 when the kernel is to
@@ -1117,9 +1185,17 @@ static int choose_sdl(struct mirror_state *s, const char *source_path, const cha
         return -1;
     }
     char path[256];
+    int index = -1;
     int bus = 0, dev = 0, iface = 0;
     int usb = parse_usb_source(source_path, &bus, &dev, &iface) == 0;
-    if (usb) {
+    if (parse_sdl_source(source_path, path, sizeof(path), &index) == 0) {
+        // Named as the scan listed it. A libusb device is recorded like a usb: source.
+        usb = sdl_usb_numbers(sysfs_root, path, &bus, &dev, &iface) == 0;
+        if (usb && usb_state_write(s->usb_state_path, bus, dev, iface) != 0) {
+            fprintf(stderr, "sdl: cannot record the USB pad; not handing it to SDL\n");
+            return -1;
+        }
+    } else if (usb) {
         if (sdl_resolve_usb(sysfs_root, bus, dev, iface, path, sizeof(path)) != 0) {
             return -1;
         }
@@ -1136,7 +1212,7 @@ static int choose_sdl(struct mirror_state *s, const char *source_path, const cha
     }
     struct sdl_info info;
     memset(&info, 0, sizeof(info));
-    int fd = sdl->start(path, -1, SDL_OPEN_TIMEOUT_MS, &info);
+    int fd = sdl->start(path, index, SDL_OPEN_TIMEOUT_MS, &info);
     if (fd < 0) {
         // start() has stopped SDL already, so a detached driver is back: the record is settled.
         if (usb && s->usb_state_path != NULL) {
@@ -1166,19 +1242,44 @@ static int choose_sdl(struct mirror_state *s, const char *source_path, const cha
  * Open the source: through SDL when it has a driver for the pad, else the evdev node itself. Returns
  * 0 with `source_fd` set (and, under SDL, `grab_fd` the evdev node it keeps), or -1 having said why.
  *
- * A "usb:" source has no kernel path: it is a pad no kernel driver here reads (or reads without
- * rumble), so without SDL the run ends with "no driver" and the supervisor holds, as for any start
- * that fails.
+ * A "usb:" or "sdl:" source has no kernel path: the first is a pad no kernel driver here reads (or
+ * reads without rumble), the second a pad as SDL listed it. Without SDL the run ends with "no
+ * driver" and the supervisor holds, as for any start that fails.
  */
 static int open_source(struct mirror_state *s, const char *source_path, const char *sysfs_root, int driver) {
-    int bus = 0, dev = 0, iface = 0;
+    int bus = 0, dev = 0, iface = 0, index = 0;
+    char sdl_path[256];
     const int usb = parse_usb_source(source_path, &bus, &dev, &iface) == 0;
-    if (usb) {
+    const int named = parse_sdl_source(source_path, sdl_path, sizeof(sdl_path), &index) == 0;
+    if (usb || named) {
         // A claim a crashed daemon left is handed back to the kernel first, so this one starts clean.
         usb_heal_from_state(s->usb_state_path);
     }
     if (choose_sdl(s, source_path, sysfs_root, driver) == 0) {
         if (usb) {
+            return 0;
+        }
+        if (named) {
+            // The pad's own evdev nodes, if the firmware left them: held like an evdev source's, so
+            // Android never reads the pad twice (its kernel driver may even misread the reports
+            // SDL's driver switches it to) and --hide-node may hide them. Optional: a republished
+            // pad has none, and its twin is hidden by vendor.
+            char events[MAX_SIBLINGS + 1][64];
+            const char *base = strncmp(sdl_path, "/dev/", 5) == 0 ? sdl_path + 5 : NULL;
+            int found = base != NULL ? sdl_resolve_hidraw_evdevs(sysfs_root, base, events, MAX_SIBLINGS + 1) : 0;
+            for (int i = 0; i < found; i++) {
+                int fd = open(events[i], O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+                if (fd < 0) {
+                    fprintf(stderr, "sdl: cannot hold %s (%s); the run goes on without it\n", events[i], strerror(errno));
+                    continue;
+                }
+                memcpy(s->held_paths[s->held_count++], events[i], sizeof(events[i]));
+                if (s->grab_fd < 0) {
+                    s->grab_fd = fd;
+                } else {
+                    s->sibling_fds[s->sibling_count++] = fd;
+                }
+            }
             return 0;
         }
         // The pad's evdev node stays ours: grabbed and hidden, so Android never sees it twice.
@@ -1192,7 +1293,7 @@ static int open_source(struct mirror_state *s, const char *source_path, const ch
         }
         return 0;
     }
-    if (usb) {
+    if (usb || named || strncmp(source_path, "sdl:", 4) == 0) {
         fprintf(stderr, "no driver for %s: SDL did not open it\n", source_path);
         return -1;
     }
@@ -1446,6 +1547,11 @@ int main(int argc, char **argv) {
     s.capture.first_axis = -1;
     s.capture.log_path = capture_file_path;
 
+    if (strncmp(source_path, "sdl:", 4) == 0) {
+        // An sdl: source holds every node of its pad, found by name now: a node a crashed session
+        // left hidden must be back first, or it is missed and left for Android to read.
+        restore_from_state_file(hidden_state_path);
+    }
     if (open_source(&s, source_path, "/sys", input_driver) != 0) {
         return EXIT_FAILURE;
     }
@@ -1530,6 +1636,11 @@ int main(int argc, char **argv) {
         }
         return EXIT_FAILURE;
     }
+    for (int i = 0; i < s.sibling_count; i++) {
+        if (ioctl(s.sibling_fds[i], EVIOCGRAB, 1) < 0) {
+            fprintf(stderr, "sdl: cannot grab a node of the pad: %s\n", strerror(errno));
+        }
+    }
 
     write_pid_file(pid_file_path);
     write_heartbeat(&s);
@@ -1552,8 +1663,23 @@ int main(int argc, char **argv) {
     // it is named here to be refused outright.
     struct stat target_st;
     dev_t target_rdev = fstat(s.target_fd, &target_st) == 0 ? target_st.st_rdev : 0;
+    add_held_nodes(hide_paths, &hide_count, MAX_HIDE_NODES, s.held_paths, s.held_count);
+    // Under SDL, every node of the pad we hold counts as our own.
+    dev_t owned[MAX_SIBLINGS + 1];
+    int owned_count = 0;
+    for (int i = 0; i < s.sibling_count; i++) {
+        struct stat st;
+        if (fstat(s.sibling_fds[i], &st) == 0) {
+            owned[owned_count++] = st.st_rdev;
+        }
+    }
     for (int i = 0; i < hide_count; i++) {
-        hide_node(hide_paths[i], &hidden[i], hide_vendor, source_rdev, target_rdev);
+        struct stat node_st;
+        dev_t own = source_rdev;
+        if (stat(hide_paths[i], &node_st) == 0) {
+            own = own_rdev_for(owned, owned_count, node_st.st_rdev, source_rdev);
+        }
+        hide_node(hide_paths[i], &hidden[i], hide_vendor, own, target_rdev);
     }
     write_hidden_state(hidden_state_path, hidden, hide_count);
 
@@ -1724,6 +1850,10 @@ int main(int argc, char **argv) {
     }
     if (s.grab_fd >= 0) {
         close(s.grab_fd);
+    }
+    for (int i = 0; i < s.sibling_count; i++) {
+        ioctl(s.sibling_fds[i], EVIOCGRAB, 0);
+        close(s.sibling_fds[i]);
     }
 
     // Shut mouse mode down the same way the user's own toggle does. Destroying the pointer device

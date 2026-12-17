@@ -1089,6 +1089,20 @@ else
 fi
 stop_mirror
 
+# --- T22: --scan ---------------------------------------------------------------------------------
+# The app lists pads through `input_mirror --scan`. A uinput pad is no device SDL drives (no hidraw,
+# no USB interface) and the internal pad carries the firmware vendor: the scan runs, exits 0 and
+# lists neither. Real pads it may list are the handheld's business, not this test's.
+
+echo ""
+echo "=== T22: --scan corre y no lista los pads sinteticos ==="
+$MIRROR --scan > $TMP/t22.txt 2>$TMP/t22.err
+T22_EXIT=$?
+if [ "$T22_EXIT" -eq 0 ]; then ok "scan: sale 0"; else bad "scan: salio $T22_EXIT ($(head -1 $TMP/t22.err))"; fi
+if grep -q "/dev/input/" $TMP/t22.txt; then bad "scan: lista un nodo evdev"; else ok "scan: ningun nodo evdev"; fi
+if grep -q "	2020:" $TMP/t22.txt; then bad "scan: lista un pad del firmware"; else ok "scan: ningun pad del firmware"; fi
+if grep -qv "^pad	sdl:" $TMP/t22.txt; then bad "scan: una linea fuera de formato"; else ok "scan: solo lineas pad"; fi
+
 # --- teardown ------------------------------------------------------------------------------------
 
 echo ""

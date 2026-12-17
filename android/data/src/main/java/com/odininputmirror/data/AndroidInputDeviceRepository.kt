@@ -228,6 +228,9 @@ internal class AndroidInputDeviceRepository(
             val node = pad.syspath.removePrefix("/sys")
             node.isNotEmpty() && (sysfs == node || sysfs.startsWith("$node/"))
         }
+        // Per SDL pad, the firmware twin a replaced entry would hide. The pad's own nodes are the
+        // daemon's to hide (it holds them); naming them here, as Android lists them one by one,
+        // changed the hide set on every read and restarted the mirror each time.
         val hides = mutableMapOf<String, String>()
         val kept = devices.filter { device ->
             if (device.isKnownInternal) {
@@ -241,7 +244,9 @@ internal class AndroidInputDeviceRepository(
                 val real = if (handheld.isFirmwareVendor(entry.vendorId)) pairedRealEntry(entry, procEntries) else entry
                 real?.let { owner(it.sysfs) }
             } ?: return@filter true
-            device.hideNodePath?.let { hides.putIfAbsent(pad.source, it) }
+            device.hideNodePath
+                ?.takeIf { hide -> procEntries.any { it.path == hide && handheld.isFirmwareVendor(it.vendorId) } }
+                ?.let { hides.putIfAbsent(pad.source, it) }
             false
         }
         return kept + pads.map { it.toControllerDevice(hides[it.source]) }

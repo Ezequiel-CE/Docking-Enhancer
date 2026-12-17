@@ -32,6 +32,7 @@ enum sdl_map_button_id {
     SDLM_BUTTON_DPAD_LEFT = 13,
     SDLM_BUTTON_DPAD_RIGHT = 14,
     SDLM_BUTTON_MISC1 = 15,
+    SDLM_BUTTON_TOUCHPAD = 20,
 };
 
 enum sdl_map_axis_id {
@@ -47,9 +48,17 @@ enum sdl_map_axis_id {
 // opposite is still down must leave the hat on the opposite, not centre it.
 struct sdl_map_state {
     unsigned char dpad[4];  // up, down, left, right
+    unsigned char playstation;
 };
 
 void sdl_map_init(struct sdl_map_state *st);
+
+/**
+ * A PlayStation-layout pad (SDL's ps3/ps4/ps5 types): the button in Select's place is the touchpad
+ * click, so it becomes BTN_SELECT, and Share (SDL's BACK) the capture button, KEY_RECORD. The
+ * GameSir in PS4 mode prints them that way; elsewhere the touchpad click is dropped.
+ */
+void sdl_map_set_playstation(struct sdl_map_state *st, int playstation);
 
 /** One button change. Returns the events written (0 for a button the mirror does not carry). */
 int sdl_map_button(struct sdl_map_state *st, int sdl_button, int down, struct input_event *out, int max);

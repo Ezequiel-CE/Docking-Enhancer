@@ -28,6 +28,8 @@
 #include "../../main/native/usb_state.c"
 #include "../../main/native/vibrate_setting.c"
 
+#include <sys/sysmacros.h>
+
 static int failures = 0;
 #define CHECK(cond)                                                              \
     do {                                                                         \
@@ -1146,9 +1148,24 @@ static void test_sdl_map_drops_touchpad(void) {
     struct sdl_map_state st;
     sdl_map_init(&st);
     struct input_event out[4];
-    CHECK(sdl_map_button(&st, 20, 1, out, 4) == 0);  // TOUCHPAD
+    CHECK(sdl_map_button(&st, 20, 1, out, 4) == 0);  // TOUCHPAD, on a pad that is no PlayStation's
     CHECK(sdl_map_button(&st, 16, 1, out, 4) == 0);  // RIGHT_PADDLE1
     CHECK(sdl_map_axis(9, 5, out, 4) == 0);
+}
+
+// A PlayStation-layout pad (a DualShock, the GameSir in PS4 mode): the button in Select's place is the
+// touchpad click, and Share is the capture button. On the GameSir they are printed that way.
+static void test_sdl_map_playstation_select_is_the_touchpad(void) {
+    struct sdl_map_state st;
+    sdl_map_init(&st);
+    sdl_map_set_playstation(&st, 1);
+    struct input_event out[4];
+    CHECK(sdl_map_button(&st, 20, 1, out, 4) == 1 && out[0].type == EV_KEY && out[0].code == BTN_SELECT && out[0].value == 1);
+    CHECK(sdl_map_button(&st, 20, 0, out, 4) == 1 && out[0].code == BTN_SELECT && out[0].value == 0);
+    CHECK(sdl_map_button(&st, 4, 1, out, 4) == 1 && out[0].code == KEY_RECORD);  // BACK: Share
+    CHECK(sdl_map_button(&st, 6, 1, out, 4) == 1 && out[0].code == BTN_START);  // Options
+    sdl_map_set_playstation(&st, 0);
+    CHECK(sdl_map_button(&st, 4, 1, out, 4) == 1 && out[0].code == BTN_SELECT);
 }
 
 static void test_sdl_axis_ranges_cover_sticks_and_triggers(void) {
@@ -1283,9 +1300,11 @@ static void note_exit_step(const char *step) {
     if (exit_steps < 8) snprintf(exit_order[exit_steps], sizeof(exit_order[0]), "%s", step);
     exit_steps++;
 }
+static int fake_sdl_index = -9;
 static int fake_sdl_start(const char *path, int index, int timeout_ms, struct sdl_info *info) {
-    (void)index; (void)timeout_ms;
+    (void)timeout_ms;
     fake_sdl_starts++;
+    fake_sdl_index = index;
     snprintf(fake_sdl_path, sizeof(fake_sdl_path), "%s", path);
     if (fake_sdl_fail) {
         return -1;
@@ -1764,6 +1783,109 @@ static void test_source_arg_usb(void) {
     close(s.source_fd);
 }
 
+// An sdl: source names SDL's device and the pad's order there, as the scan listed it.
+static void test_source_arg_sdl(void) {
+    char hid[] = "/tmp/sdl_srcXXXXXX";
+    make_hid_sysfs(hid);
+    struct mirror_state s;
+    init_state(&s);
+    fake_sdl_fail = 0;
+    CHECK(open_source(&s, "sdl:/dev/hidraw0#2", hid, INPUT_DRIVER_AUTO) == 0);
+    CHECK(strcmp(fake_sdl_path, "/dev/hidraw0") == 0 && fake_sdl_index == 2);
+    CHECK(s.sdl_active && !s.sdl_usb);
+    sdl_source_stop(&s);
+    close(fake_sdl_write_fd);
+    close(s.source_fd);
+    if (s.grab_fd >= 0) close(s.grab_fd);
+
+    // A libusb device is recorded for the heal, as a usb: source is.
+    char usb[] = "/tmp/sdl_srcXXXXXX";
+    make_usb_sysfs(usb);
+    make_usb_pad(usb, "1-1.2.1", "1\n", "7\n");
+    char state[64];
+    temp_path(state, sizeof(state), "sdl_src_state");
+    init_state(&s);
+    s.usb_state_path = state;
+    CHECK(open_source(&s, "sdl:1-1.2.1:1.0#0", usb, INPUT_DRIVER_AUTO) == 0);
+    CHECK(strcmp(fake_sdl_path, "1-1.2.1:1.0") == 0 && fake_sdl_index == 0 && s.sdl_usb);
+    int bus = 0, dev = 0, iface = -1;
+    CHECK(usb_state_read(state, &bus, &dev, &iface) == 0 && bus == 1 && dev == 7 && iface == 0);
+    sdl_source_stop(&s);
+    close(fake_sdl_write_fd);
+    close(s.source_fd);
+
+    // Nothing else reads an sdl: source: no SDL, no run. A malformed one never starts SDL.
+    init_state(&s);
+    s.usb_state_path = state;
+    fake_sdl_fail = 1;
+    CHECK(open_source(&s, "sdl:1-1.2.1:1.0#0", usb, INPUT_DRIVER_AUTO) != 0);
+    CHECK(s.source_fd < 0 && access(state, F_OK) != 0);
+    fake_sdl_fail = 0;
+    int starts = fake_sdl_starts;
+    const char *bad[] = {"sdl:", "sdl:/dev/hidraw0", "sdl:#0", "sdl:/dev/hidraw0#", "sdl:/dev/hidraw0#99", "sdl:/dev/hidraw0#x"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); i++) {
+        init_state(&s);
+        CHECK(open_source(&s, bad[i], hid, INPUT_DRIVER_AUTO) != 0);
+    }
+    init_state(&s);
+    CHECK(open_source(&s, "sdl:/dev/hidraw0#0", hid, INPUT_DRIVER_KERNEL) != 0);
+    CHECK(fake_sdl_starts == starts);
+}
+
+// The pad's own evdev nodes, when the firmware left them, are found from its hidraw node: all of
+// them (pad, touchpad, motion sensors) are held, so Android reads none of them while SDL drives the
+// pad, and each may then be hidden whatever its vendor. The firmware's twin is hidden by its vendor.
+static void sdl_source_hides_its_twin(void) {
+    char hid[] = "/tmp/sdl_twinXXXXXX";
+    make_hid_sysfs(hid);
+    // A DualShock's HID device carries three evdev nodes: the pad, its touchpad, its motion sensors.
+    make_dir(hid, "devices/hid0/input/input10");
+    link_to(hid, "devices/hid0/input/input10/device", "devices/hid0");
+    make_dir(hid, "class/input/event10");
+    link_to(hid, "class/input/event10/device", "devices/hid0/input/input10");
+    char found[4][64];
+    int n = sdl_resolve_hidraw_evdevs(hid, "hidraw0", found, 4);
+    CHECK(n == 2);
+    int has9 = 0, has10 = 0;
+    for (int i = 0; i < n; i++) {
+        has9 |= strcmp(found[i], "/dev/input/event9") == 0;
+        has10 |= strcmp(found[i], "/dev/input/event10") == 0;
+    }
+    CHECK(has9 && has10);
+    CHECK(sdl_resolve_hidraw_evdevs(hid, "hidraw7", found, 4) == 0);
+    CHECK(sdl_resolve_hidraw_evdevs(hid, "hidraw0", found, 1) == 1);  // never past the room given
+
+    // Any node the daemon holds may be hidden whatever its vendor; any other keeps the vendor check.
+    dev_t held[3] = {makedev(13, 76), makedev(13, 77), makedev(13, 78)};
+    CHECK(own_rdev_for(held, 3, makedev(13, 78), makedev(13, 1)) == makedev(13, 78));
+    CHECK(own_rdev_for(held, 3, makedev(13, 73), makedev(13, 1)) == makedev(13, 1));
+    CHECK(own_rdev_for(held, 0, makedev(13, 76), 0) == 0);
+
+    // The daemon hides the nodes it holds itself, after whatever the app named, never twice and never
+    // past the list's room: the app only knows a node's name once Android lists it, and naming a
+    // different one on each read restarted the mirror over and over.
+    char held_nodes[3][64] = {"/dev/input/event12", "/dev/input/event13", "/dev/input/event14"};
+    const char *paths[4] = {"/dev/input/event9", "/dev/input/event13"};
+    int count = 2;
+    add_held_nodes(paths, &count, 4, held_nodes, 3);
+    CHECK(count == 4);
+    CHECK(strcmp(paths[2], "/dev/input/event12") == 0 && strcmp(paths[3], "/dev/input/event14") == 0);
+    count = 0;
+    add_held_nodes(paths, &count, 4, held_nodes, 0);
+    CHECK(count == 0);
+
+    // On this host /dev/input/event9 cannot be opened: the run goes on without the grab.
+    struct mirror_state s;
+    init_state(&s);
+    fake_sdl_fail = 0;
+    CHECK(open_source(&s, "sdl:/dev/hidraw0#0", hid, INPUT_DRIVER_AUTO) == 0);
+    CHECK(s.grab_fd < 0 && s.sibling_count == 0 && s.held_count == 0);
+    CHECK(hide_vendor_for_target(1, 0x2020) == 0x2020);  // the twin's vendor stays hideable
+    sdl_source_stop(&s);
+    close(fake_sdl_write_fd);
+    close(s.source_fd);
+}
+
 // Without SDL nothing reads a usb: source: the run ends, and the pad is left with its kernel driver.
 static void usb_source_without_sdl_ends_the_run(void) {
     char root[] = "/tmp/usb_sourceXXXXXX";
@@ -1842,6 +1964,7 @@ int main(void) {
         {"sdl map dpad to hat", test_sdl_map_dpad_to_hat},
         {"sdl map trigger range", test_sdl_map_trigger_range},
         {"sdl map drops touchpad", test_sdl_map_drops_touchpad},
+        {"sdl map playstation select is the touchpad", test_sdl_map_playstation_select_is_the_touchpad},
         {"sdl axis ranges cover sticks and triggers", test_sdl_axis_ranges_cover_sticks_and_triggers},
         {"resolve evdev finds sibling hidraw", test_resolve_evdev_finds_sibling_hidraw},
         {"resolve evdev without hidraw fails", test_resolve_evdev_without_hidraw_fails},
@@ -1866,6 +1989,8 @@ int main(void) {
         {"heartbeat lists the open pad", heartbeat_lists_the_open_pad},
         {"source arg usb", test_source_arg_usb},
         {"usb source without sdl ends the run", usb_source_without_sdl_ends_the_run},
+        {"source arg sdl", test_source_arg_sdl},
+        {"sdl source hides its twin", sdl_source_hides_its_twin},
         {"exit frees the pad before the restore", test_exit_frees_the_pad_before_the_restore},
         {"pick uniq disagrees returns none", test_pick_uniq_disagrees_returns_none},
     };
