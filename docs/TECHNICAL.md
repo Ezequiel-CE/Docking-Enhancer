@@ -291,6 +291,15 @@ repo describes one daemon and ships another.
 Stack: Kotlin 2.0.21 · Compose + Material 3 (BOM 2024.10.01) · Gradle 8.11.1 · AGP 8.7.3 · JVM 17 ·
 minSdk 28 · target/compileSdk 35.
 
+
+**Measured on the Odin (2026-12-17).** The kernel path costs what it did before SDL was linked in:
+median 0.19 ms (p95 0.87 ms) for a mirrored press with this binary, 0.16 ms (p95 0.67 ms) with the
+last one without SDL, over 300 presses with `latency.sh`, which is run-to-run noise. SDL reads a pad
+on its own event pump, which checks the pads every millisecond (`EVENT_POLL_INTERVAL_NS`), so it adds
+at most ~1 ms on top. By hand: the knock-off 360 and the 8BitDo dongle (X-input) gave every button,
+trigger, stick and the d-pad through SDL and rumbled; a `kill -9` left the 360 without a driver and
+`--heal` gave it back to xpad. The daemon's SDL sees only the pad it was asked for (our
+`SDL_HIDAPI_ONLY_PATH` patch): without it SDL took every USB pad from its driver while it ran.
 ## Testing
 
 Unit tests cover the pure logic. Everything that only breaks on real hardware — evdev grabs, node
