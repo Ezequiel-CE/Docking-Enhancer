@@ -71,7 +71,7 @@ fun describeProfileSource(source: ProfileSource): String = when (source) {
     ProfileSource.StaleUser -> "Your profile was made for another layout — map again"
     ProfileSource.UnrecognisedLayout -> "Unrecognised layout — map it"
     ProfileSource.Unknown -> "Unknown controller — map it"
-    ProfileSource.Sdl -> "SDL's layout"
+    ProfileSource.Sdl -> "Uses SDL's layout. Change a button to override it."
 }
 
 /**
