@@ -22,6 +22,7 @@
 #include "../../main/native/mouse.c"
 #include "../../main/native/pad_out.c"
 #include "../../main/native/rumble_sink.c"
+#include "../../main/native/sdl_map.c"
 #include "../../main/native/vibrate_setting.c"
 #include "../../main/native/xinput_usb.c"
 #include "../../main/native/x360.c"
@@ -1360,6 +1361,61 @@ static void test_motor_out_rejects_non_rumble(void) {
     pad_out_close(&o);
 }
 
+// ---- SDL gamepad events to evdev ------------------------------------------------------------------
+// SDL3's enum values written as literals: sdl_map must not need SDL's headers (host tests have none).
+
+static void test_sdl_map_south_is_btn_south(void) {
+    struct sdl_map_state st;
+    sdl_map_init(&st);
+    struct input_event out[4];
+    CHECK(sdl_map_button(&st, 0, 1, out, 4) == 1);
+    CHECK(out[0].type == EV_KEY && out[0].code == BTN_SOUTH && out[0].value == 1);
+    CHECK(sdl_map_button(&st, 5, 1, out, 4) == 1 && out[0].code == BTN_MODE);   // GUIDE
+    CHECK(sdl_map_button(&st, 4, 0, out, 4) == 1 && out[0].code == BTN_SELECT && out[0].value == 0);  // BACK
+    CHECK(sdl_map_button(&st, 15, 1, out, 4) == 1 && out[0].code == KEY_RECORD);  // MISC1
+}
+
+static void test_sdl_map_dpad_to_hat(void) {
+    struct sdl_map_state st;
+    sdl_map_init(&st);
+    struct input_event out[4];
+    CHECK(sdl_map_button(&st, 11, 1, out, 4) == 1);  // DPAD_UP
+    CHECK(out[0].type == EV_ABS && out[0].code == ABS_HAT0Y && out[0].value == -1);
+    CHECK(sdl_map_button(&st, 12, 1, out, 4) == 1 && out[0].code == ABS_HAT0Y && out[0].value == 1);
+    CHECK(sdl_map_button(&st, 11, 0, out, 4) == 1 && out[0].code == ABS_HAT0Y && out[0].value == 1);
+    CHECK(sdl_map_button(&st, 12, 0, out, 4) == 1 && out[0].value == 0);
+    CHECK(sdl_map_button(&st, 13, 1, out, 4) == 1 && out[0].code == ABS_HAT0X && out[0].value == -1);  // LEFT
+    CHECK(sdl_map_button(&st, 14, 1, out, 4) == 1 && out[0].code == ABS_HAT0X && out[0].value == 1);   // RIGHT
+}
+
+static void test_sdl_map_trigger_range(void) {
+    struct input_event out[4];
+    CHECK(sdl_map_axis(4, 32767, out, 4) == 1);  // LEFT_TRIGGER
+    CHECK(out[0].type == EV_ABS && out[0].code == ABS_Z && out[0].value == 32767);
+    CHECK(sdl_map_axis(1, -32768, out, 4) == 1 && out[0].code == ABS_Y && out[0].value == -32768);  // LEFTY
+    CHECK(sdl_map_axis(3, 100, out, 4) == 1 && out[0].code == ABS_RY);
+}
+
+static void test_sdl_map_drops_touchpad(void) {
+    struct sdl_map_state st;
+    sdl_map_init(&st);
+    struct input_event out[4];
+    CHECK(sdl_map_button(&st, 20, 1, out, 4) == 0);  // TOUCHPAD
+    CHECK(sdl_map_button(&st, 16, 1, out, 4) == 0);  // RIGHT_PADDLE1
+    CHECK(sdl_map_axis(9, 5, out, 4) == 0);
+}
+
+static void test_sdl_axis_ranges_cover_sticks_and_triggers(void) {
+    struct axis_range r[ABS_CNT];
+    memset(r, 0, sizeof(r));
+    sdl_axis_ranges(r);
+    CHECK(r[ABS_X].present && r[ABS_X].minimum == -32768 && r[ABS_X].maximum == 32767 && r[ABS_X].rest == 0);
+    CHECK(r[ABS_RY].present && r[ABS_RY].minimum == -32768);
+    CHECK(r[ABS_Z].present && r[ABS_Z].minimum == 0 && r[ABS_Z].maximum == 32767 && r[ABS_Z].rest == 0);
+    CHECK(r[ABS_HAT0Y].present && r[ABS_HAT0Y].minimum == -1 && r[ABS_HAT0Y].maximum == 1);
+    CHECK(!r[ABS_THROTTLE].present);
+}
+
 // ---- a usbfs source in the mirror loop ----------------------------------------------------------
 
 static void test_source_arg_usb(void) {
@@ -1528,6 +1584,11 @@ int main(void) {
         {"x360 out plays and stops by duration", test_x360_out_plays_and_stops_by_duration},
         {"motor out plays and stops by duration", test_motor_out_plays_and_stops_by_duration},
         {"motor out rejects non-rumble", test_motor_out_rejects_non_rumble},
+        {"sdl map south is btn_south", test_sdl_map_south_is_btn_south},
+        {"sdl map dpad to hat", test_sdl_map_dpad_to_hat},
+        {"sdl map trigger range", test_sdl_map_trigger_range},
+        {"sdl map drops touchpad", test_sdl_map_drops_touchpad},
+        {"sdl axis ranges cover sticks and triggers", test_sdl_axis_ranges_cover_sticks_and_triggers},
         {"source arg usb", test_source_arg_usb},
         {"usb events reach combos", test_usb_events_reach_combos},
         {"usb unplug ends run", test_usb_unplug_ends_run},
