@@ -128,3 +128,23 @@ int sdl_usb_numbers(const char *sysfs_root, const char *iface_name, int *bus, in
     *iface = number;
     return 0;
 }
+
+int sdl_syspath(const char *sysfs_root, const char *sdl_path, char *out, size_t out_size) {
+    char link[PATH_MAX], real[PATH_MAX];
+    if (strncmp(sdl_path, "/dev/hidraw", 11) == 0) {
+        if (snprintf(link, sizeof(link), "%s/class/hidraw/%s/device", sysfs_root, sdl_path + 5) >= (int)sizeof(link)) {
+            return -1;
+        }
+    } else {
+        char port[64];
+        int config = 0, iface = 0;
+        if (split_iface_name(sdl_path, port, sizeof(port), &config, &iface) != 0 ||
+            snprintf(link, sizeof(link), "%s/bus/usb/devices/%s", sysfs_root, port) >= (int)sizeof(link)) {
+            return -1;
+        }
+    }
+    if (realpath(link, real) == NULL || (size_t)snprintf(out, out_size, "%s", real) >= out_size) {
+        return -1;
+    }
+    return 0;
+}

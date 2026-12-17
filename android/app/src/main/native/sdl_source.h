@@ -16,9 +16,13 @@ struct sdl_info {
     char driver[32];   // SDL's name for the pad type ("ps4", "xbox360", "gamecube", ...)
     char name[128];
     char serial[64];
+    char guid[33];     // SDL's joystick GUID, 32 hex digits
     unsigned short vendor, product;
     int can_rumble;
 };
+
+// One pad found by a scan: `n` is its order among the pads sharing `path`.
+typedef void (*sdl_scan_emit)(const struct sdl_info *info, const char *path, int n, void *ctx);
 
 struct sdl_ops {
     // Starts SDL on its own thread and opens the pad at `path` (hidraw path or libusb name);
@@ -31,6 +35,10 @@ struct sdl_ops {
     // Closes the pad (SDL reattaches a kernel driver it detached), SDL_Quit, joins the thread.
     // Safe to call when nothing was started.
     void (*stop)(void);
+    // Starts SDL, lets its drivers settle for `settle_ms`, and reports every gamepad it has. Opening
+    // a USB pad through libusb detaches its kernel driver until SDL closes it again, at the end.
+    // 0, or -1 when SDL could not start. Not while start() holds SDL.
+    int (*scan)(int settle_ms, sdl_scan_emit emit, void *ctx);
 };
 
 extern const struct sdl_ops *sdl;  // points at the real ops; host tests swap in a fake

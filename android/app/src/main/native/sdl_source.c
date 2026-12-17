@@ -97,9 +97,9 @@ static SDL_JoystickID find_pad(void) {
     return found;
 }
 
-static void fill_info(SDL_Gamepad *pad) {
-    struct sdl_info *info = &st.info;
+static void fill_info(SDL_Gamepad *pad, struct sdl_info *info) {
     memset(info, 0, sizeof(*info));
+    SDL_GUIDToString(SDL_GetGamepadGUIDForID(SDL_GetGamepadID(pad)), info->guid, sizeof(info->guid));
     copy_str(info->driver, sizeof(info->driver), SDL_GetGamepadStringForType(SDL_GetGamepadType(pad)));
     if (info->driver[0] == '\0') {
         copy_str(info->driver, sizeof(info->driver), "standard");
@@ -144,8 +144,7 @@ static void drain_commands(SDL_Gamepad *pad) {
     }
 }
 
-static void *thread_main(void *unused) {
-    (void)unused;
+static void set_hints(void) {
     SDL_SetLogOutputFunction(log_out, NULL);
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "1");
@@ -154,7 +153,11 @@ static void *thread_main(void *unused) {
     SDL_SetHint(SDL_HINT_HIDAPI_LIBUSB_WHITELIST, "0");
     SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_XBOX, "1");
+}
 
+static void *thread_main(void *unused) {
+    (void)unused;
+    set_hints();
     if (!SDL_Init(SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "sdl: init failed: %s\n", SDL_GetError());
         signal_ready(0);
@@ -185,7 +188,7 @@ static void *thread_main(void *unused) {
         signal_ready(0);
         return NULL;
     }
-    fill_info(pad);
+    fill_info(pad, &st.info);
     signal_ready(1);
 
     struct sdl_map_state map;
@@ -323,5 +326,72 @@ static int sdl_rumble(unsigned short strong, unsigned short weak, unsigned short
     return write(st.cmd_w, &cmd, sizeof(cmd)) == (ssize_t)sizeof(cmd) ? 0 : -1;
 }
 
-static const struct sdl_ops real_ops = {sdl_start, sdl_rumble, sdl_stop};
+#define SCAN_MAX 16
+
+static int sdl_scan(int settle_ms, sdl_scan_emit emit, void *ctx) {
+    if (st.running) {
+        return -1;
+    }
+    set_hints();
+    if (!SDL_Init(SDL_INIT_GAMEPAD)) {
+        fprintf(stderr, "sdl: init failed: %s\n", SDL_GetError());
+        return -1;
+    }
+    // The HIDAPI drivers finish their handshakes over the first event pumps.
+    long long until = now_ms() + settle_ms;
+    while (now_ms() < until) {
+        SDL_PumpEvents();
+        SDL_Delay(20);
+    }
+    int count = 0;
+    SDL_JoystickID *ids = SDL_GetGamepads(&count);
+    char seen[SCAN_MAX][256];
+    int seen_count[SCAN_MAX];
+    int paths = 0;
+    for (int i = 0; ids != NULL && i < count; i++) {
+        const char *path = SDL_GetGamepadPathForID(ids[i]);
+        if (path == NULL) {
+            continue;
+        }
+        int slot = 0;
+        while (slot < paths && strcmp(seen[slot], path) != 0) {
+            slot++;
+        }
+        if (slot == paths) {
+            if (paths == SCAN_MAX) {
+                continue;
+            }
+            copy_str(seen[slot], sizeof(seen[slot]), path);
+            seen_count[slot] = 0;
+            paths++;
+        }
+        int n = seen_count[slot]++;
+
+        struct sdl_info info;
+        SDL_Gamepad *pad = SDL_OpenGamepad(ids[i]);
+        if (pad != NULL) {
+            fill_info(pad, &info);
+        } else {
+            // Held elsewhere (the running mirror): what SDL knows without opening it.
+            memset(&info, 0, sizeof(info));
+            SDL_GUIDToString(SDL_GetGamepadGUIDForID(ids[i]), info.guid, sizeof(info.guid));
+            copy_str(info.driver, sizeof(info.driver), SDL_GetGamepadStringForType(SDL_GetGamepadTypeForID(ids[i])));
+            copy_str(info.name, sizeof(info.name), SDL_GetGamepadNameForID(ids[i]));
+            info.vendor = SDL_GetGamepadVendorForID(ids[i]);
+            info.product = SDL_GetGamepadProductForID(ids[i]);
+        }
+        if (info.driver[0] == '\0') {
+            copy_str(info.driver, sizeof(info.driver), "standard");
+        }
+        emit(&info, path, n, ctx);
+        if (pad != NULL) {
+            SDL_CloseGamepad(pad);
+        }
+    }
+    SDL_free(ids);
+    SDL_Quit();
+    return 0;
+}
+
+static const struct sdl_ops real_ops = {sdl_start, sdl_rumble, sdl_stop, sdl_scan};
 const struct sdl_ops *sdl = &real_ops;

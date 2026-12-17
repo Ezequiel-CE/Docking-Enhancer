@@ -23,6 +23,7 @@
 #include "rumble_sink.h"
 #include "sdl_map.h"
 #include "sdl_resolve.h"
+#include "sdl_scan.h"
 #include "sdl_source.h"
 #include "vibrate_setting.h"
 #include "xinput_usb.h"
@@ -1286,6 +1287,24 @@ static int build_poll_set(const struct mirror_state *s, struct pollfd *fds, stru
     return count;
 }
 
+// How long a scan lets SDL's drivers finish their handshakes before it lists the pads.
+static const int SCAN_SETTLE_MS = 1000;
+
+static void print_scanned_pad(const struct sdl_info *info, const char *path, int n, void *ctx) {
+    (void)ctx;
+    if (!sdl_scan_wants(info, path)) {
+        return;
+    }
+    char syspath[256] = "";
+    if (sdl_syspath("/sys", path, syspath, sizeof(syspath)) != 0) {
+        syspath[0] = '\0';
+    }
+    char line[768];
+    if (sdl_scan_format(info, path, n, syspath, line, sizeof(line)) > 0) {
+        fputs(line, stdout);
+    }
+}
+
 // Put back what a crashed session left behind: hidden nodes first (a pad missing from every game is
 // the worse loss), then a USB pad it took from its kernel driver, then the vibration setting. Any of
 // the files may be absent.
@@ -1296,6 +1315,13 @@ static int heal(const char *hidden_state_path, const char *rumble_state_path, co
 }
 
 int main(int argc, char **argv) {
+    // Scan mode (no mirroring): list the pads SDL can drive, see sdl_scan.h.
+    if (argc >= 2 && strcmp(argv[1], "--scan") == 0) {
+        int scanned = sdl->scan(SCAN_SETTLE_MS, print_scanned_pad, NULL);
+        fflush(stdout);
+        return scanned == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+
     // Heal mode (no mirroring): restore nodes a crashed session left hidden and the vibration
     // setting it changed, then exit. Invoked as
     // `input_mirror --heal [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH]`. Detected up front
@@ -1329,7 +1355,7 @@ int main(int argc, char **argv) {
     }
 
     if (argc < 3) {
-        fprintf(stderr, "Usage: %s /dev/input/eventSOURCE /dev/input/eventTARGET [--home-as-back] [--combo-hold-kill-app] [--virtual-mouse] [--nintendo-layout] [--hide-node PATH]... [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH] [--input-driver auto|sdl|kernel] [--config-file PATH] [--control-fifo PATH] [--capture-file PATH] [--pid-file PATH] [--heartbeat-file PATH]\n       %s --heal [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH]\n", argv[0], argv[0]);
+        fprintf(stderr, "Usage: %s /dev/input/eventSOURCE /dev/input/eventTARGET [--home-as-back] [--combo-hold-kill-app] [--virtual-mouse] [--nintendo-layout] [--hide-node PATH]... [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH] [--input-driver auto|sdl|kernel] [--config-file PATH] [--control-fifo PATH] [--capture-file PATH] [--pid-file PATH] [--heartbeat-file PATH]\n       %s --heal [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH]\n       %s --scan\n", argv[0], argv[0], argv[0]);
         return EXIT_FAILURE;
     }
 

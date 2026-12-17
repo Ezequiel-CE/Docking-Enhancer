@@ -20,4 +20,7 @@ int sdl_resolve_usb(const char *sysfs_root, int bus, int dev, int iface, char *o
 /** The bus, device and interface numbers behind a libusb path. 0, or -1 for anything else. */
 int sdl_usb_numbers(const char *sysfs_root, const char *iface_name, int *bus, int *dev, int *iface);
 
+/** The sysfs path of the HID device behind a hidraw path, or of the USB device behind a libusb path. */
+int sdl_syspath(const char *sysfs_root, const char *sdl_path, char *out, size_t out_size);
+
 #endif  // SDL_RESOLVE_H

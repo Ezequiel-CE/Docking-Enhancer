@@ -24,6 +24,7 @@
 #include "../../main/native/rumble_sink.c"
 #include "../../main/native/sdl_map.c"
 #include "../../main/native/sdl_resolve.c"
+#include "../../main/native/sdl_scan.c"
 #include "../../main/native/vibrate_setting.c"
 #include "../../main/native/xinput_usb.c"
 #include "../../main/native/x360.c"
@@ -1566,7 +1567,11 @@ static void fake_sdl_stop(void) {
     fake_sdl_stops++;
     note_exit_step("sdl stop");
 }
-static const struct sdl_ops fake_sdl_ops = {fake_sdl_start, fake_sdl_rumble, fake_sdl_stop};
+static int fake_sdl_scan(int settle_ms, sdl_scan_emit emit, void *ctx) {
+    (void)settle_ms; (void)emit; (void)ctx;
+    return 0;
+}
+static const struct sdl_ops fake_sdl_ops = {fake_sdl_start, fake_sdl_rumble, fake_sdl_stop, fake_sdl_scan};
 const struct sdl_ops *sdl = &fake_sdl_ops;
 
 static void sdl_events_reach_the_target(void) {
@@ -1821,6 +1826,91 @@ static void input_driver_kernel_never_starts_sdl(void) {
     CHECK(parse_input_driver("evdev", &driver) != 0);
 }
 
+// ---- input_mirror --scan ------------------------------------------------------------------------
+
+static struct sdl_info scan_info(void) {
+    struct sdl_info info;
+    memset(&info, 0, sizeof(info));
+    snprintf(info.driver, sizeof(info.driver), "ps4");
+    snprintf(info.name, sizeof(info.name), "PS4 Controller");
+    snprintf(info.serial, sizeof(info.serial), "a4:ae:12:00:11:22");
+    snprintf(info.guid, sizeof(info.guid), "0300c1ce4c050000cc09000000016800");
+    info.vendor = 0x054c;
+    info.product = 0x09cc;
+    info.can_rumble = 1;
+    return info;
+}
+
+static void test_scan_format_fields(void) {
+    struct sdl_info info = scan_info();
+    char line[512];
+    CHECK(sdl_scan_format(&info, "/dev/hidraw0", 0, "/sys/devices/x/0003:054C:09CC.0001", line, sizeof(line)) > 0);
+    CHECK(strcmp(line, "pad\tsdl:/dev/hidraw0#0\t054c:09cc\t0300c1ce4c050000cc09000000016800\t"
+                       "a4:ae:12:00:11:22\tps4\t1\t/sys/devices/x/0003:054C:09CC.0001\tPS4 Controller\n") == 0);
+    // An empty serial is a field still, so the columns never shift.
+    info.serial[0] = '\0';
+    info.can_rumble = 0;
+    CHECK(sdl_scan_format(&info, "1-1.2.1:1.0", 0, "/sys/bus/usb/devices/1-1.2.1", line, sizeof(line)) > 0);
+    CHECK(strstr(line, "\tsdl:1-1.2.1:1.0#0\t") != NULL);
+    CHECK(strstr(line, "\t\tps4\t0\t") != NULL);
+    CHECK(sdl_scan_format(&info, "/dev/hidraw0", 0, "", line, 20) < 0);  // too small: nothing half-written
+}
+
+static void test_scan_format_scrubs_tabs(void) {
+    struct sdl_info info = scan_info();
+    snprintf(info.name, sizeof(info.name), "Evil\tPad\nnext");
+    snprintf(info.serial, sizeof(info.serial), "s\tn");
+    char line[512];
+    CHECK(sdl_scan_format(&info, "/dev/hidraw0", 0, "/sys/x", line, sizeof(line)) > 0);
+    CHECK(strstr(line, "Evil Pad next\n") != NULL);
+    CHECK(strstr(line, "\ts n\t") != NULL);
+    int tabs = 0, newlines = 0;
+    for (const char *c = line; *c; c++) {
+        tabs += *c == '\t';
+        newlines += *c == '\n';
+    }
+    CHECK(tabs == 8 && newlines == 1);
+}
+
+static void test_scan_gamecube_ports_are_numbered(void) {
+    struct sdl_info info = scan_info();
+    snprintf(info.driver, sizeof(info.driver), "gamecube");
+    char line[512];
+    for (int n = 0; n < 4; n++) {
+        char want[64];
+        snprintf(want, sizeof(want), "\tsdl:/dev/hidraw3#%d\t", n);
+        CHECK(sdl_scan_format(&info, "/dev/hidraw3", n, "/sys/x", line, sizeof(line)) > 0);
+        CHECK(strstr(line, want) != NULL);
+    }
+}
+
+static void test_scan_skips_the_firmware_and_evdev(void) {
+    struct sdl_info info = scan_info();
+    CHECK(sdl_scan_wants(&info, "/dev/hidraw0"));
+    CHECK(sdl_scan_wants(&info, "1-1.2.1:1.0"));
+    CHECK(!sdl_scan_wants(&info, "/dev/input/event5"));  // SDL's evdev backend, not a HIDAPI driver
+    CHECK(!sdl_scan_wants(&info, NULL));
+    info.vendor = 0x2020;  // the handheld's own pad and its republished twins
+    CHECK(!sdl_scan_wants(&info, "/dev/hidraw0"));
+}
+
+static void test_syspath_of_hidraw_and_usb(void) {
+    char root[] = "/tmp/sdl_resolveXXXXXX";
+    make_hid_sysfs(root);
+    char out[PATH_MAX], want[PATH_MAX];
+    CHECK(sdl_syspath(root, "/dev/hidraw0", out, sizeof(out)) == 0);
+    snprintf(want, sizeof(want), "%s/devices/hid0", root);
+    char real[PATH_MAX];  // realpath() writes up to PATH_MAX
+    CHECK(realpath(want, real) != NULL && strcmp(out, real) == 0);
+    char usb[] = "/tmp/sdl_usbXXXXXX";
+    make_usb_sysfs(usb);
+    make_usb_pad(usb, "1-1.2.1", "1\n", "7\n");
+    CHECK(sdl_syspath(usb, "1-1.2.1:1.0", out, sizeof(out)) == 0);
+    snprintf(want, sizeof(want), "%s/bus/usb/devices/1-1.2.1", usb);
+    CHECK(realpath(want, real) != NULL && strcmp(out, real) == 0);
+    CHECK(sdl_syspath(root, "/dev/hidraw9", out, sizeof(out)) != 0);
+}
+
 // ---- a usbfs source in the mirror loop ----------------------------------------------------------
 
 static void test_source_arg_usb(void) {
@@ -2008,6 +2098,11 @@ int main(void) {
         {"reload keeps the sdl source", reload_keeps_the_sdl_source},
         {"sdl open timeout falls back to kernel", sdl_open_timeout_falls_back_to_kernel},
         {"input driver kernel never starts sdl", input_driver_kernel_never_starts_sdl},
+        {"scan format fields", test_scan_format_fields},
+        {"scan format scrubs tabs", test_scan_format_scrubs_tabs},
+        {"scan gamecube ports are numbered", test_scan_gamecube_ports_are_numbered},
+        {"scan skips the firmware and evdev", test_scan_skips_the_firmware_and_evdev},
+        {"syspath of hidraw and usb", test_syspath_of_hidraw_and_usb},
         {"source arg usb", test_source_arg_usb},
         {"usb events reach combos", test_usb_events_reach_combos},
         {"usb unplug ends run", test_usb_unplug_ends_run},
