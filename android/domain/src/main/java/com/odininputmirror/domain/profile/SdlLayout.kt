@@ -9,7 +9,7 @@ import com.odininputmirror.domain.model.GamepadRole
  */
 val SDL_LAYOUT = Layout(
     keys = setOf(
-        0x130, 0x131, 0x133, 0x134, // south, east, north, west
+        0x130, 0x131, 0x133, 0x134, // A, B, X, Y
         0x136, 0x137, // shoulders
         0x13a, 0x13b, 0x13c, // back, start, guide
         0x13d, 0x13e, // stick clicks

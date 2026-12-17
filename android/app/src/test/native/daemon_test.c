@@ -1144,6 +1144,18 @@ static void test_sdl_map_trigger_range(void) {
     CHECK(sdl_map_axis(3, 100, out, 4) == 1 && out[0].code == ABS_RY);
 }
 
+// The Odin's own pad (and Android's layout for it) puts X, the left face button, on 0x133 and Y, the
+// top one, on 0x134. SDL's west and north land there, so a pad read by SDL matches it.
+static void test_sdl_map_face_buttons_match_the_odin(void) {
+    struct sdl_map_state st;
+    sdl_map_init(&st);
+    struct input_event out[4];
+    CHECK(sdl_map_button(&st, 0, 1, out, 4) == 1 && out[0].code == 0x130);  // south: A
+    CHECK(sdl_map_button(&st, 1, 1, out, 4) == 1 && out[0].code == 0x131);  // east: B
+    CHECK(sdl_map_button(&st, 2, 1, out, 4) == 1 && out[0].code == 0x133);  // west: X
+    CHECK(sdl_map_button(&st, 3, 1, out, 4) == 1 && out[0].code == 0x134);  // north: Y
+}
+
 static void test_sdl_map_drops_touchpad(void) {
     struct sdl_map_state st;
     sdl_map_init(&st);
@@ -1995,6 +2007,7 @@ int main(void) {
         {"sdl map south is btn_south", test_sdl_map_south_is_btn_south},
         {"sdl map dpad to hat", test_sdl_map_dpad_to_hat},
         {"sdl map trigger range", test_sdl_map_trigger_range},
+        {"sdl map face buttons match the odin", test_sdl_map_face_buttons_match_the_odin},
         {"sdl map drops touchpad", test_sdl_map_drops_touchpad},
         {"sdl map gamesir ps4 swaps select and capture", test_sdl_map_gamesir_ps4_swaps_select_and_capture},
         {"sdl map display name", test_sdl_map_display_name},

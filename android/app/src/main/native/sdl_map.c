@@ -7,8 +7,10 @@
 static const unsigned short button_codes[] = {
     [SDLM_BUTTON_SOUTH] = BTN_SOUTH,
     [SDLM_BUTTON_EAST] = BTN_EAST,
-    [SDLM_BUTTON_WEST] = BTN_WEST,
-    [SDLM_BUTTON_NORTH] = BTN_NORTH,
+    // Xbox-style, as the Odin's pad and its Android layout have them: X (west) on 0x133, Y (north)
+    // on 0x134. The kernel's BTN_NORTH/BTN_WEST names for those codes are the other way round.
+    [SDLM_BUTTON_WEST] = BTN_X,
+    [SDLM_BUTTON_NORTH] = BTN_Y,
     [SDLM_BUTTON_BACK] = BTN_SELECT,
     [SDLM_BUTTON_GUIDE] = BTN_MODE,
     [SDLM_BUTTON_START] = BTN_START,
