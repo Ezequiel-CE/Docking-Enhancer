@@ -98,7 +98,16 @@ void sdl_map_display_name(const char *guid, unsigned vendor, const char *type, c
         snprintf(out, size, "%s", brand != NULL ? brand : (sdl_name != NULL ? sdl_name : ""));
         return;
     }
-    snprintf(out, size, "%s (%s)", brand, mode);
+    // A variant tag ending SDL's name, "8BitDo Ultimate 2C Wireless (WUKONG)", gives way to the mode.
+    size_t len = strlen(brand);
+    const char *open = strrchr(brand, '(');
+    if (open != NULL && open > brand && len > 0 && brand[len - 1] == ')') {
+        len = (size_t)(open - brand);
+        while (len > 0 && brand[len - 1] == ' ') {
+            len--;
+        }
+    }
+    snprintf(out, size, "%.*s (%s)", (int)len, brand, mode);
 }
 
 void sdl_map_set_quirks(struct sdl_map_state *st, int quirks) {

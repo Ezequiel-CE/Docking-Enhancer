@@ -1192,6 +1192,10 @@ static void test_sdl_map_display_name(void) {
     CHECK(strcmp(name, "8BitDo Ultimate 2C (Xbox)") == 0);
     sdl_map_display_name("03006594c82d00000a31000014016800", 0x2dc8, "standard", "8BitDo Ultimate 2C", name, sizeof(name));
     CHECK(strcmp(name, "8BitDo Ultimate 2C") == 0);
+    // A variant tag SDL's name ends with gives way to the mode, so the name stays short.
+    sdl_map_display_name("03006594c82d00000a31000014016800", 0x2dc8, "xbox360", "8BitDo Ultimate 2C Wireless (WUKONG)",
+                         name, sizeof(name));
+    CHECK(strcmp(name, "8BitDo Ultimate 2C Wireless (Xbox)") == 0);
     CHECK(strcmp(sdl_map_mode_label("xboxone"), "Xbox") == 0 && strcmp(sdl_map_mode_label("switchpro"), "Switch") == 0);
     CHECK(strcmp(sdl_map_mode_label("ps5"), "PS5") == 0 && sdl_map_mode_label(NULL) == NULL);
 }
