@@ -55,12 +55,3 @@ in `third-party/sdl/VERSIONS` with the patches in `third-party/sdl/patches`:
   ISC licence: permission to use, copy, modify, and/or distribute it for any purpose with or without
   fee is granted, provided the copyright notice and this permission notice appear in all copies; the
   software is provided "as is" without warranty of any kind.
-
-### Xbox 360 controller support (Linux xpad)
-
-`android/app/src/main/native/xinput_usb.c` and `x360.c` port the Xbox 360 part
-of the Linux kernel's xpad driver (`drivers/input/joystick/xpad.c`, GPL-2.0 or
-later) to user space: its device table, the meaning of the XInput interface
-class, the input report layout, and the rumble packet. xpad's copyright notice
-is kept at the top of those files. Copyright (c) 2002 Marko Friedemann and the
-other xpad authors listed there.

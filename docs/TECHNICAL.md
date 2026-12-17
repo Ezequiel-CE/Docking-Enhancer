@@ -118,9 +118,10 @@ the app chooses every path and passes it on the command line, so none of these n
 the daemon.
 
 **Command line.** `input_mirror SOURCE TARGET [options]`, where `SOURCE` and `TARGET` are
-`/dev/input/eventN` paths. `SOURCE` may instead be `usb:BUS:DEV:IFACE`: an XInput 360 interface
-(class ff/5d/01) the daemon claims over usbfs (taking it from xpad if bound), reads as a 360 pad and
-rumbles with the 360 packet. The app lists such pads from `/sys/bus/usb/devices`. Options:
+`/dev/input/eventN` paths. `SOURCE` may instead be `usb:BUS:DEV:IFACE`: an XInput interface
+(class ff/5d/01) that SDL reads through libusb, taking it from xpad if bound. Such a source has no
+kernel path: when SDL does not open it the run ends ("no driver") and the supervisor holds. The app
+lists such pads from `/sys/bus/usb/devices`. Options:
 
 | Option | Meaning |
 |---|---|

@@ -25,9 +25,8 @@
 #include "../../main/native/sdl_map.c"
 #include "../../main/native/sdl_resolve.c"
 #include "../../main/native/sdl_scan.c"
+#include "../../main/native/usb_state.c"
 #include "../../main/native/vibrate_setting.c"
-#include "../../main/native/xinput_usb.c"
-#include "../../main/native/x360.c"
 
 static int failures = 0;
 #define CHECK(cond)                                                              \
@@ -1026,23 +1025,6 @@ static void test_exit_frees_the_pad_before_the_restore(void) {
     CHECK(access(state, F_OK) != 0);
 }
 
-// ---- XInput over usbfs ------------------------------------------------------------------------
-
-static void test_xinput_class_match(void) {
-    CHECK(xinput_iface_matches(0xff, 0x5d, 0x01) == 1);
-    CHECK(xinput_iface_matches(0xff, 0x5d, 0x03) == 0);  // the 360's headset/security interface
-    CHECK(xinput_iface_matches(0xff, 0x47, 0xd0) == 0);  // Xbox One: a different protocol
-    CHECK(xinput_iface_matches(0x03, 0x00, 0x00) == 0);  // HID
-}
-
-static void test_xinput_table_has_8bitdo_2c(void) {
-    const struct xinput_id *id = xinput_lookup(0x2dc8, 0x310a);
-    CHECK(id != NULL);
-    if (id != NULL) CHECK(strstr(id->name, "8BitDo Ultimate 2C") != NULL);
-    CHECK(xinput_lookup(0x045e, 0x028e) != NULL);
-    CHECK(xinput_lookup(0x054c, 0x09cc) == NULL);
-}
-
 static void make_dir(const char *root, const char *rel) {
     char path[512];
     snprintf(path, sizeof(path), "%s/%s", root, rel);
@@ -1054,78 +1036,10 @@ static void put(const char *root, const char *rel, const char *text) {
     write_text(path, text);
 }
 
-static void test_xinput_scan_parses_sysfs(void) {
-    char root[] = "/tmp/xinput_sysfsXXXXXX";
-    CHECK(mkdtemp(root) != NULL);
-    make_dir(root, "bus");
-    make_dir(root, "bus/usb");
-    make_dir(root, "bus/usb/devices");
-    make_dir(root, "bus/usb/drivers");
-    make_dir(root, "bus/usb/drivers/xpad");
-    // The knock-off 360 dongle, held by xpad.
-    make_dir(root, "bus/usb/devices/1-1.2.1");
-    put(root, "bus/usb/devices/1-1.2.1/busnum", "1\n");
-    put(root, "bus/usb/devices/1-1.2.1/devnum", "7\n");
-    put(root, "bus/usb/devices/1-1.2.1/idVendor", "045e\n");
-    put(root, "bus/usb/devices/1-1.2.1/idProduct", "028e\n");
-    put(root, "bus/usb/devices/1-1.2.1/product", "Controller\n");
-    make_dir(root, "bus/usb/devices/1-1.2.1:1.0");
-    put(root, "bus/usb/devices/1-1.2.1:1.0/bInterfaceClass", "ff\n");
-    put(root, "bus/usb/devices/1-1.2.1:1.0/bInterfaceSubClass", "5d\n");
-    put(root, "bus/usb/devices/1-1.2.1:1.0/bInterfaceProtocol", "01\n");
-    put(root, "bus/usb/devices/1-1.2.1:1.0/bInterfaceNumber", "00\n");
-    make_dir(root, "bus/usb/devices/1-1.2.1:1.0/ep_81");
-    put(root, "bus/usb/devices/1-1.2.1:1.0/ep_81/bEndpointAddress", "81\n");
-    put(root, "bus/usb/devices/1-1.2.1:1.0/ep_81/bmAttributes", "03\n");
-    put(root, "bus/usb/devices/1-1.2.1:1.0/ep_81/wMaxPacketSize", "0020\n");
-    make_dir(root, "bus/usb/devices/1-1.2.1:1.0/ep_02");
-    put(root, "bus/usb/devices/1-1.2.1:1.0/ep_02/bEndpointAddress", "02\n");
-    put(root, "bus/usb/devices/1-1.2.1:1.0/ep_02/bmAttributes", "03\n");
-    put(root, "bus/usb/devices/1-1.2.1:1.0/ep_02/wMaxPacketSize", "0020\n");
-    char link[512], target[512];
-    snprintf(link, sizeof(link), "%s/bus/usb/devices/1-1.2.1:1.0/driver", root);
-    snprintf(target, sizeof(target), "%s/bus/usb/drivers/xpad", root);
-    CHECK(symlink(target, link) == 0);
-    // Its headset interface: vendor class too, but not the pad.
-    make_dir(root, "bus/usb/devices/1-1.2.1:1.1");
-    put(root, "bus/usb/devices/1-1.2.1:1.1/bInterfaceClass", "ff\n");
-    put(root, "bus/usb/devices/1-1.2.1:1.1/bInterfaceSubClass", "5d\n");
-    put(root, "bus/usb/devices/1-1.2.1:1.1/bInterfaceProtocol", "03\n");
-    put(root, "bus/usb/devices/1-1.2.1:1.1/bInterfaceNumber", "01\n");
-    // A HID pad elsewhere.
-    make_dir(root, "bus/usb/devices/1-1.3");
-    make_dir(root, "bus/usb/devices/1-1.3:1.0");
-    put(root, "bus/usb/devices/1-1.3:1.0/bInterfaceClass", "03\n");
-    put(root, "bus/usb/devices/1-1.3:1.0/bInterfaceSubClass", "00\n");
-    put(root, "bus/usb/devices/1-1.3:1.0/bInterfaceProtocol", "00\n");
-    put(root, "bus/usb/devices/1-1.3:1.0/bInterfaceNumber", "00\n");
-
-    struct xinput_usb_dev found[4];
-    int count = xinput_usb_scan(root, found, 4);
-    CHECK(count == 1);
-    if (count == 1) {
-        CHECK(found[0].bus == 1);
-        CHECK(found[0].dev == 7);
-        CHECK(found[0].iface == 0);
-        CHECK(found[0].ep_in == 0x81);
-        CHECK(found[0].ep_out == 0x02);
-        CHECK(found[0].ep_in_size == 32);
-        CHECK(found[0].driver_bound == 1);
-        CHECK(found[0].vendor == 0x045e && found[0].product == 0x028e);
-        CHECK(strcmp(found[0].port, "1-1.2.1") == 0);
-        CHECK(strcmp(found[0].name, "Microsoft X-Box 360 pad") == 0);
-    }
-}
-
 static void test_usb_state_roundtrip(void) {
     char path[64];
     temp_path(path, sizeof(path), "usb_state");
-    struct xinput_usb_dev d;
-    memset(&d, 0, sizeof(d));
-    d.bus = 1;
-    d.dev = 12;
-    d.iface = 0;
-    CHECK(usb_state_write(path, &d) == 0);
+    CHECK(usb_state_write(path, 1, 12, 0) == 0);
     int bus = -1, dev = -1, iface = -1;
     CHECK(usb_state_read(path, &bus, &dev, &iface) == 0);
     CHECK(bus == 1 && dev == 12 && iface == 0);
@@ -1135,16 +1049,10 @@ static void test_usb_state_roundtrip(void) {
     CHECK(usb_state_read(path, &bus, &dev, &iface) != 0);  // no such usbfs node name
     unlink(path);
     CHECK(usb_state_read(path, &bus, &dev, &iface) != 0);
+    CHECK(usb_state_write(path, 1, 999, 0) != 0);  // refused, so a heal never reads it back
 }
 
-// ---- Xbox 360 reports -------------------------------------------------------------------------
-
-static void x360_report(unsigned char *r) {
-    memset(r, 0, 20);
-    r[0] = 0x00;
-    r[1] = 0x14;
-}
-
+// Whether `ev` holds the event type/code/value.
 static int find_event(const struct input_event *ev, int count, unsigned short type, unsigned short code, int value) {
     for (int i = 0; i < count; i++) {
         if (ev[i].type == type && ev[i].code == code && ev[i].value == value) return 1;
@@ -1152,171 +1060,7 @@ static int find_event(const struct input_event *ev, int count, unsigned short ty
     return 0;
 }
 
-static void test_x360_a_button(void) {
-    struct x360_state prev, next;
-    x360_state_init(&prev);
-    unsigned char r[20];
-    x360_report(r);
-    r[3] = 0x10;
-    struct input_event out[32];
-    int n = x360_parse(r, 20, &prev, out, 32, &next);
-    CHECK(n == 2);
-    CHECK(out[0].type == EV_KEY && out[0].code == BTN_SOUTH && out[0].value == 1);
-    CHECK(out[n - 1].type == EV_SYN && out[n - 1].code == SYN_REPORT);
-    prev = next;
-    CHECK(x360_parse(r, 20, &prev, out, 32, &next) == 0);  // nothing changed: nothing, not even SYN
-    prev = next;
-    r[3] = 0x00;
-    n = x360_parse(r, 20, &prev, out, 32, &next);
-    CHECK(n == 2 && find_event(out, n, EV_KEY, BTN_SOUTH, 0));
-}
-
-static void test_x360_buttons_follow_xpad(void) {
-    struct x360_state prev, next;
-    x360_state_init(&prev);
-    unsigned char r[20];
-    x360_report(r);
-    r[2] = 0x10 | 0x20 | 0x40 | 0x80;              // start, back, L3, R3
-    r[3] = 0x01 | 0x02 | 0x04 | 0x20 | 0x40 | 0x80; // LB, RB, guide, B, X, Y
-    struct input_event out[32];
-    int n = x360_parse(r, 20, &prev, out, 32, &next);
-    CHECK(find_event(out, n, EV_KEY, BTN_START, 1));
-    CHECK(find_event(out, n, EV_KEY, BTN_SELECT, 1));
-    CHECK(find_event(out, n, EV_KEY, BTN_THUMBL, 1));
-    CHECK(find_event(out, n, EV_KEY, BTN_THUMBR, 1));
-    CHECK(find_event(out, n, EV_KEY, BTN_TL, 1));
-    CHECK(find_event(out, n, EV_KEY, BTN_TR, 1));
-    CHECK(find_event(out, n, EV_KEY, BTN_MODE, 1));
-    CHECK(find_event(out, n, EV_KEY, BTN_EAST, 1));
-    CHECK(find_event(out, n, EV_KEY, BTN_NORTH, 1));  // xpad: X is BTN_X, an alias of BTN_NORTH
-    CHECK(find_event(out, n, EV_KEY, BTN_WEST, 1));
-    CHECK(!find_event(out, n, EV_KEY, BTN_SOUTH, 1));
-}
-
-static void test_x360_dpad_to_hat(void) {
-    struct x360_state prev, next;
-    x360_state_init(&prev);
-    unsigned char r[20];
-    x360_report(r);
-    r[2] = 0x08 | 0x01;  // right + up
-    struct input_event out[32];
-    int n = x360_parse(r, 20, &prev, out, 32, &next);
-    CHECK(find_event(out, n, EV_ABS, ABS_HAT0X, 1));
-    CHECK(find_event(out, n, EV_ABS, ABS_HAT0Y, -1));
-    prev = next;
-    r[2] = 0x04 | 0x02;  // left + down
-    n = x360_parse(r, 20, &prev, out, 32, &next);
-    CHECK(find_event(out, n, EV_ABS, ABS_HAT0X, -1));
-    CHECK(find_event(out, n, EV_ABS, ABS_HAT0Y, 1));
-}
-
-static void test_x360_left_stick(void) {
-    struct x360_state prev, next;
-    x360_state_init(&prev);
-    unsigned char r[20];
-    x360_report(r);
-    r[6] = 0xff; r[7] = 0x7f;   // X = 32767
-    r[8] = 0x00; r[9] = 0x80;   // Y = -32768 -> inverted to 32767
-    r[10] = 0x00; r[11] = 0x80; // RX = -32768
-    r[12] = 0xff; r[13] = 0x7f; // RY = 32767 -> inverted to -32768
-    struct input_event out[32];
-    int n = x360_parse(r, 20, &prev, out, 32, &next);
-    CHECK(find_event(out, n, EV_ABS, ABS_X, 32767));
-    CHECK(find_event(out, n, EV_ABS, ABS_Y, 32767));
-    CHECK(find_event(out, n, EV_ABS, ABS_RX, -32768));
-    CHECK(find_event(out, n, EV_ABS, ABS_RY, -32768));
-}
-
-static void test_x360_triggers(void) {
-    struct x360_state prev, next;
-    x360_state_init(&prev);
-    unsigned char r[20];
-    x360_report(r);
-    r[4] = 255;
-    r[5] = 17;
-    struct input_event out[32];
-    int n = x360_parse(r, 20, &prev, out, 32, &next);
-    CHECK(find_event(out, n, EV_ABS, ABS_Z, 255));
-    CHECK(find_event(out, n, EV_ABS, ABS_RZ, 17));
-    struct axis_range axes[ABS_CNT];
-    memset(axes, 0, sizeof(axes));
-    x360_axis_ranges(axes);
-    CHECK(axes[ABS_Z].present && axes[ABS_Z].minimum == 0 && axes[ABS_Z].maximum == 255 && axes[ABS_Z].rest == 0);
-    CHECK(axes[ABS_X].minimum == -32768 && axes[ABS_X].maximum == 32767 && axes[ABS_X].rest == 0);
-    CHECK(axes[ABS_HAT0X].minimum == -1 && axes[ABS_HAT0X].maximum == 1);
-    CHECK(!axes[ABS_GAS].present);
-}
-
-static void test_x360_ignores_non_input_reports(void) {
-    struct x360_state prev, next;
-    x360_state_init(&prev);
-    struct input_event out[32];
-    unsigned char status[3] = { 0x08, 0x03, 0x00 };   // connection status
-    unsigned char led[3] = { 0x01, 0x03, 0x0e };      // LED state
-    unsigned char rumble[3] = { 0x03, 0x03, 0x00 };   // rumble status
-    unsigned char shortr[10] = { 0x00, 0x14, 0x00, 0x10 };
-    CHECK(x360_parse(status, 3, &prev, out, 32, &next) == 0);
-    CHECK(x360_parse(led, 3, &prev, out, 32, &next) == 0);
-    CHECK(x360_parse(rumble, 3, &prev, out, 32, &next) == 0);
-    CHECK(x360_parse(shortr, 10, &prev, out, 32, &next) == 0);
-    CHECK(memcmp(&prev, &next, sizeof(prev)) == 0);
-    // A long report that is not an input report either.
-    unsigned char other[20];
-    memset(other, 0xff, sizeof(other));
-    other[0] = 0x08;
-    CHECK(x360_parse(other, 20, &prev, out, 32, &next) == 0);
-    CHECK(memcmp(&prev, &next, sizeof(prev)) == 0);
-}
-
-static void test_x360_rumble_packet(void) {
-    unsigned char p[8];
-    CHECK(x360_rumble_packet(0xff00, 0x8000, p) == 8);
-    unsigned char expected[8] = { 0x00, 0x08, 0x00, 0xff, 0x80, 0x00, 0x00, 0x00 };
-    CHECK(memcmp(p, expected, 8) == 0);
-}
-
-// The usbfs-backed pad output: packets go out on play, and the stop is scheduled by duration.
-static unsigned char sent_packets[8][8];
-static int sent_count = 0;
-static int fake_send(int fd, unsigned char ep, const unsigned char *data, int length) {
-    (void)fd; (void)ep;
-    if (sent_count < 8 && length == 8) memcpy(sent_packets[sent_count], data, 8);
-    sent_count++;
-    return 0;
-}
-
-static void test_x360_out_plays_and_stops_by_duration(void) {
-    struct pad_out o;
-    sent_count = 0;
-    CHECK(x360_out_open(&o, -1, 0x02, fake_send) == 0);
-    struct ff_effect e = rumble_effect(-1, 0xff00, 200);
-    e.u.rumble.weak_magnitude = 0x4000;
-    int id = pad_out_upload(&o, &e, -1);
-    CHECK(id >= 0);
-    CHECK(pad_out_play(&o, id, 1) == 0);
-    CHECK(sent_count == 1 && sent_packets[0][3] == 0xff && sent_packets[0][4] == 0x40);
-    long long due = x360_out_due(&o);
-    CHECK(due > 0);
-    x360_out_tick(&o, due - 1);
-    CHECK(sent_count == 1);
-    x360_out_tick(&o, due);
-    CHECK(sent_count == 2 && sent_packets[1][3] == 0 && sent_packets[1][4] == 0);
-    CHECK(x360_out_due(&o) == 0);
-    // An explicit stop, and an effect type a 360 cannot play.
-    CHECK(pad_out_play(&o, id, 1) == 0);
-    CHECK(pad_out_play(&o, id, 0) == 0);
-    CHECK(sent_count == 4 && sent_packets[3][3] == 0);
-    struct ff_effect periodic;
-    memset(&periodic, 0, sizeof(periodic));
-    periodic.type = FF_PERIODIC;
-    periodic.id = -1;
-    CHECK(pad_out_upload(&o, &periodic, -1) < 0);
-    CHECK(pad_out_erase(&o, id) == 0);
-    CHECK(pad_out_play(&o, id, 1) < 0);
-    pad_out_close(&o);
-}
-
-// The timed motor output any rumble-by-magnitude device sits on (a 360 over usbfs, SDL).
+// The timed motor output a rumble-by-magnitude device (SDL) sits on.
 static unsigned short motor_sent[8][3];
 static int motor_sent_count = 0;
 static int record_motor(void *ctx, unsigned short strong, unsigned short weak, unsigned short duration_ms) {
@@ -1965,7 +1709,7 @@ static void heartbeat_lists_the_open_pad(void) {
     unlink(beat);
 }
 
-// ---- a usbfs source in the mirror loop ----------------------------------------------------------
+// ---- a usb: source ---------------------------------------------------------------------------
 
 static void test_source_arg_usb(void) {
     int bus = 0, dev = 0, iface = -1;
@@ -1979,99 +1723,51 @@ static void test_source_arg_usb(void) {
     CHECK(parse_usb_source("usb:0:7:0", &bus, &dev, &iface) != 0);
     CHECK(parse_usb_source("usb:1:200:0", &bus, &dev, &iface) != 0);
     CHECK(parse_usb_source("usb:a:7:0", &bus, &dev, &iface) != 0);
-}
 
-// Stand-ins for the usbfs URB calls: a queue of completed reads, then EAGAIN or a dead device.
-static struct mirror_state *urb_owner = NULL;
-static unsigned char queued_reports[4][20];
-static int queued_lengths[4];
-static int queued_count = 0, queued_next = 0;
-static int reap_errno_when_empty = EAGAIN;
-static int urb_status = 0;
-static int submits = 0;
-static int fake_reap(int fd, struct usbdevfs_urb **urb) {
-    (void)fd;
-    if (queued_next >= queued_count) {
-        errno = reap_errno_when_empty;
-        return -1;
-    }
-    memcpy(urb_owner->urb_buffer, queued_reports[queued_next], (size_t)queued_lengths[queued_next]);
-    urb_owner->urb.actual_length = queued_lengths[queued_next];
-    urb_owner->urb.status = urb_status;
-    queued_next++;
-    *urb = &urb_owner->urb;
-    return 0;
-}
-static int fake_submit(int fd, struct usbdevfs_urb *urb) {
-    (void)fd; (void)urb;
-    submits++;
-    return 0;
-}
-static void fake_usb(struct mirror_state *s) {
-    urb_owner = s;
-    usb_reap = fake_reap;
-    usb_submit = fake_submit;
-    queued_count = queued_next = 0;
-    reap_errno_when_empty = EAGAIN;
-    urb_status = 0;
-    submits = 0;
-    s->usb_source = 1;
-    s->source_fd = -1;
-    x360_state_init(&s->x360);
-    x360_axis_ranges(s->source_axes);
-}
-static void queue_report(unsigned char byte2, unsigned char byte3) {
-    unsigned char *r = queued_reports[queued_count];
-    memset(r, 0, 20);
-    r[1] = 0x14;
-    r[2] = byte2;
-    r[3] = byte3;
-    queued_lengths[queued_count++] = 20;
-}
-
-static void test_usb_events_reach_combos(void) {
+    // A usb: source is SDL's alone: it is opened through libusb at the interface's path.
+    char root[] = "/tmp/usb_sourceXXXXXX";
+    make_usb_sysfs(root);
+    make_usb_pad(root, "1-1.2.1", "1\n", "7\n");
+    char state[64];
+    temp_path(state, sizeof(state), "usb_source_state");
     struct mirror_state s;
-    fresh_state(&s);
-    fake_usb(&s);
-    s.combo_hold_kill_app = 1;
-    commands_run = 0;
-
-    queue_report(0x10 | 0x20, 0x00);  // Start + Back (Select) held
-    CHECK(usb_service(&s) == 0);
-    CHECK(submits == 1);  // the read is put back in flight
-    CHECK(s.select_pressed && s.start_pressed);
-    struct input_event got[16];
-    int n = read_target(got, 16);
-    CHECK(find_event(got, n, EV_KEY, BTN_START, 1));
-    CHECK(find_event(got, n, EV_KEY, BTN_SELECT, 1));
-
-    maybe_fire_kill_combo(&s);
-    CHECK(commands_run == 0);
-    s.combo_pressed_at_ms -= COMBO_HOLD_KILL_APP_MS + 1;
-    maybe_fire_kill_combo(&s);
-    CHECK(commands_run == 1);
+    init_state(&s);
+    s.usb_state_path = state;
+    fake_sdl_fail = 0;
+    fake_sdl_path[0] = '\0';
+    CHECK(open_source(&s, "usb:1:7:0", root, INPUT_DRIVER_AUTO) == 0);
+    CHECK(strcmp(fake_sdl_path, "1-1.2.1:1.0") == 0);
+    CHECK(s.sdl_active && s.sdl_usb);
+    CHECK(s.grab_fd < 0);  // no evdev node to hold
+    sdl_source_stop(&s);
+    close(fake_sdl_write_fd);
+    close(s.source_fd);
 }
 
-static void test_usb_unplug_ends_run(void) {
+// Without SDL nothing reads a usb: source: the run ends, and the pad is left with its kernel driver.
+static void usb_source_without_sdl_ends_the_run(void) {
+    char root[] = "/tmp/usb_sourceXXXXXX";
+    make_usb_sysfs(root);
+    make_usb_pad(root, "1-1.2.1", "1\n", "7\n");
+    char state[64];
+    temp_path(state, sizeof(state), "usb_nosdl_state");
     struct mirror_state s;
-    fresh_state(&s);
-    fake_usb(&s);
-    reap_errno_when_empty = ENODEV;
-    CHECK(usb_service(&s) != 0);
+    init_state(&s);
+    s.usb_state_path = state;
 
-    fresh_state(&s);
-    fake_usb(&s);
-    queue_report(0, 0);
-    urb_status = -ENODEV;  // the read itself completed with the device gone
-    CHECK(usb_service(&s) != 0);
+    fake_sdl_fail = 1;  // SDL tried and did not open it
+    CHECK(open_source(&s, "usb:1:7:0", root, INPUT_DRIVER_AUTO) != 0);
+    CHECK(!s.sdl_active && s.source_fd < 0);
+    CHECK(access(state, F_OK) != 0);  // nothing left for a heal to undo
 
-    // A stalled or timed-out read is not the end: it is put back.
-    fresh_state(&s);
-    fake_usb(&s);
-    queue_report(0, 0);
-    urb_status = -EPIPE;
-    CHECK(usb_service(&s) == 0);
-    CHECK(submits == 1);
+    int starts = fake_sdl_starts;
+    CHECK(open_source(&s, "usb:1:7:0", root, INPUT_DRIVER_KERNEL) != 0);  // no kernel path for it
+    CHECK(fake_sdl_starts == starts);
+    CHECK(s.source_fd < 0);
+
+    CHECK(open_source(&s, "usb:1:9:0", root, INPUT_DRIVER_AUTO) != 0);  // no such interface
+    CHECK(s.source_fd < 0);
+    fake_sdl_fail = 0;
 }
 
 int main(void) {
@@ -2119,18 +1815,7 @@ int main(void) {
         {"heal restores vibrate setting alone", test_heal_restores_vibrate_setting_alone},
         {"heartbeat reports rumble", test_heartbeat_reports_rumble},
         {"config rumble off destroys sink", test_config_rumble_off_destroys_sink},
-        {"xinput class match", test_xinput_class_match},
-        {"xinput table has 8bitdo 2c", test_xinput_table_has_8bitdo_2c},
-        {"xinput scan parses sysfs", test_xinput_scan_parses_sysfs},
         {"usb state roundtrip", test_usb_state_roundtrip},
-        {"x360 a button", test_x360_a_button},
-        {"x360 buttons follow xpad", test_x360_buttons_follow_xpad},
-        {"x360 dpad to hat", test_x360_dpad_to_hat},
-        {"x360 left stick", test_x360_left_stick},
-        {"x360 triggers", test_x360_triggers},
-        {"x360 ignores non-input reports", test_x360_ignores_non_input_reports},
-        {"x360 rumble packet", test_x360_rumble_packet},
-        {"x360 out plays and stops by duration", test_x360_out_plays_and_stops_by_duration},
         {"motor out plays and stops by duration", test_motor_out_plays_and_stops_by_duration},
         {"motor out rejects non-rumble", test_motor_out_rejects_non_rumble},
         {"sdl map south is btn_south", test_sdl_map_south_is_btn_south},
@@ -2159,8 +1844,7 @@ int main(void) {
         {"syspath of hidraw and usb", test_syspath_of_hidraw_and_usb},
         {"heartbeat lists the open pad", heartbeat_lists_the_open_pad},
         {"source arg usb", test_source_arg_usb},
-        {"usb events reach combos", test_usb_events_reach_combos},
-        {"usb unplug ends run", test_usb_unplug_ends_run},
+        {"usb source without sdl ends the run", usb_source_without_sdl_ends_the_run},
         {"exit frees the pad before the restore", test_exit_frees_the_pad_before_the_restore},
         {"pick uniq disagrees returns none", test_pick_uniq_disagrees_returns_none},
     };
