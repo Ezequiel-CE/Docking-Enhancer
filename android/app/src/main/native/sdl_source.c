@@ -75,7 +75,7 @@ static void copy_str(char *out, size_t size, const char *in) {
 
 // The pad the caller asked for, among the gamepads SDL has now: the `index`-th at `path` (the first
 // one with index -1), matched by path alone, so a twin of the same model is never taken. 0 if none.
-static SDL_JoystickID find_pad(void) {
+static SDL_JoystickID find_pad(int *order) {
     int count = 0;
     SDL_JoystickID *ids = SDL_GetGamepads(&count);
     if (ids == NULL) {
@@ -90,6 +90,7 @@ static SDL_JoystickID find_pad(void) {
         }
         if (st.index < 0 || seen == st.index) {
             found = ids[i];
+            *order = seen;
         }
         seen++;
     }
@@ -168,9 +169,10 @@ static void *thread_main(void *unused) {
     // pad shows up, the bound runs out, or stop() is called.
     SDL_Gamepad *pad = NULL;
     SDL_JoystickID id = 0;
+    int order = 0;
     while (!st.quit && now_ms() < st.deadline_ms) {
         SDL_PumpEvents();
-        id = find_pad();
+        id = find_pad(&order);
         if (id != 0) {
             pad = SDL_OpenGamepad(id);
             if (pad == NULL) {
@@ -189,6 +191,7 @@ static void *thread_main(void *unused) {
         return NULL;
     }
     fill_info(pad, &st.info);
+    st.info.n = order;
     signal_ready(1);
 
     struct sdl_map_state map;
@@ -383,6 +386,7 @@ static int sdl_scan(int settle_ms, sdl_scan_emit emit, void *ctx) {
         if (info.driver[0] == '\0') {
             copy_str(info.driver, sizeof(info.driver), "standard");
         }
+        info.n = n;
         emit(&info, path, n, ctx);
         if (pad != NULL) {
             SDL_CloseGamepad(pad);

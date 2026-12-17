@@ -320,6 +320,29 @@ class RootMirrorProcessRepositoryTest {
     }
 
     @Test
+    fun heartbeatCarriesTheOpenPad() {
+        val beat = parseHeartbeat(
+            listOf(
+                "1",
+                "input sdl xbox360",
+                "pad\tsdl:1-1.2.1:1.0#0\t045e:028e\t030000005e0400008e02000014010000\t\txbox360\t1\t/sys/devices/usb1/1-1/1-1.2/1-1.2.1\tXbox 360 Controller",
+            ),
+        )
+        val pad = beat.openPad
+        assertEquals("sdl:1-1.2.1:1.0#0", pad?.source)
+        assertEquals("045e:028e", pad?.vendorProduct)
+        assertEquals("030000005e0400008e02000014010000", pad?.guid)
+        assertEquals("", pad?.serial)
+        assertEquals("xbox360", pad?.driver)
+        assertEquals(true, pad?.canRumble)
+        assertEquals("/sys/devices/usb1/1-1/1-1.2/1-1.2.1", pad?.syspath)
+        assertEquals("Xbox 360 Controller", pad?.name)
+        // The kernel path reports no pad, and a short line is not a pad.
+        assertNull(parseHeartbeat(listOf("1", "input kernel")).openPad)
+        assertNull(parseHeartbeat(listOf("1", "pad\tsdl:x#0\t045e:028e")).openPad)
+    }
+
+    @Test
     fun configJsonCarriesRumble() {
         repository.start(
             MirrorStartRequest(

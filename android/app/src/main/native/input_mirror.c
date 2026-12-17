@@ -423,6 +423,7 @@ struct mirror_state {
     int sdl_can_rumble;
     int grab_fd;
     char input_driver[48];
+    char open_pad[768];  // the pad SDL holds, as a --scan line: a scan cannot open it while we do
 
     // A 360 pad read straight from usbfs instead of an evdev node (source "usb:BUS:DEV:IFACE").
     // `source_fd` is then the usbfs fd, and the pad's reports arrive through one interrupt URB kept
@@ -513,10 +514,11 @@ static void write_heartbeat(struct mirror_state *s) {
     // Line 1 stays exactly the timestamp: the app judges liveness by this file's mtime and
     // non-emptiness, and nothing appended below may disturb that. Line 2 carries the generation of
     // the config actually in force, which is how a reload is acknowledged.
-    char stamp[192];
-    int length = snprintf(stamp, sizeof(stamp), "%lld\ngeneration %lld\nrumble %s\ninput %s\n", now_ms(),
+    char stamp[1024];
+    int length = snprintf(stamp, sizeof(stamp), "%lld\ngeneration %lld\nrumble %s\ninput %s\n%s", now_ms(),
                           s->config_generation, rumble_state_name(s->rumble_state),
-                          s->input_driver[0] != '\0' ? s->input_driver : "kernel");
+                          s->input_driver[0] != '\0' ? s->input_driver : "kernel",
+                          s->sdl_active ? s->open_pad : "");
     if (length <= 0 || (size_t)length >= sizeof(stamp)) {
         return;
     }
@@ -1202,6 +1204,7 @@ static int parse_input_driver(const char *value, int *out) {
  */
 static int choose_sdl(struct mirror_state *s, const char *source_path, const char *sysfs_root, int driver) {
     snprintf(s->input_driver, sizeof(s->input_driver), "kernel");
+    s->open_pad[0] = '\0';
     if (driver == INPUT_DRIVER_KERNEL) {
         return -1;
     }
@@ -1244,6 +1247,13 @@ static int choose_sdl(struct mirror_state *s, const char *source_path, const cha
     s->sdl_usb = usb;
     s->sdl_can_rumble = info.can_rumble;
     snprintf(s->input_driver, sizeof(s->input_driver), "sdl %s", info.driver);
+    char syspath[256] = "";
+    if (sdl_syspath(sysfs_root, path, syspath, sizeof(syspath)) != 0) {
+        syspath[0] = '\0';
+    }
+    if (sdl_scan_format(&info, path, info.n, syspath, s->open_pad, sizeof(s->open_pad)) < 0) {
+        s->open_pad[0] = '\0';
+    }
     fprintf(stderr, "sdl: reading %s through %s (%s, %04x:%04x)\n", source_path, path, info.driver,
             info.vendor, info.product);
     return 0;

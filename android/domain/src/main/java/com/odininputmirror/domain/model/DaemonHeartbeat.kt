@@ -21,4 +21,6 @@ data class DaemonHeartbeat(
     val rumble: RumbleState? = null,
     /** Who reads the pad: "sdl <type>" (SDL's driver, e.g. "sdl ps4") or "kernel". */
     val inputDriver: String? = null,
+    /** The pad the daemon holds through SDL, in the scan's terms; null on the kernel path. */
+    val openPad: SdlPad? = null,
 )

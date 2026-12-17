@@ -1553,6 +1553,10 @@ static int fake_sdl_start(const char *path, int index, int timeout_ms, struct sd
     fake_sdl_write_fd = fds[1];
     memset(info, 0, sizeof(*info));
     snprintf(info->driver, sizeof(info->driver), "ps4");
+    snprintf(info->name, sizeof(info->name), "Fake Pad");
+    snprintf(info->guid, sizeof(info->guid), "0300c1ce4c050000cc09000000016800");
+    info->vendor = 0x054c;
+    info->product = 0x09cc;
     info->can_rumble = 1;
     return fds[0];
 }
@@ -1911,6 +1915,56 @@ static void test_syspath_of_hidraw_and_usb(void) {
     CHECK(sdl_syspath(root, "/dev/hidraw9", out, sizeof(out)) != 0);
 }
 
+// ---- the running daemon reports its own pad ----------------------------------------------------
+
+static void read_whole(const char *path, char *out, size_t size) {
+    memset(out, 0, size);
+    FILE *f = fopen(path, "r");
+    if (f != NULL) {
+        size_t got = fread(out, 1, size - 1, f);
+        (void)got;
+        fclose(f);
+    }
+}
+
+static void heartbeat_lists_the_open_pad(void) {
+    char root[] = "/tmp/sdl_resolveXXXXXX";
+    make_hid_sysfs(root);
+    struct mirror_state s;
+    fresh_state(&s);
+    char beat[64];
+    temp_path(beat, sizeof(beat), "sdl_pad_beat");
+    s.heartbeat_file_path = beat;
+    s.heartbeat_fd = -1;
+    fake_sdl_fail = 0;
+    CHECK(choose_sdl(&s, "/dev/input/event9", root, INPUT_DRIVER_AUTO) == 0);
+    write_heartbeat(&s);
+    char text[1024];
+    read_whole(beat, text, sizeof(text));
+    char sys[PATH_MAX], hid[PATH_MAX], want[PATH_MAX + 256];
+    snprintf(hid, sizeof(hid), "%s/devices/hid0", root);
+    CHECK(realpath(hid, sys) != NULL);
+    snprintf(want, sizeof(want),
+             "\npad\tsdl:/dev/hidraw0#0\t054c:09cc\t0300c1ce4c050000cc09000000016800\t\tps4\t1\t%s\tFake Pad\n", sys);
+    CHECK(strstr(text, want) != NULL);
+    CHECK(strstr(text, "\ninput sdl ps4\n") != NULL);
+    if (s.heartbeat_fd >= 0) close(s.heartbeat_fd);
+    unlink(beat);
+    close(fake_sdl_write_fd);
+    close(s.source_fd);
+
+    // On the kernel path there is no SDL pad to report.
+    fresh_state(&s);
+    s.heartbeat_file_path = beat;
+    s.heartbeat_fd = -1;
+    CHECK(choose_sdl(&s, "/dev/input/event9", root, INPUT_DRIVER_KERNEL) < 0);
+    write_heartbeat(&s);
+    read_whole(beat, text, sizeof(text));
+    CHECK(strstr(text, "\npad\t") == NULL);
+    if (s.heartbeat_fd >= 0) close(s.heartbeat_fd);
+    unlink(beat);
+}
+
 // ---- a usbfs source in the mirror loop ----------------------------------------------------------
 
 static void test_source_arg_usb(void) {
@@ -2103,6 +2157,7 @@ int main(void) {
         {"scan gamecube ports are numbered", test_scan_gamecube_ports_are_numbered},
         {"scan skips the firmware and evdev", test_scan_skips_the_firmware_and_evdev},
         {"syspath of hidraw and usb", test_syspath_of_hidraw_and_usb},
+        {"heartbeat lists the open pad", heartbeat_lists_the_open_pad},
         {"source arg usb", test_source_arg_usb},
         {"usb events reach combos", test_usb_events_reach_combos},
         {"usb unplug ends run", test_usb_unplug_ends_run},

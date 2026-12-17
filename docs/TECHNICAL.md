@@ -180,7 +180,10 @@ the liveness check reads (stale after 5 s). Line 2 is `generation N`, the config
 actually running. Line 3 is `rumble ok|no_ff|off`: game vibration is reaching the external pad, the
 pad cannot take it (no force feedback the daemon can reach), or it is off (turned off, or it failed).
 Line 4 is `input sdl <type>` (SDL reads the pad; `<type>` is SDL's name for it, such as `ps4` or
-`xbox360`) or `input kernel`. Each line is `key value`, and a reader skips keys it does not know.
+`xbox360`) or `input kernel`. Under SDL a last line describes the pad it holds, in the exact format
+of `input_mirror --scan` (`pad <source> <vid:pid> <guid> <serial> <driver> <rumble> <syspath> <name>`,
+tab-separated): a scan cannot open a pad the daemon holds, so the app takes it from here. Each line is
+`key value`, and a reader skips keys it does not know.
 The pid file holds the daemon's pid; the daemon deletes both on exit, but only if
 they are still its own.
 

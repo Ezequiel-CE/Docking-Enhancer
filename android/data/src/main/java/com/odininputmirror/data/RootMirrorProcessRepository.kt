@@ -340,6 +340,7 @@ internal fun parseHeartbeat(lines: List<String>): DaemonHeartbeat {
             else -> null
         },
         inputDriver = valueOf(INPUT_PREFIX)?.takeIf { it.isNotEmpty() },
+        openPad = lines.firstNotNullOfOrNull { parseSdlPadLine(it) },
     )
 }
 
