@@ -19,6 +19,9 @@ sealed interface ProfileSource {
     data object UnrecognisedLayout : ProfileSource
 
     data object Unknown : ProfileSource
+
+    /** SDL reads the pad and the daemon writes SDL's standard layout ([SDL_LAYOUT]). */
+    data object Sdl : ProfileSource
 }
 
 /**
@@ -68,6 +71,7 @@ fun describeProfileSource(source: ProfileSource): String = when (source) {
     ProfileSource.StaleUser -> "Your profile was made for another layout — map again"
     ProfileSource.UnrecognisedLayout -> "Unrecognised layout — map it"
     ProfileSource.Unknown -> "Unknown controller — map it"
+    ProfileSource.Sdl -> "SDL's layout"
 }
 
 /**
