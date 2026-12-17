@@ -7,6 +7,7 @@ import com.odininputmirror.domain.model.SdlPad
 import com.odininputmirror.domain.model.TargetTraits
 import com.odininputmirror.domain.profile.ControllerIdentity
 import com.odininputmirror.domain.profile.Layout
+import com.odininputmirror.domain.profile.SDL_LAYOUT
 import com.odininputmirror.domain.repository.InputDeviceRepository
 import java.io.File
 import java.util.Locale
@@ -89,6 +90,8 @@ internal class AndroidInputDeviceRepository(
 
     // What the daemon actually reads: the twin when the firmware republished the pad, else the pad.
     override fun readNodeLayout(path: String): Layout? {
+        // The daemon writes an SDL pad in SDL's fixed layout, whatever the pad.
+        if (path.startsWith("sdl:")) return SDL_LAYOUT
         val entry = readProcEntries().firstOrNull { it.path == path } ?: return null
         if (entry.keyBits.isEmpty() && entry.absBits.isEmpty()) return null
         return Layout(keys = entry.keyBits, axes = entry.absBits)

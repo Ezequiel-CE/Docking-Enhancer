@@ -230,4 +230,27 @@ class ControllerProfilesTest {
         // SDL's Back (BTN_SELECT) now lands on the target's Start.
         assertTrue(Binding(ControlRef.button(0x13a), ControlRef.button(0x13b)) in bindings)
     }
+
+    // --- Mappings per driver: an SDL pad is keyed sdl:<guid>, a kernel pad by vid:pid, and neither
+    // ever reads the other's.
+
+    @Test
+    fun legacyMappingIsTheKernelOne() {
+        val legacy = FakeLegacy(ControllerMapping(listOf(Binding(ControlRef.button(0x131), ControlRef.button(0x130)))))
+        val subject = ControllerProfiles({ listOf(dbLine).asSequence() }, FakeDevices(target, null, real, identity), FakeProfiles(), legacy)
+        assertTrue(subject.bindingsFor(sdlKey, "sdl:/dev/hidraw0#0").isEmpty)
+        // Left for the kernel path, which migrates it under its own key.
+        assertFalse(legacy.cleared)
+        assertEquals(1, legacy.mapping.bindings.size)
+    }
+
+    @Test
+    fun sdlPadStartsFromIdentityNotTheOldCapture() {
+        val store = FakeProfiles()
+        // A profile captured on the kernel node (its own layout), stored under the SDL key all the same.
+        store.users[sdlKey] = listOf(UserProfile(SdlMapping.parseFields(listOf("a:b1", "b:b0")), real))
+        val subject = profiles(FakeDevices(target, read = null, real = real, identity = identity), store)
+        assertTrue(subject.bindingsFor(sdlKey, "sdl:/dev/hidraw0#0").isEmpty)
+        assertEquals(ProfileSource.Sdl, subject.lastSource(sdlKey))
+    }
 }

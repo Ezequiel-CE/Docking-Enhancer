@@ -1437,4 +1437,12 @@ class AndroidInputDeviceRepositoryTest {
     )
 
     private var entrySequence = 0
+
+    // The mapping wizard captures an SDL pad in the daemon's SDL layout, so that is the layout its
+    // profile is saved against.
+    @Test
+    fun sdlCaptureIsSavedUnderSdl() {
+        assertEquals(com.odininputmirror.domain.profile.SDL_LAYOUT, repository.readNodeLayout("sdl:/dev/hidraw0#0"))
+        assertEquals(com.odininputmirror.domain.profile.SDL_LAYOUT, repository.readNodeLayout("sdl:1-1.2.1:1.0#0"))
+    }
 }
