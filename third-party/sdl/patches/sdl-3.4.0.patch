@@ -77,3 +77,49 @@ index f39e070..8482df1 100644
      return devs;
  }
  
+diff --git a/src/hidapi/SDL_hidapi.c b/src/hidapi/SDL_hidapi.c
+index 8482df1..a597325 100644
+--- a/src/hidapi/SDL_hidapi.c
++++ b/src/hidapi/SDL_hidapi.c
+@@ -1402,6 +1402,24 @@ struct SDL_hid_device_info *SDL_hid_enumerate(unsigned short vendor_id, unsigned
+             devs = kept;
+         }
+     }
++    // Docking Enhancer: SDL_HIDAPI_SKIP_PATH names a device another process (the running mirror)
++    // already reads: a scan must not open it a second time and send it its init again.
++    {
++        const char *skip = SDL_GetHint("SDL_HIDAPI_SKIP_PATH");
++        if (skip && *skip) {
++            struct SDL_hid_device_info **link = &devs;
++            while (*link) {
++                struct SDL_hid_device_info *dev_info = *link;
++                if (dev_info->path && SDL_strcmp(dev_info->path, skip) == 0) {
++                    *link = dev_info->next;
++                    dev_info->next = NULL;
++                    SDL_hid_free_enumeration(dev_info);
++                } else {
++                    link = &dev_info->next;
++                }
++            }
++        }
++    }
+ 
+     return devs;
+ }
+diff --git a/src/hidapi/libusb/hid.c b/src/hidapi/libusb/hid.c
+index f8d6dc9..6a371bf 100644
+--- a/src/hidapi/libusb/hid.c
++++ b/src/hidapi/libusb/hid.c
+@@ -1350,6 +1350,12 @@ static int hidapi_initialize_device(hid_device *dev, const struct libusb_interfa
+ 	/* Detach the kernel driver, but only if the
+ 	   device is managed by the kernel */
+ 	dev->is_driver_detached = 0;
++	/* Docking Enhancer: with SDL_HIDAPI_LIBUSB_KEEP_DRIVERS set (a scan), a device a kernel driver
++	   holds is left to it: detaching, even briefly, makes Android see the pad unplugged. */
++	if (SDL_GetHintBoolean("SDL_HIDAPI_LIBUSB_KEEP_DRIVERS", false) &&
++	    libusb_kernel_driver_active(dev->device_handle, intf_desc->bInterfaceNumber) == 1) {
++		return 0;
++	}
+ 	if (libusb_kernel_driver_active(dev->device_handle, intf_desc->bInterfaceNumber) == 1) {
+ 		res = libusb_detach_kernel_driver(dev->device_handle, intf_desc->bInterfaceNumber);
+ 		if (res < 0) {

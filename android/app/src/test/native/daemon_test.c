@@ -1315,8 +1315,12 @@ static void fake_sdl_stop(void) {
     fake_sdl_stops++;
     note_exit_step("sdl stop");
 }
-static int fake_sdl_scan(int settle_ms, sdl_scan_emit emit, void *ctx) {
+static int fake_sdl_scans = 0;
+static char fake_sdl_skip[64];
+static int fake_sdl_scan(int settle_ms, const char *skip, sdl_scan_emit emit, void *ctx) {
     (void)settle_ms; (void)emit; (void)ctx;
+    fake_sdl_scans++;
+    snprintf(fake_sdl_skip, sizeof(fake_sdl_skip), "%s", skip != NULL ? skip : "");
     return 0;
 }
 static const struct sdl_ops fake_sdl_ops = {fake_sdl_start, fake_sdl_rumble, fake_sdl_stop, fake_sdl_scan};
@@ -1381,6 +1385,22 @@ static void fake_reconnect(int bus, int dev, int iface) {
     reconnect_bus = bus;
     reconnect_dev = dev;
     reconnect_iface = iface;
+}
+
+// --scan --skip PATH: the pad the running mirror reads is left alone by the scan.
+static void scan_passes_the_skip_path(void) {
+    char *with_skip[] = {"input_mirror", "--scan", "--skip", "/dev/hidraw2"};
+    fake_sdl_scans = 0;
+    CHECK(run_scan(4, with_skip) == EXIT_SUCCESS);
+    CHECK(fake_sdl_scans == 1 && strcmp(fake_sdl_skip, "/dev/hidraw2") == 0);
+    char *plain[] = {"input_mirror", "--scan"};
+    CHECK(run_scan(2, plain) == EXIT_SUCCESS);
+    CHECK(fake_sdl_scans == 2 && fake_sdl_skip[0] == '\0');
+    char *bad[] = {"input_mirror", "--scan", "--skip"};
+    CHECK(run_scan(3, bad) == EXIT_FAILURE);
+    char *odd[] = {"input_mirror", "--scan", "--what"};
+    CHECK(run_scan(3, odd) == EXIT_FAILURE);
+    CHECK(fake_sdl_scans == 2);
 }
 
 static void kill_mid_sdl_usb_leaves_a_record_heal_uses(void) {
@@ -1831,6 +1851,7 @@ int main(void) {
         {"sdl events reach the target", sdl_events_reach_the_target},
         {"sdl removed ends the run", sdl_removed_ends_the_run},
         {"sdl rumble goes to sdl", sdl_rumble_goes_to_sdl},
+        {"scan passes the skip path", scan_passes_the_skip_path},
         {"kill mid sdl usb leaves a record heal uses", kill_mid_sdl_usb_leaves_a_record_heal_uses},
         {"clean sdl stop removes the record", clean_sdl_stop_removes_the_record},
         {"exit stops sdl before the restore", exit_stops_sdl_before_the_restore},

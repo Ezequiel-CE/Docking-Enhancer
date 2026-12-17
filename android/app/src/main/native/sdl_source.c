@@ -336,12 +336,16 @@ static int sdl_rumble(unsigned short strong, unsigned short weak, unsigned short
 
 #define SCAN_MAX 16
 
-static int sdl_scan(int settle_ms, sdl_scan_emit emit, void *ctx) {
+static int sdl_scan(int settle_ms, const char *skip, sdl_scan_emit emit, void *ctx) {
     if (st.running) {
         return -1;
     }
     set_hints();
-    SDL_SetHint("SDL_HIDAPI_ONLY_PATH", "");  // a scan lists everything
+    // Our SDL patch's hints. A scan lists everything, except the pad the running mirror reads, and
+    // opens no USB pad its kernel driver holds.
+    SDL_SetHint("SDL_HIDAPI_ONLY_PATH", "");
+    SDL_SetHint("SDL_HIDAPI_SKIP_PATH", skip != NULL ? skip : "");
+    SDL_SetHint("SDL_HIDAPI_LIBUSB_KEEP_DRIVERS", "1");
     if (!SDL_Init(SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "sdl: init failed: %s\n", SDL_GetError());
         return -1;
