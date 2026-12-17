@@ -127,6 +127,10 @@ Details, design notes and the build instructions live in **[docs/TECHNICAL.md](d
 
 The no-root PServer technique comes from [**ClusterTune**](https://github.com/AurelioB/ClusterTune),
 and the `PServerBinder` access code is adapted from [**PULSE**](https://github.com/keiretrogaming/pulse).
+Controllers are read through [**SDL3**](https://libsdl.org) ([zlib](third-party/sdl/licenses/SDL3-LICENSE.txt))
+and the [**HIDAPI**](https://github.com/libusb/hidapi) it includes ([BSD-style](third-party/sdl/licenses/hidapi-LICENSE-bsd.txt)),
+with [**libusb**](https://libusb.info) ([LGPL v2.1](third-party/sdl/licenses/libusb-COPYING.txt)) and
+[**libudev-zero**](https://github.com/illiliti/libudev-zero) ([ISC](third-party/sdl/licenses/libudev-zero-LICENSE.txt)).
 Full third-party notices in [NOTICE.md](NOTICE.md).
 
 Built with heavy help from an AI coding assistant (Anthropic's Claude), always directed and reviewed
