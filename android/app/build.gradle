@@ -78,35 +78,6 @@ android {
     }
 }
 
-// The licences the APK must carry: the app's GPL, the notices, and every bundled third-party licence,
-// in one asset the Settings screen shows. Built from the repo's own files, so they cannot drift.
-def licensesDir = layout.buildDirectory.dir("generated/licenses")
-def generateLicenses = tasks.register("generateLicenses") {
-    def repo = rootProject.file("..")
-    def sources = [
-        ["Docking Enhancer: notices", "NOTICE.md"],
-        ["SDL3 (zlib)", "third-party/sdl/licenses/SDL3-LICENSE.txt"],
-        ["HIDAPI, part of SDL3 (used under its BSD-style licence)", "third-party/sdl/licenses/hidapi-LICENSE.txt"],
-        ["HIDAPI BSD-style licence", "third-party/sdl/licenses/hidapi-LICENSE-bsd.txt"],
-        ["libudev-zero (ISC)", "third-party/sdl/licenses/libudev-zero-LICENSE.txt"],
-        ["SDL_GameControllerDB", "third-party/gamecontrollerdb/LICENSE.txt"],
-        ["PromptFont", "third-party/promptfont/LICENSE.txt"],
-        ["libusb (GNU LGPL v2.1)", "third-party/sdl/licenses/libusb-COPYING.txt"],
-        ["Docking Enhancer (GNU GPL v2)", "LICENSE"],
-    ]
-    sources.each { inputs.file(new File(repo, it[1])) }
-    def out = licensesDir.get().file("licenses/NOTICES.txt").asFile
-    outputs.file(out)
-    doLast {
-        out.parentFile.mkdirs()
-        out.text = sources.collect { title, path ->
-            "==== ${title} ====\n\n" + new File(repo, path).getText("UTF-8").trim() + "\n"
-        }.join("\n\n")
-    }
-}
-android.sourceSets.main.assets.srcDir(licensesDir)
-tasks.named("preBuild") { dependsOn(generateLicenses) }
-
 dependencies {
     implementation project(":domain")
     implementation project(":data")

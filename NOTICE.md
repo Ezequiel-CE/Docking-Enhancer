@@ -29,7 +29,7 @@ requires it.
 
 The daemon `input_mirror` statically links three third-party libraries, built from the versions pinned
 in `third-party/sdl/VERSIONS` with the patches in `third-party/sdl/patches`. Their licence texts are in
-`third-party/sdl/licenses`, and the app shows them all under Settings → Licenses:
+`third-party/sdl/licenses`:
 
 - **SDL3** (https://libsdl.org), Copyright (C) 1997-2025 Sam Lantinga, under the zlib licence:
 

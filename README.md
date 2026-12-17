@@ -139,3 +139,25 @@ Not affiliated with AYN.
 
 [GNU General Public License v2.0](LICENSE). Please keep the attribution above intact in any fork —
 the GPL requires it.
+
+### Third-party licenses
+
+The mirror daemon (`input_mirror`) links these libraries statically. Their full licence texts are in
+[`third-party/sdl/licenses`](third-party/sdl/licenses), and the pinned versions in
+[`third-party/sdl/VERSIONS`](third-party/sdl/VERSIONS).
+
+| Component | License | Text |
+|---|---|---|
+| [SDL3](https://libsdl.org) 3.4.0, altered by [our patch](third-party/sdl/patches/sdl-3.4.0.patch) | zlib | [SDL3-LICENSE.txt](third-party/sdl/licenses/SDL3-LICENSE.txt) |
+| HIDAPI (part of SDL3) | BSD-style (one of its three options) | [hidapi-LICENSE.txt](third-party/sdl/licenses/hidapi-LICENSE.txt), [hidapi-LICENSE-bsd.txt](third-party/sdl/licenses/hidapi-LICENSE-bsd.txt) |
+| [libusb](https://libusb.info) 1.0.27 | GNU LGPL v2.1 | [libusb-COPYING.txt](third-party/sdl/licenses/libusb-COPYING.txt) |
+| [libudev-zero](https://github.com/illiliti/libudev-zero) | ISC | [libudev-zero-LICENSE.txt](third-party/sdl/licenses/libudev-zero-LICENSE.txt) |
+
+libusb is LGPL and linked statically, so you can rebuild the daemon against your own libusb. This
+repository is its complete source: point the libusb line in `third-party/sdl/VERSIONS` (URL, SHA-256,
+directory) at an archive of your modified libusb, then run `scripts/build-sdl-deps.ps1` and `scripts/build-input-mirror.ps1`. The binary they
+produce replaces `android/app/src/main/assets/input_mirror/input_mirror`.
+
+The controller database ([SDL_GameControllerDB](third-party/gamecontrollerdb/LICENSE.txt)) and the
+button glyphs ([PromptFont](third-party/promptfont/LICENSE.txt)) carry their own licences, credited in
+[NOTICE.md](NOTICE.md).
