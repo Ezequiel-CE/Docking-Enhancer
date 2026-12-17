@@ -64,6 +64,16 @@ int sdl_map_quirks_for_guid(const char *guid);
 
 void sdl_map_set_quirks(struct sdl_map_state *st, int quirks);
 
+/** The pad an SDL type string ("ps4", "xbox360", "switchpro") passes as, for a name; NULL if none. */
+const char *sdl_map_mode_label(const char *type);
+
+/**
+ * The name the list shows: "<brand> (<mode>)" when the brand is known (a known GUID, or SDL's name
+ * for a pad under its maker's own vendor id), else SDL's name as it is.
+ */
+void sdl_map_display_name(const char *guid, unsigned vendor, const char *type, const char *sdl_name, char *out,
+                          size_t size);
+
 /** One button change. Returns the events written (0 for a button the mirror does not carry). */
 int sdl_map_button(struct sdl_map_state *st, int sdl_button, int down, struct input_event *out, int max);
 

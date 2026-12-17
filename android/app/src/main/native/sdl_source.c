@@ -105,7 +105,8 @@ static void fill_info(SDL_Gamepad *pad, struct sdl_info *info) {
     if (info->driver[0] == '\0') {
         copy_str(info->driver, sizeof(info->driver), "standard");
     }
-    copy_str(info->name, sizeof(info->name), SDL_GetGamepadName(pad));
+    sdl_map_display_name(info->guid, SDL_GetGamepadVendor(pad), info->driver, SDL_GetGamepadName(pad), info->name,
+                         sizeof(info->name));
     copy_str(info->serial, sizeof(info->serial), SDL_GetGamepadSerial(pad));
     info->vendor = SDL_GetGamepadVendor(pad);
     info->product = SDL_GetGamepadProduct(pad);
@@ -390,8 +391,9 @@ static int sdl_scan(int settle_ms, const char *skip, sdl_scan_emit emit, void *c
             memset(&info, 0, sizeof(info));
             SDL_GUIDToString(SDL_GetGamepadGUIDForID(ids[i]), info.guid, sizeof(info.guid));
             copy_str(info.driver, sizeof(info.driver), SDL_GetGamepadStringForType(SDL_GetGamepadTypeForID(ids[i])));
-            copy_str(info.name, sizeof(info.name), SDL_GetGamepadNameForID(ids[i]));
             info.vendor = SDL_GetGamepadVendorForID(ids[i]);
+            sdl_map_display_name(info.guid, info.vendor, info.driver, SDL_GetGamepadNameForID(ids[i]), info.name,
+                                 sizeof(info.name));
             info.product = SDL_GetGamepadProductForID(ids[i]);
         }
         if (info.driver[0] == '\0') {

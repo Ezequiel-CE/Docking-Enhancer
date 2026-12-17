@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 #include "sdl_map.h"
 
+#include <stdio.h>
 #include <string.h>
 
 static const unsigned short button_codes[] = {
@@ -46,23 +47,58 @@ void sdl_map_init(struct sdl_map_state *st) {
 static const struct {
     const char *crc, *vendor, *product;
     int quirks;
+    const char *brand;
 } known_pads[] = {
     // GameSir in PS4 mode, as "Performance Designed Products Controller" 054c:09cc: its Select-place
     // button is the touchpad click and its Capture is Share.
-    {"8fe5", "4c05", "cc09", SDLM_QUIRK_TOUCHPAD_IS_SELECT},
+    {"8fe5", "4c05", "cc09", SDLM_QUIRK_TOUCHPAD_IS_SELECT, "GameSir"},
 };
 
-int sdl_map_quirks_for_guid(const char *guid) {
+static int known_pad(const char *guid) {
     if (guid == NULL || strlen(guid) < 20) {
-        return 0;
+        return -1;
     }
     for (size_t i = 0; i < sizeof(known_pads) / sizeof(known_pads[0]); i++) {
         if (strncmp(guid + 4, known_pads[i].crc, 4) == 0 && strncmp(guid + 8, known_pads[i].vendor, 4) == 0 &&
             strncmp(guid + 16, known_pads[i].product, 4) == 0) {
-            return known_pads[i].quirks;
+            return (int)i;
         }
     }
-    return 0;
+    return -1;
+}
+
+int sdl_map_quirks_for_guid(const char *guid) {
+    int i = known_pad(guid);
+    return i < 0 ? 0 : known_pads[i].quirks;
+}
+
+const char *sdl_map_mode_label(const char *type) {
+    static const struct {
+        const char *type, *label;
+    } labels[] = {
+        {"xbox360", "Xbox"}, {"xboxone", "Xbox"}, {"ps3", "PS3"}, {"ps4", "PS4"}, {"ps5", "PS5"},
+        {"switchpro", "Switch"},
+    };
+    for (size_t i = 0; type != NULL && i < sizeof(labels) / sizeof(labels[0]); i++) {
+        if (strcmp(type, labels[i].type) == 0) {
+            return labels[i].label;
+        }
+    }
+    return NULL;
+}
+
+void sdl_map_display_name(const char *guid, unsigned vendor, const char *type, const char *sdl_name, char *out,
+                          size_t size) {
+    const char *mode = sdl_map_mode_label(type);
+    int known = known_pad(guid);
+    // Microsoft, Sony and Nintendo: a pad under their id is theirs or a copy, so the brand is unknown.
+    int platform_vendor = vendor == 0x045e || vendor == 0x054c || vendor == 0x057e;
+    const char *brand = known >= 0 ? known_pads[known].brand : (platform_vendor ? NULL : sdl_name);
+    if (brand == NULL || mode == NULL) {
+        snprintf(out, size, "%s", brand != NULL ? brand : (sdl_name != NULL ? sdl_name : ""));
+        return;
+    }
+    snprintf(out, size, "%s (%s)", brand, mode);
 }
 
 void sdl_map_set_quirks(struct sdl_map_state *st, int quirks) {

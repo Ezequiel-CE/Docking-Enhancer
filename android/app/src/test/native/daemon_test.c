@@ -1177,6 +1177,25 @@ static void test_sdl_map_gamesir_ps4_swaps_select_and_capture(void) {
     CHECK(sdl_map_button(&st, 6, 1, out, 4) == 1 && out[0].code == BTN_START);
 }
 
+// The list shows the brand and, in parentheses, the pad it passes as: "GameSir (PS4)" for a pad
+// known by its GUID, "<SDL's name> (Xbox)" for one under its own maker's vendor id. A pad under
+// Microsoft's, Sony's or Nintendo's id with no known GUID keeps SDL's name: the brand is unknown.
+static void test_sdl_map_display_name(void) {
+    char name[96];
+    sdl_map_display_name("03008fe54c050000cc09000079016800", 0x054c, "ps4", "PS4 Controller", name, sizeof(name));
+    CHECK(strcmp(name, "GameSir (PS4)") == 0);
+    sdl_map_display_name("03001d2b4c050000cc09000079016800", 0x054c, "ps4", "PS4 Controller", name, sizeof(name));
+    CHECK(strcmp(name, "PS4 Controller") == 0);
+    sdl_map_display_name("030000005e0400008e02000014010000", 0x045e, "xbox360", "Xbox 360 Controller", name, sizeof(name));
+    CHECK(strcmp(name, "Xbox 360 Controller") == 0);
+    sdl_map_display_name("03006594c82d00000a31000014016800", 0x2dc8, "xbox360", "8BitDo Ultimate 2C", name, sizeof(name));
+    CHECK(strcmp(name, "8BitDo Ultimate 2C (Xbox)") == 0);
+    sdl_map_display_name("03006594c82d00000a31000014016800", 0x2dc8, "standard", "8BitDo Ultimate 2C", name, sizeof(name));
+    CHECK(strcmp(name, "8BitDo Ultimate 2C") == 0);
+    CHECK(strcmp(sdl_map_mode_label("xboxone"), "Xbox") == 0 && strcmp(sdl_map_mode_label("switchpro"), "Switch") == 0);
+    CHECK(strcmp(sdl_map_mode_label("ps5"), "PS5") == 0 && sdl_map_mode_label(NULL) == NULL);
+}
+
 static void test_sdl_axis_ranges_cover_sticks_and_triggers(void) {
     struct axis_range r[ABS_CNT];
     memset(r, 0, sizeof(r));
@@ -1974,6 +1993,7 @@ int main(void) {
         {"sdl map trigger range", test_sdl_map_trigger_range},
         {"sdl map drops touchpad", test_sdl_map_drops_touchpad},
         {"sdl map gamesir ps4 swaps select and capture", test_sdl_map_gamesir_ps4_swaps_select_and_capture},
+        {"sdl map display name", test_sdl_map_display_name},
         {"sdl axis ranges cover sticks and triggers", test_sdl_axis_ranges_cover_sticks_and_triggers},
         {"resolve evdev finds sibling hidraw", test_resolve_evdev_finds_sibling_hidraw},
         {"resolve evdev without hidraw fails", test_resolve_evdev_without_hidraw_fails},
