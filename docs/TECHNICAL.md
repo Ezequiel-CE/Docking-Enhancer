@@ -130,7 +130,7 @@ rumbles with the 360 packet. The app lists such pads from `/sys/bus/usb/devices`
 | `--hidden-state-file PATH` | Where the daemon records what it hid (`input_mirror.hidden`), so a crash can be healed. |
 | `--rumble-state-file PATH` | Where the daemon records `vibrate_input_devices` before setting it to 1 (`input_mirror.rumble`). Without it the daemon never touches the setting, so it never creates the rumble sink. |
 | `--usb-state-file PATH` | Where the daemon records a claimed USB pad as `bus dev iface` (`input_mirror.usb`), so a crash can hand it back to its kernel driver. SDL's libusb hold on a pad is recorded the same way. |
-| `--input-driver auto\|sdl\|kernel` | Who reads the pad. `auto` (the default): SDL when the source is a pad SDL has a HIDAPI driver for (its hidraw node, or its USB interface through libusb), the kernel otherwise or when SDL does not open it within 3 s. `sdl`: SDL or exit. `kernel`: never SDL. |
+| `--input-driver auto\|sdl\|kernel` | Who reads the pad. `auto` (the default): SDL when the source is a pad SDL has a HIDAPI driver for (its hidraw node, or its USB interface through libusb), the kernel otherwise or when SDL does not open it within 3 s. `sdl`: the same for now (it still falls back). `kernel`: never SDL. |
 | `--config-file PATH` | The live config (`input_mirror.config.json`). |
 | `--control-fifo PATH` | The command channel (`input_mirror.ctl`). |
 | `--capture-file PATH` | Where capture results are appended (`input_mirror.capture`). |

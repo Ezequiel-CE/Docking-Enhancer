@@ -1176,8 +1176,8 @@ enum input_driver { INPUT_DRIVER_AUTO, INPUT_DRIVER_SDL, INPUT_DRIVER_KERNEL };
 // How long SDL may take to open a pad (its driver's handshake included) before the kernel takes it.
 static const int SDL_OPEN_TIMEOUT_MS = 3000;
 
-// --input-driver: auto (SDL when it has a driver for the pad, else the kernel), sdl (SDL or nothing,
-// for testing), kernel (never SDL).
+// --input-driver: auto (SDL when it has a driver for the pad, else the kernel) and sdl behave alike
+// for now: both fall back to the kernel. kernel never starts SDL.
 static int parse_input_driver(const char *value, int *out) {
     if (strcmp(value, "auto") == 0) {
         *out = INPUT_DRIVER_AUTO;
@@ -1471,9 +1471,6 @@ int main(int argc, char **argv) {
                 return EXIT_FAILURE;
             }
         }
-    } else if (input_driver == INPUT_DRIVER_SDL) {
-        fprintf(stderr, "SDL cannot read %s, and --input-driver sdl allows nothing else\n", source_path);
-        return EXIT_FAILURE;
     } else if (usb_named) {
         // A pad the kernel cannot drive (or drives without rumble): read it over usbfs.
         struct xinput_usb_dev found[8];

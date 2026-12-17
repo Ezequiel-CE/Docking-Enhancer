@@ -1045,6 +1045,50 @@ exec 5>&-
 if [ "$ORIG_VIB" = "null" ]; then settings delete system vibrate_input_devices; else settings put system vibrate_input_devices "$ORIG_VIB"; fi
 rm -f $FFFIFO $FFLOG $RSTATE $RCFG $RFIFO
 
+# --- T21: SDL source fallback ------------------------------------------------------------------
+# A uinput pad has no hidraw node and no USB interface, so SDL has nothing to open: the daemon must
+# say "input kernel" and forward as before, with SDL left to try (auto) or asked for (sdl).
+
+echo ""
+echo "=== T21: un pad sintetico queda en el camino del kernel ==="
+input_line() { sed -n 's/^input //p' $HEART 2>/dev/null; }
+
+t21_forwarding() {
+    getevent -lt "$DST" > $TMP/t21.txt 2>&1 &
+    CAP=$!
+    sleep 0.4
+    echo "key 304 1" >&3; echo "syn" >&3
+    echo "key 304 0" >&3; echo "syn" >&3
+    sleep 0.6
+    kill $CAP 2>/dev/null
+    expect_contains $TMP/t21.txt "BTN_GAMEPAD" "$1: el boton llega al target"
+}
+
+start_mirror "$SRC" "$DST" --input-driver auto --heartbeat-file $HEART
+sleep 1.2
+if [ -z "$(mirror_pid)" ]; then
+    bad "auto: el daemon arranco"
+else
+    if [ "$(input_line)" = "kernel" ]; then ok "auto: heartbeat input kernel"; else bad "auto: heartbeat dice input [$(input_line)]"; fi
+    t21_forwarding "auto"
+fi
+stop_mirror
+
+T0=$(date +%s)
+start_mirror "$SRC" "$DST" --input-driver sdl --heartbeat-file $HEART
+i=0
+while [ "$(input_line)" != "kernel" ] && [ "$i" -lt 35 ]; do sleep 0.1; i=$((i + 1)); done
+T1=$(date +%s)
+if [ -z "$(mirror_pid)" ]; then
+    bad "sdl: el daemon arranco"
+elif [ "$(input_line)" = "kernel" ] && [ $((T1 - T0)) -le 4 ]; then
+    ok "sdl: cae al kernel en $((T1 - T0)) s"
+    t21_forwarding "sdl"
+else
+    bad "sdl: heartbeat dice input [$(input_line)] tras $((T1 - T0)) s"
+fi
+stop_mirror
+
 # --- teardown ------------------------------------------------------------------------------------
 
 echo ""
