@@ -1,5 +1,6 @@
 package com.odininputmirror.ui
 
+import androidx.compose.ui.text.font.FontFamily
 import android.Manifest
 import android.app.NotificationManager
 import android.content.ClipData
@@ -229,6 +230,25 @@ fun SettingsScreen(viewModel: SettingsViewModel, onClose: () -> Unit) {
                         color = if (state.resultIsError) Palette.danger else Palette.textSecondary,
                         fontSize = 13.sp,
                     )
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            SettingsSection(
+                title = "Licenses",
+                description = "Docking Enhancer is free software under the GNU GPL v2. Its controller " +
+                    "driver bundles SDL3, HIDAPI, libusb (GNU LGPL v2.1) and libudev-zero; the full " +
+                    "source, with the scripts to rebuild it against a modified libusb, is on GitHub.",
+            ) {
+                var shown by remember { mutableStateOf(false) }
+                SettingsButton(if (shown) "Hide licenses" else "View licenses", Palette.surface, { shown = !shown })
+                if (shown) {
+                    val text = remember {
+                        runCatching { context.assets.open("licenses/NOTICES.txt").bufferedReader().use { it.readText() } }
+                            .getOrDefault("The license texts are missing from this build.")
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    Text(text, color = Palette.textSecondary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                 }
             }
 

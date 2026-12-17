@@ -28,7 +28,8 @@ requires it.
 ### SDL3, libusb and libudev-zero
 
 The daemon `input_mirror` statically links three third-party libraries, built from the versions pinned
-in `third-party/sdl/VERSIONS` with the patches in `third-party/sdl/patches`:
+in `third-party/sdl/VERSIONS` with the patches in `third-party/sdl/patches`. Their licence texts are in
+`third-party/sdl/licenses`, and the app shows them all under Settings → Licenses:
 
 - **SDL3** (https://libsdl.org), Copyright (C) 1997-2025 Sam Lantinga, under the zlib licence:
 
@@ -47,9 +48,13 @@ in `third-party/sdl/VERSIONS` with the patches in `third-party/sdl/patches`:
 
   The version built here is altered by `third-party/sdl/patches/sdl-3.4.0.patch`.
 
+  SDL3 includes **HIDAPI** (Copyright (c) 2010, Alan Ott, Signal 11 Software), used here under its
+  BSD-style licence: `third-party/sdl/licenses/hidapi-LICENSE-bsd.txt`.
+
 - **libusb** (https://libusb.info, source: https://github.com/libusb/libusb), under the GNU Lesser
   General Public License v2.1. It is linked statically into a program distributed under the GPL v2.0
-  with its complete source, which includes the scripts that rebuild it against a modified libusb.
+  with its complete source, which includes the scripts that rebuild it against a modified libusb. Its
+  licence text is `third-party/sdl/licenses/libusb-COPYING.txt`.
 
 - **libudev-zero** (https://github.com/illiliti/libudev-zero), Copyright (c) 2020-2021 illiliti, under the
   ISC licence: permission to use, copy, modify, and/or distribute it for any purpose with or without
