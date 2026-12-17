@@ -23,6 +23,7 @@
 #include "../../main/native/pad_out.c"
 #include "../../main/native/rumble_sink.c"
 #include "../../main/native/sdl_map.c"
+#include "../../main/native/sdl_resolve.c"
 #include "../../main/native/vibrate_setting.c"
 #include "../../main/native/xinput_usb.c"
 #include "../../main/native/x360.c"
@@ -1416,6 +1417,110 @@ static void test_sdl_axis_ranges_cover_sticks_and_triggers(void) {
     CHECK(!r[ABS_THROTTLE].present);
 }
 
+// ---- which SDL device is the source the app gave -------------------------------------------------
+
+static void link_to(const char *root, const char *rel_link, const char *rel_target) {
+    char link[512], target[512];
+    snprintf(link, sizeof(link), "%s/%s", root, rel_link);
+    snprintf(target, sizeof(target), "%s/%s", root, rel_target);
+    CHECK(symlink(target, link) == 0);
+}
+
+// A DS4-mode pad as the kernel lays it out: the HID device owns an input device (with its event
+// node) and a hidraw node. A uinput pad has the input device alone.
+static void make_hid_sysfs(char *root) {
+    CHECK(mkdtemp(root) != NULL);
+    make_dir(root, "devices");
+    make_dir(root, "devices/hid0");
+    make_dir(root, "devices/hid0/input");
+    make_dir(root, "devices/hid0/input/input9");
+    make_dir(root, "devices/virtual");
+    make_dir(root, "devices/virtual/input30");
+    make_dir(root, "class");
+    make_dir(root, "class/input");
+    make_dir(root, "class/input/event9");
+    link_to(root, "class/input/event9/device", "devices/hid0/input/input9");
+    link_to(root, "devices/hid0/input/input9/device", "devices/hid0");
+    make_dir(root, "class/input/event30");
+    link_to(root, "class/input/event30/device", "devices/virtual/input30");
+    make_dir(root, "class/hidraw");
+    make_dir(root, "class/hidraw/hidraw0");
+    link_to(root, "class/hidraw/hidraw0/device", "devices/hid0");
+}
+
+static void test_resolve_evdev_finds_sibling_hidraw(void) {
+    char root[] = "/tmp/sdl_resolveXXXXXX";
+    make_hid_sysfs(root);
+    char out[64];
+    CHECK(sdl_resolve_evdev(root, "event9", out, sizeof(out)) == 0);
+    CHECK(strcmp(out, "/dev/hidraw0") == 0);
+}
+
+static void test_resolve_evdev_without_hidraw_fails(void) {
+    char root[] = "/tmp/sdl_resolveXXXXXX";
+    make_hid_sysfs(root);
+    char out[64];
+    CHECK(sdl_resolve_evdev(root, "event30", out, sizeof(out)) == -1);
+    CHECK(sdl_resolve_evdev(root, "event99", out, sizeof(out)) == -1);
+}
+
+static void make_usb_pad(const char *root, const char *port, const char *busnum, const char *devnum) {
+    char rel[128];
+    snprintf(rel, sizeof(rel), "bus/usb/devices/%s", port);
+    make_dir(root, rel);
+    snprintf(rel, sizeof(rel), "bus/usb/devices/%s/busnum", port);
+    put(root, rel, busnum);
+    snprintf(rel, sizeof(rel), "bus/usb/devices/%s/devnum", port);
+    put(root, rel, devnum);
+    snprintf(rel, sizeof(rel), "bus/usb/devices/%s:1.0", port);
+    make_dir(root, rel);
+    snprintf(rel, sizeof(rel), "bus/usb/devices/%s:1.0/bInterfaceNumber", port);
+    put(root, rel, "00\n");
+    snprintf(rel, sizeof(rel), "bus/usb/devices/%s:1.1", port);
+    make_dir(root, rel);
+    snprintf(rel, sizeof(rel), "bus/usb/devices/%s:1.1/bInterfaceNumber", port);
+    put(root, rel, "01\n");
+}
+
+static void make_usb_sysfs(char *root) {
+    CHECK(mkdtemp(root) != NULL);
+    make_dir(root, "bus");
+    make_dir(root, "bus/usb");
+    make_dir(root, "bus/usb/devices");
+}
+
+static void test_resolve_usb_gives_libusb_path(void) {
+    char root[] = "/tmp/sdl_usbXXXXXX";
+    make_usb_sysfs(root);
+    make_usb_pad(root, "1-1.2.1", "1\n", "7\n");
+    char out[64];
+    CHECK(sdl_resolve_usb(root, 1, 7, 0, out, sizeof(out)) == 0);
+    CHECK(strcmp(out, "1-1.2.1:1.0") == 0);
+    CHECK(sdl_resolve_usb(root, 1, 7, 1, out, sizeof(out)) == 0 && strcmp(out, "1-1.2.1:1.1") == 0);
+    CHECK(sdl_resolve_usb(root, 1, 8, 0, out, sizeof(out)) == -1);
+}
+
+static void test_usb_numbers_roundtrip(void) {
+    char root[] = "/tmp/sdl_usbXXXXXX";
+    make_usb_sysfs(root);
+    make_usb_pad(root, "1-1.2.1", "1\n", "7\n");
+    int bus = 0, dev = 0, iface = -1;
+    CHECK(sdl_usb_numbers(root, "1-1.2.1:1.1", &bus, &dev, &iface) == 0);
+    CHECK(bus == 1 && dev == 7 && iface == 1);
+    CHECK(sdl_usb_numbers(root, "1-9:1.0", &bus, &dev, &iface) == -1);
+    CHECK(sdl_usb_numbers(root, "/dev/hidraw0", &bus, &dev, &iface) == -1);
+}
+
+static void two_identical_pads_resolve_by_path(void) {
+    char root[] = "/tmp/sdl_usbXXXXXX";
+    make_usb_sysfs(root);
+    make_usb_pad(root, "1-1.2.1", "1\n", "7\n");
+    make_usb_pad(root, "1-1.2.2", "1\n", "9\n");
+    char out[64];
+    CHECK(sdl_resolve_usb(root, 1, 9, 0, out, sizeof(out)) == 0 && strcmp(out, "1-1.2.2:1.0") == 0);
+    CHECK(sdl_resolve_usb(root, 1, 7, 0, out, sizeof(out)) == 0 && strcmp(out, "1-1.2.1:1.0") == 0);
+}
+
 // ---- a usbfs source in the mirror loop ----------------------------------------------------------
 
 static void test_source_arg_usb(void) {
@@ -1589,6 +1694,11 @@ int main(void) {
         {"sdl map trigger range", test_sdl_map_trigger_range},
         {"sdl map drops touchpad", test_sdl_map_drops_touchpad},
         {"sdl axis ranges cover sticks and triggers", test_sdl_axis_ranges_cover_sticks_and_triggers},
+        {"resolve evdev finds sibling hidraw", test_resolve_evdev_finds_sibling_hidraw},
+        {"resolve evdev without hidraw fails", test_resolve_evdev_without_hidraw_fails},
+        {"resolve usb gives libusb path", test_resolve_usb_gives_libusb_path},
+        {"usb numbers roundtrip", test_usb_numbers_roundtrip},
+        {"two identical pads resolve by path", two_identical_pads_resolve_by_path},
         {"source arg usb", test_source_arg_usb},
         {"usb events reach combos", test_usb_events_reach_combos},
         {"usb unplug ends run", test_usb_unplug_ends_run},
