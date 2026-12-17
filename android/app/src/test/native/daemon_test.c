@@ -1148,24 +1148,33 @@ static void test_sdl_map_drops_touchpad(void) {
     struct sdl_map_state st;
     sdl_map_init(&st);
     struct input_event out[4];
-    CHECK(sdl_map_button(&st, 20, 1, out, 4) == 0);  // TOUCHPAD, on a pad that is no PlayStation's
+    CHECK(sdl_map_button(&st, 20, 1, out, 4) == 0);  // TOUCHPAD
     CHECK(sdl_map_button(&st, 16, 1, out, 4) == 0);  // RIGHT_PADDLE1
     CHECK(sdl_map_axis(9, 5, out, 4) == 0);
 }
 
-// A PlayStation-layout pad (a DualShock, the GameSir in PS4 mode): the button in Select's place is the
-// touchpad click, and Share is the capture button. On the GameSir they are printed that way.
-static void test_sdl_map_playstation_select_is_the_touchpad(void) {
+// The GameSir in PS4 mode passes as a DualShock 4 (054c:09cc) but prints its buttons otherwise: the
+// one in Select's place sends the touchpad click, and Capture sends Share. Only that pad is swapped,
+// told apart by the name CRC in its GUID ("Performance Designed Products Controller"); a real
+// DualShock keeps Share as Select and its touchpad click dropped.
+static void test_sdl_map_gamesir_ps4_swaps_select_and_capture(void) {
+    CHECK(sdl_map_quirks_for_guid("03008fe54c050000cc09000079016800") == SDLM_QUIRK_TOUCHPAD_IS_SELECT);
+    CHECK(sdl_map_quirks_for_guid("05008fe54c050000cc09000000006800") == SDLM_QUIRK_TOUCHPAD_IS_SELECT);  // over BT
+    CHECK(sdl_map_quirks_for_guid("03001d2b4c050000cc09000079016800") == 0);  // a real DualShock 4
+    CHECK(sdl_map_quirks_for_guid("03008fe55e0400008e02000014010000") == 0);  // same CRC, other pad
+    CHECK(sdl_map_quirks_for_guid("") == 0 && sdl_map_quirks_for_guid(NULL) == 0);
+
     struct sdl_map_state st;
     sdl_map_init(&st);
-    sdl_map_set_playstation(&st, 1);
     struct input_event out[4];
+    CHECK(sdl_map_button(&st, 4, 1, out, 4) == 1 && out[0].code == BTN_SELECT);  // BACK, a real DualShock
+    CHECK(sdl_map_button(&st, 20, 1, out, 4) == 0);
+
+    sdl_map_set_quirks(&st, SDLM_QUIRK_TOUCHPAD_IS_SELECT);
     CHECK(sdl_map_button(&st, 20, 1, out, 4) == 1 && out[0].type == EV_KEY && out[0].code == BTN_SELECT && out[0].value == 1);
     CHECK(sdl_map_button(&st, 20, 0, out, 4) == 1 && out[0].code == BTN_SELECT && out[0].value == 0);
-    CHECK(sdl_map_button(&st, 4, 1, out, 4) == 1 && out[0].code == KEY_RECORD);  // BACK: Share
-    CHECK(sdl_map_button(&st, 6, 1, out, 4) == 1 && out[0].code == BTN_START);  // Options
-    sdl_map_set_playstation(&st, 0);
-    CHECK(sdl_map_button(&st, 4, 1, out, 4) == 1 && out[0].code == BTN_SELECT);
+    CHECK(sdl_map_button(&st, 4, 1, out, 4) == 1 && out[0].code == KEY_RECORD);
+    CHECK(sdl_map_button(&st, 6, 1, out, 4) == 1 && out[0].code == BTN_START);
 }
 
 static void test_sdl_axis_ranges_cover_sticks_and_triggers(void) {
@@ -1964,7 +1973,7 @@ int main(void) {
         {"sdl map dpad to hat", test_sdl_map_dpad_to_hat},
         {"sdl map trigger range", test_sdl_map_trigger_range},
         {"sdl map drops touchpad", test_sdl_map_drops_touchpad},
-        {"sdl map playstation select is the touchpad", test_sdl_map_playstation_select_is_the_touchpad},
+        {"sdl map gamesir ps4 swaps select and capture", test_sdl_map_gamesir_ps4_swaps_select_and_capture},
         {"sdl axis ranges cover sticks and triggers", test_sdl_axis_ranges_cover_sticks_and_triggers},
         {"resolve evdev finds sibling hidraw", test_resolve_evdev_finds_sibling_hidraw},
         {"resolve evdev without hidraw fails", test_resolve_evdev_without_hidraw_fails},

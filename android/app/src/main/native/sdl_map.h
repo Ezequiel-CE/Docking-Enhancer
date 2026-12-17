@@ -48,17 +48,21 @@ enum sdl_map_axis_id {
 // opposite is still down must leave the hat on the opposite, not centre it.
 struct sdl_map_state {
     unsigned char dpad[4];  // up, down, left, right
-    unsigned char playstation;
+    int quirks;
 };
+
+/** The pad's button in Select's place sends the touchpad click, and its Capture sends Share. */
+#define SDLM_QUIRK_TOUCHPAD_IS_SELECT 1
 
 void sdl_map_init(struct sdl_map_state *st);
 
 /**
- * A PlayStation-layout pad (SDL's ps3/ps4/ps5 types): the button in Select's place is the touchpad
- * click, so it becomes BTN_SELECT, and Share (SDL's BACK) the capture button, KEY_RECORD. The
- * GameSir in PS4 mode prints them that way; elsewhere the touchpad click is dropped.
+ * The quirks of the pad with this SDL GUID (32 hex digits), for pads that pass as another and print
+ * their buttons otherwise. Told apart by the CRC of their own name, which SDL keeps in the GUID.
  */
-void sdl_map_set_playstation(struct sdl_map_state *st, int playstation);
+int sdl_map_quirks_for_guid(const char *guid);
+
+void sdl_map_set_quirks(struct sdl_map_state *st, int quirks);
 
 /** One button change. Returns the events written (0 for a button the mirror does not carry). */
 int sdl_map_button(struct sdl_map_state *st, int sdl_button, int down, struct input_event *out, int max);

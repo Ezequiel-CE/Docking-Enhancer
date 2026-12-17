@@ -42,15 +42,38 @@ void sdl_map_init(struct sdl_map_state *st) {
     memset(st, 0, sizeof(*st));
 }
 
-void sdl_map_set_playstation(struct sdl_map_state *st, int playstation) {
-    st->playstation = playstation ? 1 : 0;
+// Pads known by their GUID's name CRC, vendor and product (as the GUID spells them, little-endian).
+static const struct {
+    const char *crc, *vendor, *product;
+    int quirks;
+} known_pads[] = {
+    // GameSir in PS4 mode, as "Performance Designed Products Controller" 054c:09cc: its Select-place
+    // button is the touchpad click and its Capture is Share.
+    {"8fe5", "4c05", "cc09", SDLM_QUIRK_TOUCHPAD_IS_SELECT},
+};
+
+int sdl_map_quirks_for_guid(const char *guid) {
+    if (guid == NULL || strlen(guid) < 20) {
+        return 0;
+    }
+    for (size_t i = 0; i < sizeof(known_pads) / sizeof(known_pads[0]); i++) {
+        if (strncmp(guid + 4, known_pads[i].crc, 4) == 0 && strncmp(guid + 8, known_pads[i].vendor, 4) == 0 &&
+            strncmp(guid + 16, known_pads[i].product, 4) == 0) {
+            return known_pads[i].quirks;
+        }
+    }
+    return 0;
+}
+
+void sdl_map_set_quirks(struct sdl_map_state *st, int quirks) {
+    st->quirks = quirks;
 }
 
 int sdl_map_button(struct sdl_map_state *st, int sdl_button, int down, struct input_event *out, int max) {
-    if (st->playstation && sdl_button == SDLM_BUTTON_TOUCHPAD) {
+    if ((st->quirks & SDLM_QUIRK_TOUCHPAD_IS_SELECT) && sdl_button == SDLM_BUTTON_TOUCHPAD) {
         return sdlm_put(out, max, EV_KEY, BTN_SELECT, down ? 1 : 0);
     }
-    if (st->playstation && sdl_button == SDLM_BUTTON_BACK) {
+    if ((st->quirks & SDLM_QUIRK_TOUCHPAD_IS_SELECT) && sdl_button == SDLM_BUTTON_BACK) {
         return sdlm_put(out, max, EV_KEY, KEY_RECORD, down ? 1 : 0);
     }
     if (sdl_button >= SDLM_BUTTON_DPAD_UP && sdl_button <= SDLM_BUTTON_DPAD_RIGHT) {
