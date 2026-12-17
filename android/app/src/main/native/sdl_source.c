@@ -17,6 +17,7 @@
 #include <signal.h>
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "evdev.h"
@@ -314,9 +315,17 @@ static int sdl_start(const char *path, int index, int timeout_ms, struct sdl_inf
     struct pollfd p = {.fd = ready[0], .events = POLLIN};
     char ok = 0;
     int polled;
+    // A signal (the app's TERM) must not restart the whole wait: only what is left of it.
+    struct timespec start;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    int left = timeout_ms + 1000;
     do {
-        polled = poll(&p, 1, timeout_ms + 1000);
-    } while (polled < 0 && errno == EINTR);
+        polled = poll(&p, 1, left);
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        long spent = (now.tv_sec - start.tv_sec) * 1000L + (now.tv_nsec - start.tv_nsec) / 1000000L;
+        left = spent >= timeout_ms + 1000 ? 0 : timeout_ms + 1000 - (int)spent;
+    } while (polled < 0 && errno == EINTR && left > 0);
     if (polled != 1 || read(ready[0], &ok, 1) != 1 || ok != 1) {
         close(ready[0]);
         close(events[0]);

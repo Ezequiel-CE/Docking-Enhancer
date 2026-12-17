@@ -1196,6 +1196,15 @@ static void test_sdl_map_display_name(void) {
     char name[96];
     sdl_map_display_name("03008fe54c050000cc09000079016800", 0x054c, "ps4", "PS4 Controller", name, sizeof(name));
     CHECK(strcmp(name, "GameSir (PS4)") == 0);
+    // In Switch mode it is a "Pro Controller" by name too, so only its device version (0x0179, the
+    // same in both modes) tells it from a real one.
+    sdl_map_display_name("0300d71f7e0500000920000079016803", 0x057e, "switchpro", "Nintendo Switch Pro Controller", name,
+                         sizeof(name));
+    CHECK(strcmp(name, "GameSir (Switch)") == 0);
+    CHECK(sdl_map_quirks_for_guid("0300d71f7e0500000920000079016803") == 0);
+    sdl_map_display_name("0300d71f7e0500000920000010020000", 0x057e, "switchpro", "Nintendo Switch Pro Controller", name,
+                         sizeof(name));
+    CHECK(strcmp(name, "Nintendo Switch Pro Controller") == 0);
     sdl_map_display_name("03001d2b4c050000cc09000079016800", 0x054c, "ps4", "PS4 Controller", name, sizeof(name));
     CHECK(strcmp(name, "PS4 Controller") == 0);
     sdl_map_display_name("030000005e0400008e02000014010000", 0x045e, "xbox360", "Xbox 360 Controller", name, sizeof(name));

@@ -45,24 +45,29 @@ void sdl_map_init(struct sdl_map_state *st) {
     memset(st, 0, sizeof(*st));
 }
 
-// Pads known by their GUID's name CRC, vendor and product (as the GUID spells them, little-endian).
+// Pads known by their GUID: vendor and product, plus the name CRC or the device version that tells
+// them from the pad they pass as (NULL: any). As the GUID spells them, little-endian hex.
 static const struct {
-    const char *crc, *vendor, *product;
+    const char *crc, *vendor, *product, *version;
     int quirks;
     const char *brand;
 } known_pads[] = {
     // GameSir in PS4 mode, as "Performance Designed Products Controller" 054c:09cc: its Select-place
     // button is the touchpad click and its Capture is Share.
-    {"8fe5", "4c05", "cc09", SDLM_QUIRK_TOUCHPAD_IS_SELECT, "GameSir"},
+    {"8fe5", "4c05", "cc09", NULL, SDLM_QUIRK_TOUCHPAD_IS_SELECT, "GameSir"},
+    // GameSir in Switch mode: named "Pro Controller" like a real one, so only its device version,
+    // 0x0179 as in PS4 mode, sets it apart.
+    {NULL, "7e05", "0920", "7901", 0, "GameSir"},
 };
 
 static int known_pad(const char *guid) {
-    if (guid == NULL || strlen(guid) < 20) {
+    if (guid == NULL || strlen(guid) < 28) {
         return -1;
     }
     for (size_t i = 0; i < sizeof(known_pads) / sizeof(known_pads[0]); i++) {
-        if (strncmp(guid + 4, known_pads[i].crc, 4) == 0 && strncmp(guid + 8, known_pads[i].vendor, 4) == 0 &&
-            strncmp(guid + 16, known_pads[i].product, 4) == 0) {
+        if ((known_pads[i].crc == NULL || strncmp(guid + 4, known_pads[i].crc, 4) == 0) &&
+            strncmp(guid + 8, known_pads[i].vendor, 4) == 0 && strncmp(guid + 16, known_pads[i].product, 4) == 0 &&
+            (known_pads[i].version == NULL || strncmp(guid + 24, known_pads[i].version, 4) == 0)) {
             return (int)i;
         }
     }

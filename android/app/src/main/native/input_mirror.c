@@ -1129,6 +1129,25 @@ static void add_held_nodes(const char **paths, int *count, int max, char (*held)
     }
 }
 
+// Everything open_source opened, closed again on a start that goes no further.
+static void close_source(struct mirror_state *s) {
+    if (s->sdl_active) {
+        sdl_source_stop(s);
+    }
+    if (s->source_fd >= 0) {
+        close(s->source_fd);
+        s->source_fd = -1;
+    }
+    if (s->grab_fd >= 0) {
+        close(s->grab_fd);
+        s->grab_fd = -1;
+    }
+    for (int i = 0; i < s->sibling_count; i++) {
+        close(s->sibling_fds[i]);
+    }
+    s->sibling_count = 0;
+}
+
 // `node` when it is one of the nodes in `owned` (the daemon holds it, so it may be hidden whatever its
 // vendor), else `fallback`, the source's own.
 static dev_t own_rdev_for(const dev_t *owned, int count, dev_t node, dev_t fallback) {
@@ -1547,6 +1566,11 @@ int main(int argc, char **argv) {
     s.capture.first_axis = -1;
     s.capture.log_path = capture_file_path;
 
+    // Announced before the source opens: SDL's handshake can take seconds, and an app that sees no
+    // pid file and no heartbeat by then takes the start for failed and launches another daemon.
+    write_pid_file(pid_file_path);
+    write_heartbeat(&s);
+
     if (strncmp(source_path, "sdl:", 4) == 0) {
         // An sdl: source holds every node of its pad, found by name now: a node a crashed session
         // left hidden must be back first, or it is missed and left for Android to read.
@@ -1555,21 +1579,18 @@ int main(int argc, char **argv) {
     if (open_source(&s, source_path, "/sys", input_driver) != 0) {
         return EXIT_FAILURE;
     }
+    if (!keep_running) {
+        // Stopped while the pad was opening: leave now, before anything is grabbed or hidden.
+        close_source(&s);
+        return EXIT_SUCCESS;
+    }
     // The node to grab and hide as our own source: the evdev source, or the node SDL's pad keeps.
     const int grab_target = s.sdl_active ? s.grab_fd : s.source_fd;
 
     s.target_fd = open(target_path, O_RDWR | O_CLOEXEC);
     if (s.target_fd < 0) {
         fprintf(stderr, "Failed to open target %s: %s\n", target_path, strerror(errno));
-        if (s.sdl_active) {
-            sdl_source_stop(&s);
-            close(s.source_fd);
-            if (s.grab_fd >= 0) {
-                close(s.grab_fd);
-            }
-        } else {
-            close(s.source_fd);
-        }
+        close_source(&s);
         return EXIT_FAILURE;
     }
 
@@ -1629,11 +1650,7 @@ int main(int argc, char **argv) {
             close(s.control_fd);
         }
         close(s.target_fd);
-        sdl_source_stop(&s);
-        close(s.source_fd);
-        if (s.grab_fd >= 0) {
-            close(s.grab_fd);
-        }
+        close_source(&s);
         return EXIT_FAILURE;
     }
     for (int i = 0; i < s.sibling_count; i++) {
@@ -1642,7 +1659,6 @@ int main(int argc, char **argv) {
         }
     }
 
-    write_pid_file(pid_file_path);
     write_heartbeat(&s);
 
     // Heal anything a previous crashed session left hidden before we hide this session's set —
