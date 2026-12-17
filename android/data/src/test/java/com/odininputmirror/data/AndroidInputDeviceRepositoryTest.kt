@@ -1,5 +1,6 @@
 package com.odininputmirror.data
 
+import com.odininputmirror.domain.model.isFavorite
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.MappingKey
 import org.junit.Assert.assertEquals
@@ -1305,7 +1306,8 @@ class AndroidInputDeviceRepositoryTest {
         val pad = listed[1]
         assertEquals("PS4 Controller", pad.name)
         assertEquals("03008fe54c050000cc09000079016800", pad.guid)
-        assertEquals(MappingKey("sdl:03008fe54c050000cc09000079016800"), pad.mappingKey)
+        // The key leaves out the firmware version (0x0179 here): a pad's update must not lose its mapping.
+        assertEquals(MappingKey("sdl:03008fe54c050000cc09000000006800"), pad.mappingKey)
         assertEquals("054c:09cc/sn/8c-41-f2-0c-05-f0", pad.stableId)
         assertEquals(twin.path, pad.hideNodePath)
         assertFalse(pad.isInternal)
@@ -1334,6 +1336,21 @@ class AndroidInputDeviceRepositoryTest {
             assertEquals(listOf("/dev/input/event2", "sdl:/dev/hidraw2#0"), listed.map { it.path })
             assertNull(listed[1].hideNodePath)
         }
+    }
+
+    @Test
+    fun hidPadWithoutASerialIsKnownByItsUsbPort() {
+        // A Switch-mode pad reports no USB serial. Its hidraw number changes with every replug, so
+        // the id is the USB port the hidraw node sits under, as the kernel list saved it ("usb/").
+        val line = sdlLine(
+            "sdl:/dev/hidraw1#0", "057e:2009", "0300d71f7e0500000920000079016803", "", "switchpro",
+            "/sys$hub/1-1.2.2/1-1.2.2:1.0/0003:057E:2009.001A", "GameSir (Switch)",
+        )
+
+        val pad = repository.withSdlPads(listOf(odinPad), repository.sdlPadsFrom(line, null, emptyList()), emptyList())[1]
+
+        assertEquals("057e:2009/port/1-1.2.2:1.0", pad.stableId)
+        assertTrue(pad.isFavorite("057e:2009/usb/1-1.2.2"))
     }
 
     @Test

@@ -49,7 +49,7 @@ fun List<ControllerDevice>.selectExternalController(
             !(local != null && device.isSamePhysicalControllerAs(local))
     }
     if (!favoriteId.isNullOrBlank()) {
-        return candidates.firstOrNull { it.isFavorite(favoriteId) }
+        return candidates.firstOrNull { it.isFavorite(favoriteId) } ?: candidates.movedFavorite(favoriteId)
     }
     if (manualGuid.isNullOrBlank()) {
         return candidates.firstOrNull()
@@ -83,6 +83,24 @@ fun ControllerDevice.isFavorite(favoriteId: String?): Boolean {
     }
     val port = portOf(id)
     return port != null && id.substringBefore('/') == favoriteId.substringBefore('/') && port == portOf(favoriteId)
+}
+
+/**
+ * A favourite known only by its USB port, moved to another port: the one connected pad of its model
+ * (vendor:product) that reports no serial either. Two such pads and neither on the saved port: no guess.
+ */
+private fun List<ControllerDevice>.movedFavorite(favoriteId: String): ControllerDevice? {
+    if (serialOf(favoriteId) != null || portOf(favoriteId) == null) {
+        return null
+    }
+    val model = favoriteId.substringBefore('/')
+    if (!Regex("[0-9a-f]{4}:[0-9a-f]{4}").matches(model)) {
+        return null
+    }
+    return filter { device ->
+        val id = device.stableId
+        id != null && id.substringBefore('/') == model && serialOf(id) == null && portOf(id) != null
+    }.singleOrNull()
 }
 
 private fun serialOf(id: String): String? {

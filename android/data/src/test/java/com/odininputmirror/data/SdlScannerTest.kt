@@ -1,6 +1,7 @@
 package com.odininputmirror.data
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -61,5 +62,10 @@ class SdlScannerTest {
         // its heartbeat names, which an evdev source SDL drives under auto has too.
         assertTrue(script.contains("--scan|--heal"))
         assertTrue(script.contains("cut -f2"))
+        // The signature follows the pad the mirror holds, not the mirror's pid: a restart on the same
+        // pad changes nothing a scan would answer, and must not cost a second of SDL.
+        val sig = script.lines().single { it.trimStart().startsWith("sig=") }
+        assertTrue(sig.contains("|${'$'}skip|"))
+        assertFalse(sig.contains("${'$'}P"))
     }
 }

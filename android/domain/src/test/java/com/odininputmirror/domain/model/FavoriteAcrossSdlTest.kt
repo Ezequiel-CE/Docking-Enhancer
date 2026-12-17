@@ -44,4 +44,19 @@ class FavoriteAcrossSdlTest {
         val right = pad("sdl:1-1.2.2:1.0#0", "045e:028e/port/1-1.2.2:1.0")
         assertEquals(right, listOf(left, right).selectExternalController(local = null, manualGuid = null, favoriteId = "045e:028e/usb/1-1.2.2"))
     }
+
+    @Test
+    fun aPadWithoutASerialFollowsItsFavouriteToAnotherPortWhenItIsTheOnlyOne() {
+        val favourite = "057e:2009/port/1-1.2.2:1.0"
+        val moved = pad("sdl:/dev/hidraw3#0", "057e:2009/port/1-1.2.4:1.0")
+        val other = pad("sdl:1-1.2.1:1.0#0", "2dc8:310a/sn/E4AA8FA3BA")
+
+        // The only pad of that model, on another port: it is the favourite.
+        assertEquals(moved, listOf(other, moved).selectExternalController(local = null, manualGuid = null, favoriteId = favourite))
+        // Two of that model, neither on the saved port: no guess.
+        val twin = pad("sdl:/dev/hidraw4#0", "057e:2009/port/1-1.2.3:1.0")
+        assertEquals(null, listOf(moved, twin).selectExternalController(local = null, manualGuid = null, favoriteId = favourite))
+        // A favourite with a serial is that pad and no other, whatever the model.
+        assertEquals(null, listOf(moved).selectExternalController(local = null, manualGuid = null, favoriteId = "057e:2009/sn/70-a3-c8-52-99-96"))
+    }
 }

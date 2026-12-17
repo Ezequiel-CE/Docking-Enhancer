@@ -272,15 +272,27 @@ internal class AndroidInputDeviceRepository(
         guid = guid,
         controllerNumber = 0,
         hideNodePath = hideNodePath,
-        mappingKey = MappingKey("sdl:$guid"),
-        // A serial (a Bluetooth MAC, a USB serial) follows the pad anywhere; without one, the device
-        // path: the USB port, and for a GameCube adapter the slot ("#1").
+        mappingKey = MappingKey("sdl:" + guidWithoutVersion(guid)),
+        // A serial (a Bluetooth MAC, a USB serial) follows the pad anywhere; without one, the USB port:
+        // a libusb source names it, a hidraw node sits under it (its number changes with every
+        // replug, so it is no identity), and a GameCube adapter adds the slot ("#1").
         stableId = if (serial.isNotEmpty()) {
             "$vendorProduct/sn/$serial"
         } else {
-            "$vendorProduct/port/" + source.removePrefix("sdl:").removeSuffix("#0")
+            val device = source.removePrefix("sdl:")
+            val port = if (device.startsWith("/dev/")) usbInterfaceOf(syspath) else null
+            "$vendorProduct/port/" + (port ?: device.removeSuffix("#0"))
         },
     )
+
+    // "1-1.2.2:1.0" from ".../1-1.2.2/1-1.2.2:1.0/0003:057E:2009.001A": the USB interface a HID node
+    // belongs to. Null for a node with none (Bluetooth).
+    private fun usbInterfaceOf(syspath: String): String? =
+        syspath.split('/').lastOrNull { Regex("""\d+-[\d.]+:\d+\.\d+""").matches(it) }
+
+    // An SDL guid carries the pad's firmware version at hex 24..27; a mapping outlives an update.
+    private fun guidWithoutVersion(guid: String): String =
+        if (guid.length == 32) guid.substring(0, 24) + "0000" + guid.substring(28) else guid
 
     internal fun parseUsbXInputScan(output: String): List<UsbXInputEntry> =
         output.lineSequence().mapNotNull { line ->
