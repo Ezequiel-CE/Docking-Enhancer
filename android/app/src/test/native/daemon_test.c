@@ -18,6 +18,7 @@
 #include "../../main/native/evdev.c"
 #include "../../main/native/hide_nodes.c"
 #include "../../main/native/mapping.c"
+#include "../../main/native/motor_out.c"
 #include "../../main/native/mouse.c"
 #include "../../main/native/pad_out.c"
 #include "../../main/native/rumble_sink.c"
@@ -1312,6 +1313,53 @@ static void test_x360_out_plays_and_stops_by_duration(void) {
     pad_out_close(&o);
 }
 
+// The timed motor output any rumble-by-magnitude device sits on (a 360 over usbfs, SDL).
+static unsigned short motor_sent[8][3];
+static int motor_sent_count = 0;
+static int record_motor(void *ctx, unsigned short strong, unsigned short weak, unsigned short duration_ms) {
+    (void)ctx;
+    if (motor_sent_count < 8) {
+        motor_sent[motor_sent_count][0] = strong;
+        motor_sent[motor_sent_count][1] = weak;
+        motor_sent[motor_sent_count][2] = duration_ms;
+    }
+    motor_sent_count++;
+    return 0;
+}
+
+static void test_motor_out_plays_and_stops_by_duration(void) {
+    struct pad_out o;
+    motor_sent_count = 0;
+    CHECK(motor_out_open(&o, record_motor, NULL, NULL) == 0);
+    struct ff_effect e = rumble_effect(-1, 0x8000, 300);
+    e.u.rumble.weak_magnitude = 0x4000;
+    int id = pad_out_upload(&o, &e, -1);
+    CHECK(id >= 0);
+    long long before = now_ms();
+    CHECK(pad_out_play(&o, id, 1) == 0);
+    CHECK(motor_sent_count == 1);
+    CHECK(motor_sent[0][0] == 0x8000 && motor_sent[0][1] == 0x4000 && motor_sent[0][2] == 300);
+    long long due = motor_out_due(&o);
+    CHECK(due >= before + 300 && due <= now_ms() + 300);
+    motor_out_tick(&o, due - 1);
+    CHECK(motor_sent_count == 1);
+    motor_out_tick(&o, due);
+    CHECK(motor_sent_count == 2 && motor_sent[1][0] == 0 && motor_sent[1][1] == 0 && motor_sent[1][2] == 0);
+    CHECK(motor_out_due(&o) == 0);
+    pad_out_close(&o);
+}
+
+static void test_motor_out_rejects_non_rumble(void) {
+    struct pad_out o;
+    CHECK(motor_out_open(&o, record_motor, NULL, NULL) == 0);
+    struct ff_effect periodic;
+    memset(&periodic, 0, sizeof(periodic));
+    periodic.type = FF_PERIODIC;
+    periodic.id = -1;
+    CHECK(o.upload(&o, &periodic) == -EINVAL);
+    pad_out_close(&o);
+}
+
 // ---- a usbfs source in the mirror loop ----------------------------------------------------------
 
 static void test_source_arg_usb(void) {
@@ -1478,6 +1526,8 @@ int main(void) {
         {"x360 ignores non-input reports", test_x360_ignores_non_input_reports},
         {"x360 rumble packet", test_x360_rumble_packet},
         {"x360 out plays and stops by duration", test_x360_out_plays_and_stops_by_duration},
+        {"motor out plays and stops by duration", test_motor_out_plays_and_stops_by_duration},
+        {"motor out rejects non-rumble", test_motor_out_rejects_non_rumble},
         {"source arg usb", test_source_arg_usb},
         {"usb events reach combos", test_usb_events_reach_combos},
         {"usb unplug ends run", test_usb_unplug_ends_run},

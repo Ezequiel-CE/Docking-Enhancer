@@ -17,6 +17,7 @@
 #include "evdev.h"
 #include "hide_nodes.h"
 #include "mapping.h"
+#include "motor_out.h"
 #include "mouse.h"
 #include "pad_out.h"
 #include "rumble_sink.h"
@@ -575,7 +576,7 @@ static int compute_loop_timeout(const struct mirror_state *s) {
         timeout_ms = 50;
     }
     // A rumble on a usbfs pad has no kernel timer to end it: wake up when its stop is due.
-    long long due = x360_out_due(&s->pad);
+    long long due = motor_out_due(&s->pad);
     if (due != 0) {
         long long wait = due - now_ms();
         if (wait < 0) {
@@ -1462,7 +1463,7 @@ int main(int argc, char **argv) {
         }
 
         // A usbfs rumble ends here, not in a kernel timer.
-        x360_out_tick(&s.pad, now_ms());
+        motor_out_tick(&s.pad, now_ms());
 
         // Both holds may complete with or without a new event, so check them on every loop.
         maybe_toggle_mouse_mode(&s);

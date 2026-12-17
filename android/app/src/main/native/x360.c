@@ -23,6 +23,7 @@
 #include <sys/ioctl.h>
 
 #include "evdev.h"
+#include "motor_out.h"
 
 // An input report is type 0x00, 20 bytes; the sticks end at byte 13, which is all we read.
 #define X360_INPUT_MIN_LENGTH 14
@@ -141,124 +142,43 @@ int x360_usbfs_send(int fd, unsigned char endpoint, const unsigned char *data, i
     return ioctl(fd, USBDEVFS_BULK, &transfer) == length ? 0 : -1;
 }
 
-#define X360_EFFECTS 16
-
-struct x360_out {
+// What a motor_out needs to reach a 360 pad's interrupt OUT endpoint.
+struct x360_link {
     int fd;
     unsigned char endpoint;
     x360_send_fn send;
-    struct ff_effect effects[X360_EFFECTS];
-    unsigned char used[X360_EFFECTS];
-    int playing;          // the effect the motors are running, or -1
-    long long stop_at_ms; // when it ends on its own, 0 = not timed
 };
 
-static int x360_send_rumble(struct x360_out *x, unsigned short strong, unsigned short weak) {
+static int x360_motor_send(void *ctx, unsigned short strong, unsigned short weak, unsigned short duration_ms) {
+    (void)duration_ms;  // the pad has no notion of length: the stop arrives when it is due
+    const struct x360_link *link = ctx;
     unsigned char packet[8];
     x360_rumble_packet(strong, weak, packet);
-    return x->send(x->fd, x->endpoint, packet, 8);
-}
-
-static int x360_upload(struct pad_out *o, struct ff_effect *effect) {
-    struct x360_out *x = o->context;
-    if (effect->type != FF_RUMBLE) {
-        return -EINVAL;
-    }
-    int id = effect->id;
-    if (id < 0) {
-        for (id = 0; id < X360_EFFECTS && x->used[id]; id++) {
-        }
-        if (id == X360_EFFECTS) {
-            return -ENOSPC;
-        }
-    } else if (id >= X360_EFFECTS || !x->used[id]) {
-        return -EINVAL;
-    }
-    effect->id = (short)id;
-    x->effects[id] = *effect;
-    x->used[id] = 1;
-    return 0;
-}
-
-static int x360_stop(struct x360_out *x) {
-    x->playing = -1;
-    x->stop_at_ms = 0;
-    return x360_send_rumble(x, 0, 0) == 0 ? 0 : -EIO;
-}
-
-static int x360_play(struct pad_out *o, int id, int count) {
-    struct x360_out *x = o->context;
-    if (id < 0 || id >= X360_EFFECTS || !x->used[id]) {
-        return -EINVAL;
-    }
-    if (count <= 0) {
-        return x->playing == id || x->playing < 0 ? x360_stop(x) : 0;
-    }
-    const struct ff_effect *e = &x->effects[id];
-    if (x360_send_rumble(x, e->u.rumble.strong_magnitude, e->u.rumble.weak_magnitude) != 0) {
-        return -EIO;
-    }
-    x->playing = id;
-    // A length of 0 plays until stopped, as in ff-memless.
-    x->stop_at_ms = e->replay.length > 0 ? now_ms() + e->replay.delay + e->replay.length : 0;
-    return 0;
-}
-
-static int x360_erase(struct pad_out *o, int id) {
-    struct x360_out *x = o->context;
-    if (id < 0 || id >= X360_EFFECTS || !x->used[id]) {
-        return -EINVAL;
-    }
-    if (x->playing == id) {
-        x360_stop(x);
-    }
-    x->used[id] = 0;
-    return 0;
-}
-
-static void x360_release(struct pad_out *o) {
-    struct x360_out *x = o->context;
-    if (x != NULL) {
-        if (x->playing >= 0) {
-            x360_stop(x);
-        }
-        free(x);
-    }
-    o->context = NULL;
-    o->fd = -1;
+    return link->send(link->fd, link->endpoint, packet, 8);
 }
 
 int x360_out_open(struct pad_out *o, int fd, unsigned char endpoint, x360_send_fn send) {
-    memset(o, 0, sizeof(*o));
-    o->fd = -1;
-    o->buzz_id = -1;
     if (send == NULL) {
+        return motor_out_open(o, NULL, NULL, NULL);
+    }
+    struct x360_link *link = calloc(1, sizeof(*link));
+    if (link == NULL) {
         return -1;
     }
-    struct x360_out *x = calloc(1, sizeof(*x));
-    if (x == NULL) {
+    link->fd = fd;
+    link->endpoint = endpoint;
+    link->send = send;
+    if (motor_out_open(o, x360_motor_send, link, free) != 0) {
+        free(link);
         return -1;
     }
-    x->fd = fd;
-    x->endpoint = endpoint;
-    x->send = send;
-    x->playing = -1;
-    o->context = x;
-    o->upload = x360_upload;
-    o->play = x360_play;
-    o->erase = x360_erase;
-    o->release = x360_release;
     return 0;
 }
 
 long long x360_out_due(const struct pad_out *o) {
-    const struct x360_out *x = o != NULL && o->release == x360_release ? o->context : NULL;
-    return x != NULL && x->playing >= 0 ? x->stop_at_ms : 0;
+    return motor_out_due(o);
 }
 
 void x360_out_tick(struct pad_out *o, long long now) {
-    struct x360_out *x = o != NULL && o->release == x360_release ? o->context : NULL;
-    if (x != NULL && x->playing >= 0 && x->stop_at_ms != 0 && now >= x->stop_at_ms) {
-        x360_stop(x);
-    }
+    motor_out_tick(o, now);
 }
