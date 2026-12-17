@@ -41,3 +41,39 @@ index 6d783ac..36dae97 100644
  #define SDL_DYNAMIC_API 0
  #elif defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE // probably not useful on iOS.
  #define SDL_DYNAMIC_API 0
+diff --git a/src/hidapi/SDL_hidapi.c b/src/hidapi/SDL_hidapi.c
+index f39e070..8482df1 100644
+--- a/src/hidapi/SDL_hidapi.c
++++ b/src/hidapi/SDL_hidapi.c
+@@ -1378,6 +1378,31 @@ struct SDL_hid_device_info *SDL_hid_enumerate(unsigned short vendor_id, unsigned
+     PLATFORM_hid_free_enumeration(raw_devs);
+ #endif
+ 
++    // Docking Enhancer: SDL_HIDAPI_ONLY_PATH names the one device this process may open. Opening a
++    // pad through libusb takes it from its kernel driver, so every other pad stays untouched.
++    {
++        const char *only = SDL_GetHint("SDL_HIDAPI_ONLY_PATH");
++        if (only && *only) {
++            struct SDL_hid_device_info *kept = NULL, *kept_last = NULL;
++            while (devs) {
++                struct SDL_hid_device_info *next = devs->next;
++                devs->next = NULL;
++                if (devs->path && SDL_strcmp(devs->path, only) == 0) {
++                    if (kept_last) {
++                        kept_last->next = devs;
++                    } else {
++                        kept = devs;
++                    }
++                    kept_last = devs;
++                } else {
++                    SDL_hid_free_enumeration(devs);
++                }
++                devs = next;
++            }
++            devs = kept;
++        }
++    }
++
+     return devs;
+ }
+ 

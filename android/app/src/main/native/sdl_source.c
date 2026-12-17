@@ -139,8 +139,9 @@ static void flush(struct input_event *batch, int *count) {
 static void drain_commands(SDL_Gamepad *pad) {
     struct rumble_cmd cmd;
     while (read(st.cmd_r, &cmd, sizeof(cmd)) == (ssize_t)sizeof(cmd)) {
-        if (pad != NULL) {
-            SDL_RumbleGamepad(pad, cmd.strong, cmd.weak, cmd.duration_ms);
+        if (pad != NULL && !SDL_RumbleGamepad(pad, cmd.strong, cmd.weak, cmd.duration_ms)) {
+            fprintf(stderr, "sdl: rumble %u/%u for %u ms failed: %s\n", cmd.strong, cmd.weak, cmd.duration_ms,
+                    SDL_GetError());
         }
     }
 }
@@ -159,6 +160,10 @@ static void set_hints(void) {
 static void *thread_main(void *unused) {
     (void)unused;
     set_hints();
+    // Our SDL patch: HIDAPI enumerates this one device and nothing else. Without it SDL opens every
+    // pad it can reach, and a pad opened through libusb loses its kernel driver for the whole run,
+    // so mirroring one pad would take every other USB pad away from Android.
+    SDL_SetHint("SDL_HIDAPI_ONLY_PATH", st.path);
     if (!SDL_Init(SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "sdl: init failed: %s\n", SDL_GetError());
         signal_ready(0);
@@ -336,6 +341,7 @@ static int sdl_scan(int settle_ms, sdl_scan_emit emit, void *ctx) {
         return -1;
     }
     set_hints();
+    SDL_SetHint("SDL_HIDAPI_ONLY_PATH", "");  // a scan lists everything
     if (!SDL_Init(SDL_INIT_GAMEPAD)) {
         fprintf(stderr, "sdl: init failed: %s\n", SDL_GetError());
         return -1;
