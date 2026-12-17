@@ -14,7 +14,8 @@ set(CMAKE_C_COMPILER_TARGET aarch64-linux-android23)
 set(CMAKE_CXX_COMPILER_TARGET aarch64-linux-android23)
 set(CMAKE_SYSROOT "${TC}/sysroot")
 # Quoted: the repo path may contain spaces.
-set(CMAKE_C_FLAGS_INIT "-DSDL_ANDROID_AS_LINUX \"-I${DEPS_INCLUDE}\"")
+# Per-function sections, so the daemon's --gc-sections drops what the mirror never calls.
+set(CMAKE_C_FLAGS_INIT "-DSDL_ANDROID_AS_LINUX -ffunction-sections -fdata-sections \"-I${DEPS_INCLUDE}\"")
 set(CMAKE_C_STANDARD_LIBRARIES "-llog")
 set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
 set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)

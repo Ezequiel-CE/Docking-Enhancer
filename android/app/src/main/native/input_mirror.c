@@ -21,6 +21,7 @@
 #include "mouse.h"
 #include "pad_out.h"
 #include "rumble_sink.h"
+#include "sdl_source.h"
 #include "vibrate_setting.h"
 #include "xinput_usb.h"
 #include "x360.h"
@@ -1095,6 +1096,50 @@ static int usb_service(struct mirror_state *s) {
     }
 }
 
+// The pad output of an SDL source: SDL plays a rumble for the length it is given, and the motor
+// output still sends the stop when it is due, so an effect stopped early stops at once.
+static int sdl_motor_send(void *ctx, unsigned short strong, unsigned short weak, unsigned short duration_ms) {
+    (void)ctx;
+    return sdl->rumble(strong, weak, duration_ms);
+}
+
+__attribute__((unused)) static int sdl_out_open(struct pad_out *o) {
+    return motor_out_open(o, sdl_motor_send, NULL, NULL);
+}
+
+// Drain every event the source has queued in one read(): an evdev node, or the SDL thread's pipe,
+// which carries the same struct input_event batches. Returns -1 when the run must end (the source
+// is gone, or the target cannot be written), else 0.
+//
+// The mode is decided once per batch (maybe_toggle_mouse_mode in the loop); a batch spans
+// microseconds, far below the 500ms toggle hold, so processing it under a single mode matches the old
+// event-at-a-time loop.
+static int source_read(struct mirror_state *s) {
+    struct input_event events[EVENT_BATCH_SIZE];
+    ssize_t bytes_read = read(s->source_fd, events, sizeof(events));
+    if (bytes_read == 0) {
+        fprintf(stderr, "source closed\n");
+        return -1;
+    }
+    if (bytes_read < 0) {
+        if (errno == EINTR || errno == EAGAIN) {
+            return 0;
+        }
+        fprintf(stderr, "Read error from the source: %s\n", strerror(errno));
+        return -1;
+    }
+    size_t event_count = (size_t)bytes_read / sizeof(struct input_event);
+    if (event_count == 0) {
+        fprintf(stderr, "Short read from the source: %zd bytes\n", bytes_read);
+        return 0;
+    }
+    if (process_events(s, events, event_count) != 0) {
+        fprintf(stderr, "Write error to the target: %s\n", strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+
 // Put back what a crashed session left behind: hidden nodes first (a pad missing from every game is
 // the worse loss), then a USB pad it took from its kernel driver, then the vibration setting. Any of
 // the files may be absent.
@@ -1529,29 +1574,7 @@ int main(int argc, char **argv) {
             continue;
         }
 
-        // Drain every event the source has queued in one read(). The mode is decided once per
-        // batch (maybe_toggle_mouse_mode above); a batch spans microseconds, far below the 500ms
-        // toggle hold, so processing it under a single mode matches the old event-at-a-time loop.
-        struct input_event events[EVENT_BATCH_SIZE];
-        ssize_t bytes_read = read(s.source_fd, events, sizeof(events));
-        if (bytes_read == 0) {
-            break;
-        }
-        if (bytes_read < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            fprintf(stderr, "Read error from %s: %s\n", source_path, strerror(errno));
-            break;
-        }
-        size_t event_count = (size_t)bytes_read / sizeof(struct input_event);
-        if (event_count == 0) {
-            fprintf(stderr, "Short read from %s: %zd bytes\n", source_path, bytes_read);
-            continue;
-        }
-
-        if (process_events(&s, events, event_count) != 0) {
-            fprintf(stderr, "Write error to %s: %s\n", target_path, strerror(errno));
+        if (source_read(&s) != 0) {
             break;
         }
     }

@@ -1,0 +1,327 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * The SDL thread (see sdl_source.h). Every SDL call happens on it: SDL_Init, the open, the event loop,
+ * rumble, the close and SDL_Quit. The rest of the daemon talks to it through three pipes: `ready`
+ * (one byte when the open settled), `events` (input_event batches out) and `cmd` (rumble in).
+ *
+ * Device builds only: the host tests include every other .c and replace `sdl` with a fake.
+ */
+#include "sdl_source.h"
+
+#include <SDL3/SDL.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <linux/input.h>
+#include <poll.h>
+#include <pthread.h>
+#include <signal.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+#include "evdev.h"
+#include "sdl_map.h"
+
+// sdl_map.h carries SDL's enum values as literals so it can be tested without SDL. Hold it to them.
+_Static_assert((int)SDLM_BUTTON_SOUTH == (int)SDL_GAMEPAD_BUTTON_SOUTH, "sdl_map button values");
+_Static_assert((int)SDLM_BUTTON_BACK == (int)SDL_GAMEPAD_BUTTON_BACK, "sdl_map button values");
+_Static_assert((int)SDLM_BUTTON_GUIDE == (int)SDL_GAMEPAD_BUTTON_GUIDE, "sdl_map button values");
+_Static_assert((int)SDLM_BUTTON_RIGHT_SHOULDER == (int)SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, "sdl_map button values");
+_Static_assert((int)SDLM_BUTTON_DPAD_UP == (int)SDL_GAMEPAD_BUTTON_DPAD_UP, "sdl_map button values");
+_Static_assert((int)SDLM_BUTTON_DPAD_RIGHT == (int)SDL_GAMEPAD_BUTTON_DPAD_RIGHT, "sdl_map button values");
+_Static_assert((int)SDLM_BUTTON_MISC1 == (int)SDL_GAMEPAD_BUTTON_MISC1, "sdl_map button values");
+_Static_assert((int)SDLM_AXIS_LEFTX == (int)SDL_GAMEPAD_AXIS_LEFTX, "sdl_map axis values");
+_Static_assert((int)SDLM_AXIS_RIGHTY == (int)SDL_GAMEPAD_AXIS_RIGHTY, "sdl_map axis values");
+_Static_assert((int)SDLM_AXIS_LEFT_TRIGGER == (int)SDL_GAMEPAD_AXIS_LEFT_TRIGGER, "sdl_map axis values");
+_Static_assert((int)SDLM_AXIS_RIGHT_TRIGGER == (int)SDL_GAMEPAD_AXIS_RIGHT_TRIGGER, "sdl_map axis values");
+
+// A pipe write of at most PIPE_BUF bytes is atomic, so the loop never reads half a batch.
+#define BATCH_MAX 64
+
+struct rumble_cmd {
+    unsigned short strong, weak, duration_ms;
+};
+
+static struct {
+    pthread_t thread;
+    int running;              // the thread exists and has not been joined
+    volatile int quit;        // set by stop(), read by the thread
+    char path[256];
+    int index;
+    long long deadline_ms;    // now_ms() bound for the open
+    int ready_w;              // thread -> start(): one byte, 1 = opened, 0 = failed
+    int events_w;             // thread -> loop: input_event batches; closed when the pad goes
+    int cmd_r, cmd_w;         // stop()/rumble() -> thread
+    struct sdl_info info;
+} st = {.ready_w = -1, .events_w = -1, .cmd_r = -1, .cmd_w = -1};
+
+static void close_fd(int *fd) {
+    if (*fd >= 0) {
+        close(*fd);
+        *fd = -1;
+    }
+}
+
+static void log_out(void *userdata, int category, SDL_LogPriority priority, const char *message) {
+    (void)userdata;
+    (void)category;
+    (void)priority;
+    fprintf(stderr, "sdl: %s\n", message);
+}
+
+static void copy_str(char *out, size_t size, const char *in) {
+    snprintf(out, size, "%s", in != NULL ? in : "");
+}
+
+// The pad the caller asked for, among the gamepads SDL has now: the `index`-th at `path` (the first
+// one with index -1), matched by path alone, so a twin of the same model is never taken. 0 if none.
+static SDL_JoystickID find_pad(void) {
+    int count = 0;
+    SDL_JoystickID *ids = SDL_GetGamepads(&count);
+    if (ids == NULL) {
+        return 0;
+    }
+    SDL_JoystickID found = 0;
+    int seen = 0;
+    for (int i = 0; i < count && found == 0; i++) {
+        const char *path = SDL_GetGamepadPathForID(ids[i]);
+        if (path == NULL || strcmp(path, st.path) != 0) {
+            continue;
+        }
+        if (st.index < 0 || seen == st.index) {
+            found = ids[i];
+        }
+        seen++;
+    }
+    SDL_free(ids);
+    return found;
+}
+
+static void fill_info(SDL_Gamepad *pad) {
+    struct sdl_info *info = &st.info;
+    memset(info, 0, sizeof(*info));
+    copy_str(info->driver, sizeof(info->driver), SDL_GetGamepadStringForType(SDL_GetGamepadType(pad)));
+    if (info->driver[0] == '\0') {
+        copy_str(info->driver, sizeof(info->driver), "standard");
+    }
+    copy_str(info->name, sizeof(info->name), SDL_GetGamepadName(pad));
+    copy_str(info->serial, sizeof(info->serial), SDL_GetGamepadSerial(pad));
+    info->vendor = SDL_GetGamepadVendor(pad);
+    info->product = SDL_GetGamepadProduct(pad);
+    info->can_rumble = SDL_GetBooleanProperty(SDL_GetGamepadProperties(pad),
+                                              SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
+}
+
+static void signal_ready(char ok) {
+    if (st.ready_w >= 0) {
+        ssize_t ignored = write(st.ready_w, &ok, 1);
+        (void)ignored;
+        close_fd(&st.ready_w);
+    }
+}
+
+// Write one batch, ended by SYN_REPORT. A failed write means the loop is gone: nothing to do about it.
+static void flush(struct input_event *batch, int *count) {
+    if (*count == 0 || st.events_w < 0) {
+        *count = 0;
+        return;
+    }
+    memset(&batch[*count], 0, sizeof(batch[0]));
+    batch[*count].type = EV_SYN;
+    batch[*count].code = SYN_REPORT;
+    size_t bytes = sizeof(batch[0]) * (size_t)(*count + 1);
+    ssize_t ignored = write(st.events_w, batch, bytes);
+    (void)ignored;
+    *count = 0;
+}
+
+static void drain_commands(SDL_Gamepad *pad) {
+    struct rumble_cmd cmd;
+    while (read(st.cmd_r, &cmd, sizeof(cmd)) == (ssize_t)sizeof(cmd)) {
+        if (pad != NULL) {
+            SDL_RumbleGamepad(pad, cmd.strong, cmd.weak, cmd.duration_ms);
+        }
+    }
+}
+
+static void *thread_main(void *unused) {
+    (void)unused;
+    SDL_SetLogOutputFunction(log_out, NULL);
+    SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "1");
+    // Xbox pads over USB are not HID: SDL reaches them through libusb, off by default on Linux.
+    SDL_SetHint(SDL_HINT_HIDAPI_LIBUSB, "1");
+    SDL_SetHint(SDL_HINT_HIDAPI_LIBUSB_WHITELIST, "0");
+    SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI_XBOX, "1");
+
+    if (!SDL_Init(SDL_INIT_GAMEPAD)) {
+        fprintf(stderr, "sdl: init failed: %s\n", SDL_GetError());
+        signal_ready(0);
+        return NULL;
+    }
+
+    // The HIDAPI drivers finish their handshakes over the first event pumps: keep pumping until the
+    // pad shows up, the bound runs out, or stop() is called.
+    SDL_Gamepad *pad = NULL;
+    SDL_JoystickID id = 0;
+    while (!st.quit && now_ms() < st.deadline_ms) {
+        SDL_PumpEvents();
+        id = find_pad();
+        if (id != 0) {
+            pad = SDL_OpenGamepad(id);
+            if (pad == NULL) {
+                fprintf(stderr, "sdl: open failed: %s\n", SDL_GetError());
+            }
+            break;
+        }
+        SDL_Delay(20);
+    }
+    if (pad == NULL) {
+        if (id == 0) {
+            fprintf(stderr, "sdl: no HIDAPI pad at %s\n", st.path);
+        }
+        SDL_Quit();
+        signal_ready(0);
+        return NULL;
+    }
+    fill_info(pad);
+    signal_ready(1);
+
+    struct sdl_map_state map;
+    sdl_map_init(&map);
+    struct input_event batch[BATCH_MAX + 1];
+    int count = 0;
+    while (!st.quit) {
+        SDL_Event e;
+        int have = SDL_WaitEventTimeout(&e, 5);
+        while (have) {
+            struct input_event *slot = &batch[count];
+            int room = BATCH_MAX - count;
+            switch (e.type) {
+            case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
+            case SDL_EVENT_GAMEPAD_BUTTON_UP:
+                if (e.gbutton.which == id) {
+                    count += sdl_map_button(&map, e.gbutton.button, e.gbutton.down, slot, room);
+                }
+                break;
+            case SDL_EVENT_GAMEPAD_AXIS_MOTION:
+                if (e.gaxis.which == id) {
+                    count += sdl_map_axis(e.gaxis.axis, e.gaxis.value, slot, room);
+                }
+                break;
+            case SDL_EVENT_GAMEPAD_REMOVED:
+                if (e.gdevice.which == id && pad != NULL) {
+                    // EOF on the pipe: the loop ends the run the way a dead evdev node does.
+                    flush(batch, &count);
+                    close_fd(&st.events_w);
+                    SDL_CloseGamepad(pad);
+                    pad = NULL;
+                }
+                break;
+            default:
+                break;
+            }
+            if (count >= BATCH_MAX) {
+                flush(batch, &count);
+            }
+            have = SDL_PollEvent(&e);
+        }
+        flush(batch, &count);
+        drain_commands(pad);
+    }
+
+    if (pad != NULL) {
+        SDL_CloseGamepad(pad);  // a libusb pad gets its kernel driver back here
+    }
+    SDL_Quit();
+    close_fd(&st.events_w);
+    return NULL;
+}
+
+static void sdl_stop(void) {
+    if (st.running) {
+        st.quit = 1;
+        pthread_join(st.thread, NULL);
+        st.running = 0;
+    }
+    close_fd(&st.ready_w);
+    close_fd(&st.events_w);
+    close_fd(&st.cmd_r);
+    close_fd(&st.cmd_w);
+}
+
+static int sdl_start(const char *path, int index, int timeout_ms, struct sdl_info *info) {
+    sdl_stop();
+    int ready[2], events[2], cmd[2];
+    if (pipe2(ready, O_CLOEXEC) != 0) {
+        return -1;
+    }
+    if (pipe2(events, O_CLOEXEC) != 0) {
+        close(ready[0]);
+        close(ready[1]);
+        return -1;
+    }
+    if (pipe2(cmd, O_CLOEXEC | O_NONBLOCK) != 0) {
+        close(ready[0]);
+        close(ready[1]);
+        close(events[0]);
+        close(events[1]);
+        return -1;
+    }
+    copy_str(st.path, sizeof(st.path), path);
+    st.index = index;
+    st.quit = 0;
+    st.ready_w = ready[1];
+    st.events_w = events[1];
+    st.cmd_r = cmd[0];
+    st.cmd_w = cmd[1];
+    st.deadline_ms = now_ms() + timeout_ms;
+    // The thread takes no signals: TERM must interrupt the main loop's poll, not land here, and a
+    // write to a pipe whose reader is gone must fail with EPIPE instead of killing the daemon before
+    // it has put the hidden nodes back. It inherits this mask; the caller's is restored at once.
+    sigset_t all, saved;
+    sigfillset(&all);
+    pthread_sigmask(SIG_SETMASK, &all, &saved);
+    int created = pthread_create(&st.thread, NULL, thread_main, NULL);
+    pthread_sigmask(SIG_SETMASK, &saved, NULL);
+    if (created != 0) {
+        close(ready[0]);
+        close(events[0]);
+        st.ready_w = st.events_w = -1;
+        close(ready[1]);
+        close(events[1]);
+        close_fd(&st.cmd_r);
+        close_fd(&st.cmd_w);
+        return -1;
+    }
+    st.running = 1;
+
+    // The thread bounds its own search; the extra second covers SDL_Init itself.
+    struct pollfd p = {.fd = ready[0], .events = POLLIN};
+    char ok = 0;
+    int polled;
+    do {
+        polled = poll(&p, 1, timeout_ms + 1000);
+    } while (polled < 0 && errno == EINTR);
+    if (polled != 1 || read(ready[0], &ok, 1) != 1 || ok != 1) {
+        close(ready[0]);
+        close(events[0]);
+        sdl_stop();
+        return -1;
+    }
+    close(ready[0]);
+    *info = st.info;
+    return events[0];
+}
+
+static int sdl_rumble(unsigned short strong, unsigned short weak, unsigned short duration_ms) {
+    if (!st.running || st.cmd_w < 0) {
+        return -1;
+    }
+    struct rumble_cmd cmd = {strong, weak, duration_ms};
+    return write(st.cmd_w, &cmd, sizeof(cmd)) == (ssize_t)sizeof(cmd) ? 0 : -1;
+}
+
+static const struct sdl_ops real_ops = {sdl_start, sdl_rumble, sdl_stop};
+const struct sdl_ops *sdl = &real_ops;

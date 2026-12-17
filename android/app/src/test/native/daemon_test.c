@@ -1521,6 +1521,90 @@ static void two_identical_pads_resolve_by_path(void) {
     CHECK(sdl_resolve_usb(root, 1, 7, 0, out, sizeof(out)) == 0 && strcmp(out, "1-1.2.1:1.0") == 0);
 }
 
+// ---- the SDL source, through fake ops ----------------------------------------------------------
+// sdl_source.c is the one file that includes SDL and is built for the device only; the loop reaches
+// it through `sdl`, which here points at a fake that hands back a pipe the test writes into.
+
+static int fake_sdl_write_fd = -1;
+static int fake_sdl_rumbles = 0;
+static unsigned short fake_sdl_last[3];
+static int fake_sdl_stops = 0;
+static int fake_sdl_start(const char *path, int index, int timeout_ms, struct sdl_info *info) {
+    (void)path; (void)index; (void)timeout_ms;
+    int fds[2];
+    if (pipe(fds) != 0) {
+        return -1;
+    }
+    fake_sdl_write_fd = fds[1];
+    memset(info, 0, sizeof(*info));
+    snprintf(info->driver, sizeof(info->driver), "ps4");
+    info->can_rumble = 1;
+    return fds[0];
+}
+static int fake_sdl_rumble(unsigned short strong, unsigned short weak, unsigned short duration_ms) {
+    fake_sdl_rumbles++;
+    fake_sdl_last[0] = strong;
+    fake_sdl_last[1] = weak;
+    fake_sdl_last[2] = duration_ms;
+    return 0;
+}
+static void fake_sdl_stop(void) {
+    fake_sdl_stops++;
+}
+static const struct sdl_ops fake_sdl_ops = {fake_sdl_start, fake_sdl_rumble, fake_sdl_stop};
+const struct sdl_ops *sdl = &fake_sdl_ops;
+
+static void sdl_events_reach_the_target(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    struct sdl_info info;
+    s.source_fd = sdl->start("/dev/hidraw0", -1, 3000, &info);
+    CHECK(s.source_fd >= 0);
+    struct input_event batch[2];
+    memset(batch, 0, sizeof(batch));
+    batch[0].type = EV_KEY;
+    batch[0].code = BTN_SOUTH;
+    batch[0].value = 1;
+    batch[1].type = EV_SYN;
+    batch[1].code = SYN_REPORT;
+    CHECK(write(fake_sdl_write_fd, batch, sizeof(batch)) == (ssize_t)sizeof(batch));
+    CHECK(source_read(&s) == 0);
+    struct input_event got[8];
+    int n = read_target(got, 8);
+    CHECK(find_event(got, n, EV_KEY, BTN_SOUTH, 1));
+    close(fake_sdl_write_fd);
+    close(s.source_fd);
+}
+
+static void sdl_removed_ends_the_run(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    struct sdl_info info;
+    s.source_fd = sdl->start("/dev/hidraw0", -1, 3000, &info);
+    // The SDL thread closes its end when the pad is removed: the same EOF a dead evdev node gives.
+    close(fake_sdl_write_fd);
+    struct pollfd p = {.fd = s.source_fd, .events = POLLIN};
+    CHECK(poll(&p, 1, 0) == 1);
+    CHECK(source_read(&s) < 0);
+    close(s.source_fd);
+}
+
+static void sdl_rumble_goes_to_sdl(void) {
+    struct pad_out o;
+    fake_sdl_rumbles = 0;
+    CHECK(sdl_out_open(&o) == 0);
+    struct ff_effect e = rumble_effect(-1, 0x8000, 250);
+    e.u.rumble.weak_magnitude = 0x2000;
+    int id = pad_out_upload(&o, &e, -1);
+    CHECK(id >= 0);
+    CHECK(pad_out_play(&o, id, 1) == 0);
+    CHECK(fake_sdl_rumbles == 1);
+    CHECK(fake_sdl_last[0] == 0x8000 && fake_sdl_last[1] == 0x2000 && fake_sdl_last[2] == 250);
+    CHECK(pad_out_play(&o, id, 0) == 0);
+    CHECK(fake_sdl_rumbles == 2 && fake_sdl_last[0] == 0 && fake_sdl_last[1] == 0);
+    pad_out_close(&o);
+}
+
 // ---- a usbfs source in the mirror loop ----------------------------------------------------------
 
 static void test_source_arg_usb(void) {
@@ -1699,6 +1783,9 @@ int main(void) {
         {"resolve usb gives libusb path", test_resolve_usb_gives_libusb_path},
         {"usb numbers roundtrip", test_usb_numbers_roundtrip},
         {"two identical pads resolve by path", two_identical_pads_resolve_by_path},
+        {"sdl events reach the target", sdl_events_reach_the_target},
+        {"sdl removed ends the run", sdl_removed_ends_the_run},
+        {"sdl rumble goes to sdl", sdl_rumble_goes_to_sdl},
         {"source arg usb", test_source_arg_usb},
         {"usb events reach combos", test_usb_events_reach_combos},
         {"usb unplug ends run", test_usb_unplug_ends_run},

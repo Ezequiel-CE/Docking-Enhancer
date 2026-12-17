@@ -26,3 +26,18 @@ index 7de110e..489959c 100644
  
  /**
   * A preprocessor macro that is only defined if compiling for Android.
+diff --git a/src/dynapi/SDL_dynapi.h b/src/dynapi/SDL_dynapi.h
+index 6d783ac..36dae97 100644
+--- a/src/dynapi/SDL_dynapi.h
++++ b/src/dynapi/SDL_dynapi.h
+@@ -43,7 +43,9 @@
+ #include "TargetConditionals.h"
+ #endif
+ 
+-#if defined(SDL_PLATFORM_PRIVATE) // probably not useful on private platforms.
++#if defined(SDL_ANDROID_AS_LINUX) // a static root daemon: no jump table, no library named by the environment
++#define SDL_DYNAMIC_API 0
++#elif defined(SDL_PLATFORM_PRIVATE) // probably not useful on private platforms.
+ #define SDL_DYNAMIC_API 0
+ #elif defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE // probably not useful on iOS.
+ #define SDL_DYNAMIC_API 0
