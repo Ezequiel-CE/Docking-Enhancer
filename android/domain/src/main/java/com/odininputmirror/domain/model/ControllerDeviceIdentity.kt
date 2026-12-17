@@ -63,20 +63,52 @@ fun List<ControllerDevice>.selectExternalController(
 /**
  * Whether this is the favourite saved as [favoriteId].
  *
- * A MAC or serial is compared on its own, ignoring any model in front of it: favourites saved before
- * the model was dropped from those ids read "vendor:product/uniq/…", and the model is exactly what a
- * pad's mode switch changes.
+ * A MAC or serial is compared on its own, ignoring any model in front of it and how it is written:
+ * favourites saved before the model was dropped from those ids read "vendor:product/uniq/…", the
+ * model is exactly what a pad's mode switch changes, and the kernel writes a MAC "8c:41:…" where SDL
+ * reports "8C-41-…". Without one, the model and USB port are compared: the kernel's list saved
+ * "vendor:product/usb/<port>", SDL's saves "vendor:product/port/<port>:<interface>[#slot]".
  */
 fun ControllerDevice.isFavorite(favoriteId: String?): Boolean {
     val id = stableId
     if (favoriteId.isNullOrBlank() || id.isNullOrBlank()) {
         return false
     }
-    return id == favoriteId || (serialOf(id) != null && serialOf(id) == serialOf(favoriteId))
+    if (id == favoriteId) {
+        return true
+    }
+    val serial = serialOf(id)
+    if (serial != null || serialOf(favoriteId) != null) {
+        return serial != null && serial == serialOf(favoriteId)
+    }
+    val port = portOf(id)
+    return port != null && id.substringBefore('/') == favoriteId.substringBefore('/') && port == portOf(favoriteId)
 }
 
-private fun serialOf(id: String): String? =
-    id.substringAfter("uniq/", missingDelimiterValue = "").takeIf { it.isNotEmpty() }
+private fun serialOf(id: String): String? {
+    val raw = when {
+        id.contains("uniq/") -> id.substringAfter("uniq/")
+        id.contains("/sn/") -> id.substringAfter("/sn/")
+        else -> return null
+    }
+    return raw.lowercase().filter { it.isLetterOrDigit() }.takeIf { it.isNotEmpty() }
+}
+
+// "1-1.2.1" from ".../usb/1-1.2.1" and ".../port/1-1.2.1:1.0"; a GameCube slot keeps its "#n".
+private fun portOf(id: String): String? {
+    val raw = when {
+        id.contains("/usb/") -> id.substringAfter("/usb/")
+        id.contains("/port/") -> id.substringAfter("/port/")
+        else -> return null
+    }
+    val slot = raw.substringAfter('#', "")
+    val port = raw.substringBefore('#').substringBefore(':')
+    return when {
+        port.isEmpty() -> null
+        slot.isEmpty() || slot == "0" -> port
+        else -> "$port#$slot"
+    }
+}
 
 /** Whether this is the controller a manual pick of [guid] and [name] refers to. */
 fun ControllerDevice.matchesManualPick(guid: String?, name: String?): Boolean {
