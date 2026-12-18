@@ -214,6 +214,13 @@ class InputMirrorSupervisorService : Service() {
                 }
                 publishSnapshot(settings, dockActive, allDevices, mirrorRunning)
                 logChanges(dockActive, allDevices, dockActive || MirrorStateStore.uiVisible)
+                if (dockActive) {
+                    val pads = allDevices.filterNot { it.isInternal }.map { it.stableId ?: it.path }.sorted()
+                    if (pads != launchedForPads) {
+                        launchedForPads = pads
+                        startGate.onPadsChanged()
+                    }
+                }
 
                 if (!settings.autoMirrorEnabled) {
                     logDecision("AutoMirrorDisabled")
@@ -404,6 +411,10 @@ class InputMirrorSupervisorService : Service() {
      * app kept, what it called internal and which node it would mirror. Skipped when this tick did not
      * enumerate (undocked, screen hidden), where an empty list means "did not look", not "none".
      */
+    // The external pads as of the last tick, by identity: a pad's node vanishing when the mirror
+    // hides it is no change.
+    private var launchedForPads: List<String>? = null
+
     private fun logChanges(dockActive: Boolean, devices: List<ControllerDevice>, enumerated: Boolean) {
         if (dockActive != loggedDock) {
             loggedDock = dockActive
