@@ -99,7 +99,9 @@ internal class RootMirrorProcessRepository(
             // The daemon's own argv, where $1 is the binary and $2/$3 are the source and target it
             // opened. Compared exactly rather than by pattern: a substring match would call a daemon
             // on /dev/input/event1 a match for a request for event10.
-            append("set -- \$(tr '\\0' ' ' < /proc/\$p/cmdline 2>/dev/null); ")
+            // Through cat: toybox tr, fed a /proc file whose process exits after the open, spins
+            // forever, and holds every root command behind it.
+            append("set -- \$(cat /proc/\$p/cmdline 2>/dev/null | tr '\\0' ' '); ")
             append("[ \"\$2\" = ${request.source.shellQuote()} ] && ")
             append("[ \"\$3\" = ${request.target.shellQuote()} ] && exit 0; ")
             append("kill -TERM \$p 2>/dev/null; ")

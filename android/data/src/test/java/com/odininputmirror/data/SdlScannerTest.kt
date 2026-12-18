@@ -67,5 +67,9 @@ class SdlScannerTest {
         val sig = script.lines().single { it.trimStart().startsWith("sig=") }
         assertTrue(sig.contains("|${'$'}skip|"))
         assertFalse(sig.contains("${'$'}P"))
+        // The mirror's argv is read through cat, never redirected into tr: toybox tr spins forever
+        // on a /proc file whose process exits after the open (a mirror stopping mid-scan), and the
+        // scan held every root command behind it, leaving the app on "Processing...".
+        assertFalse(script.contains("< /proc/"))
     }
 }

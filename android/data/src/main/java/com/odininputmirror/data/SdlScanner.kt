@@ -28,10 +28,11 @@ internal class SdlScanner(
     // Shell `$` is written `¤` below, so Kotlin's templates stay out of it; the paths go in last.
     private fun script(binary: String, cache: String, heartbeat: String): String = """
         B='@B@'; C='@C@'; HB='@HB@'
-        # The running mirror: an input_mirror that is neither a scan nor a heal.
+        # The running mirror: an input_mirror that is neither a scan nor a heal. Its argv goes through
+        # cat: toybox tr, fed a /proc file whose process exits after the open, spins forever.
         P=
         for p in ¤(pidof input_mirror); do
-          case "¤(tr '\0' '\n' < /proc/¤p/cmdline 2>/dev/null | sed -n 2p)" in
+          case "¤(cat /proc/¤p/cmdline 2>/dev/null | tr '\0' '\n' | sed -n 2p)" in
             --scan|--heal) ;;
             *) P=¤p; break ;;
           esac
@@ -42,7 +43,7 @@ internal class SdlScanner(
         skip=
         if [ -n "¤P" ]; then
           skip=¤(grep '^pad' "¤HB" 2>/dev/null | head -1 | cut -f2 | sed -n 's/^sdl:\(.*\)#[0-9]*¤/\1/p')
-          [ -z "¤skip" ] && skip=¤(tr '\0' '\n' < /proc/¤P/cmdline 2>/dev/null | sed -n 2p | sed -n 's/^sdl:\(.*\)#[0-9]*¤/\1/p')
+          [ -z "¤skip" ] && skip=¤(cat /proc/¤P/cmdline 2>/dev/null | tr '\0' '\n' | sed -n 2p | sed -n 's/^sdl:\(.*\)#[0-9]*¤/\1/p')
         fi
         # The held pad, not the mirror's pid: a restart on the same pad changes nothing a scan answers.
         sig="¤(ls -l /sys/class/hidraw 2>/dev/null | tr '\n' ' ')|¤(ls /sys/bus/usb/devices 2>/dev/null | tr '\n' ' ')|¤(cat /sys/bus/usb/devices/*/devnum 2>/dev/null | tr '\n' ' ')|¤skip|¤(ls -l "¤B" 2>/dev/null)"

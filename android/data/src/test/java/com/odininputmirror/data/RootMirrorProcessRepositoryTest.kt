@@ -173,6 +173,10 @@ class RootMirrorProcessRepositoryTest {
         assertTrue(command.contains("--hidden-state-file '${files.hiddenStateFile.absolutePath}'"))
         assertTrue(command.contains("--config-file '${files.configFile.absolutePath}'"))
         assertTrue(command.contains("--control-fifo '${files.controlFifo.absolutePath}'"))
+        // A daemon's argv is read through cat, never redirected into tr: toybox tr spins forever
+        // on a /proc file whose process exits after the open, and that held every root command.
+        assertFalse(command.contains("< /proc/"))
+        assertTrue(command.contains("cat /proc/\$p/cmdline"))
     }
 
     @Test
