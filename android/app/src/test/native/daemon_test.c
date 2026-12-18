@@ -184,8 +184,8 @@ static void a_target_axis_held_at_its_end_is_not_its_rest(void) {
     CHECK(axes[ABS_GAS].rest == 0);
     CHECK(axes[ABS_HAT0Y].rest == 0);
     CHECK(axes[ABS_HAT0X].rest == 0);
-    CHECK(axes[ABS_Y].rest == -1);
-    CHECK(axes[ABS_X].rest == 128);
+    CHECK(axes[ABS_Y].rest == 0);
+    CHECK(axes[ABS_X].rest == 128);  // unsigned: a stick or a trigger, so its value is believed
 
     // A trigger has one rest, its minimum. A value a few percent in is the last one written to the
     // node, and a run that took it for the rest would write it back on every exit.
@@ -194,6 +194,14 @@ static void a_target_axis_held_at_its_end_is_not_its_rest(void) {
     settle_target_rest(axes);
     CHECK(axes[ABS_GAS].rest == 0);
     CHECK(axes[ABS_BRAKE].rest == 0);
+
+    // A signed stick rests at its centre. One read off centre is the last value a run wrote (a pad
+    // pulled out mid-tilt, a run killed with the stick held), and believed it stayed tilted for good.
+    axes[ABS_RX] = (struct axis_range){.present = 1, .minimum = -32767, .maximum = 32767, .rest = 20000};
+    axes[ABS_RY] = (struct axis_range){.present = 1, .minimum = -32768, .maximum = 32767, .rest = -9000};
+    settle_target_rest(axes);
+    CHECK(axes[ABS_RX].rest == 0);
+    CHECK(axes[ABS_RY].rest == 0);
 }
 
 static struct binding trigger_to_button(void) {

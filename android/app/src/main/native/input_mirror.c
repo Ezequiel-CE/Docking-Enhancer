@@ -291,9 +291,10 @@ static void settle_stick_rests(struct axis_range *axes) {
 // afterwards, and neither device's ranges change while it is connected.
 /*
  * The target is the handheld's own pad node, and the kernel keeps the last value written to it: a run
- * that died with a trigger or the d-pad held leaves the node reading "held", and taken as the rest it
- * stayed held through every reset after. An axis at its far end is not at rest: a trigger goes back
- * to its minimum, a stick or hat to its centre. Anything in between (a stick off by a hair) is believed.
+ * that died with a trigger, a stick or the d-pad held leaves the node reading "held", and taken as the
+ * rest it stayed held through every reset after. So what the node reads is believed only where it
+ * cannot tell: a signed axis (stick, hat) rests at its centre, a trigger at its minimum, and an
+ * unsigned axis other than those (a 0..255 stick or trigger) only leaves a value at its far end.
  */
 static void settle_target_rest(struct axis_range *axes) {
     for (int code = 0; code < ABS_CNT; code++) {
@@ -301,11 +302,11 @@ static void settle_target_rest(struct axis_range *axes) {
         if (!a->present) {
             continue;
         }
-        int at_end = a->rest == a->maximum || (a->minimum < 0 && a->rest == a->minimum);
+        int at_end = a->rest == a->maximum || a->rest == a->minimum;
         // A trigger rests at its minimum and nowhere else. Whatever a node holds in between is the
         // last value someone wrote, not a rest: believed, a run would put it back there on exit.
         int trigger = (code == ABS_GAS || code == ABS_BRAKE) && a->minimum >= 0;
-        if (at_end || trigger) {
+        if (at_end || trigger || a->minimum < 0) {
             a->rest = a->minimum < 0 ? (a->minimum + a->maximum) / 2 : a->minimum;
         }
     }
