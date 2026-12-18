@@ -934,7 +934,10 @@ RSTATE=$TMP/rumble.state
 RCFG=$TMP/rumble.json
 RFIFO=$TMP/rumble.ctl
 mkfifo $FFFIFO $RFIFO
-$VPAD --name "E2E Rumble Pad" --vendor 0x2020 --product 0x0113 --ff --ff-log $FFLOG --path-file $TMP/ff.path < $FFFIFO &
+# Product 0x0111, the firmware's own twin id: with no real external pad connected, the firmware takes
+# any other 0x2020 pad for one, deletes its node and republishes it, and every check below would
+# see a daemon whose source vanished at start.
+$VPAD --name "E2E Rumble Pad" --vendor 0x2020 --product 0x0111 --ff --ff-log $FFLOG --path-file $TMP/ff.path < $FFFIFO &
 exec 5> $FFFIFO
 wait_for_file $TMP/ff.path
 FFSRC=$(cat $TMP/ff.path)
