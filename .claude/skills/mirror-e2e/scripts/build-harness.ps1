@@ -73,8 +73,10 @@ Invoke-Adb push $Latency /data/local/tmp/latency.sh
 Invoke-Adb push (Join-Path $OutDir "vhid") /data/local/tmp/vhid
 Invoke-Adb push (Join-Path $OutDir "hidrec") /data/local/tmp/hidrec
 Invoke-Adb push (Join-Path $SkillRoot "scripts/pads.sh") /data/local/tmp/pads.sh
+Invoke-Adb push (Join-Path $SkillRoot "scripts/app.sh") /data/local/tmp/app.sh
+Invoke-Adb push (Join-Path $SkillRoot "scripts/vhid-lib.sh") /data/local/tmp/vhid-lib.sh
 Invoke-Adb shell rm -rf /data/local/tmp/e2e-profiles
 Invoke-Adb push (Join-Path $SkillRoot "profiles") /data/local/tmp/e2e-profiles
-Invoke-Adb shell chmod 755 /data/local/tmp/vgamepad /data/local/tmp/vhid /data/local/tmp/hidrec /data/local/tmp/pads.sh /data/local/tmp/e2e.sh /data/local/tmp/latency.sh
+Invoke-Adb shell chmod 755 /data/local/tmp/vgamepad /data/local/tmp/vhid /data/local/tmp/hidrec /data/local/tmp/pads.sh /data/local/tmp/app.sh /data/local/tmp/e2e.sh /data/local/tmp/latency.sh
 
-Write-Host "Harness ready on device: /data/local/tmp/{vgamepad,vhid,hidrec,pads.sh,e2e.sh,latency.sh,e2e-profiles}"
+Write-Host "Harness ready on device: /data/local/tmp/{vgamepad,vhid,hidrec,pads.sh,app.sh,e2e.sh,latency.sh,e2e-profiles}"

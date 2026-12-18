@@ -91,6 +91,23 @@ or more) a mode switch. The target is `vgamepad --layout odin`, the built-in pad
 **Unplug any real pad sharing a profile's name first** (a real GameSir in PS4 mode, for its profile):
 the suite finds the firmware's twin by name. It parks the app like `e2e.sh`; relaunch it afterwards.
 
+### The app itself: `app.sh`
+
+`pads.sh` drives the daemon by hand; `app.sh` leaves the **app's supervisor** in charge and plugs the
+same virtual pads in and out, as a user would: a pad plugged with the app open, the app opened with
+pads already in (daemon stopped first, as after a reboot), a second pad with no favourite (must not
+take the mirror over), the mirrored pad pulled out (the mirror moves to the one left), a fast
+replug, and a favourite among two pads. Each start must reach `Running` within 30 s, once.
+
+```powershell
+adb shell sh /data/local/tmp/app.sh
+```
+
+**It changes the app's settings** (auto-mirror on, its own favourite). It copies
+`shared_prefs/input_mirror.xml` to `/data/local/tmp/e2e-app-prefs.bak` first and writes it back at the
+end, on failure too; a copy left by a killed run is restored by the next run before anything else.
+Needs dock (or the forced-dock debug build) and no real external pad connected.
+
 ### Adding a controller
 
 1. Plug the real pad in, with the mirror not reading it. Find its node:
