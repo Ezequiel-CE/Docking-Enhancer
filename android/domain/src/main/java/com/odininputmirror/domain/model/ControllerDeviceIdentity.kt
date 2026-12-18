@@ -42,6 +42,11 @@ fun List<ControllerDevice>.selectExternalController(
     // away nothing is mirrored, even with another pad connected — that is the point of having one.
     favoriteId: String? = null,
     manualId: String? = null,
+    // The pad the mirror last started on (path and guid together: a path alone may have been reused
+    // by another device). With no pick it stays the choice while it is connected, so a pad arriving
+    // that happens to sort first does not take the mirror over.
+    currentPath: String? = null,
+    currentGuid: String? = null,
 ): ControllerDevice? {
     val candidates = filter { device ->
         !device.isInternal &&
@@ -52,7 +57,7 @@ fun List<ControllerDevice>.selectExternalController(
         return candidates.firstOrNull { it.isFavorite(favoriteId) } ?: candidates.movedFavorite(favoriteId)
     }
     if (manualGuid.isNullOrBlank()) {
-        return candidates.firstOrNull()
+        return candidates.firstOrNull { it.path == currentPath && it.guid == currentGuid } ?: candidates.firstOrNull()
     }
     if (!manualId.isNullOrBlank()) {
         candidates.firstOrNull { it.isFavorite(manualId) }?.let { return it }

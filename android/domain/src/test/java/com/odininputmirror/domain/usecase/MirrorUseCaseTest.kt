@@ -218,6 +218,54 @@ class MirrorUseCaseTest {
         )
     }
 
+    /**
+     * With no pick, a pad that arrives while another is mirrored must not take the mirror over: it
+     * did whenever it sorted first, and every tick that reordered the list swapped pads again.
+     * Measured on the Odin with two virtual pads (app.sh, scenario B).
+     */
+    @Test
+    fun autoMirrorKeepsTheMirroredPadWhenAnotherArrives() {
+        val mirrored = externalController(path = "/dev/input/event12", guid = "gamesir")
+        val newcomer = externalController(path = "/dev/input/event15", guid = "generic")
+        val local = localController(path = "/dev/input/event2", guid = "odin-internal")
+        val settings = MirrorSettings(
+            source = "/dev/input/event12",
+            sourceGuid = "gamesir",
+            target = "/dev/input/event2",
+            targetGuid = "odin-internal",
+            expectedRunning = true,
+        )
+
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(local, newcomer, mirrored),
+            settings = settings,
+            mirrorRunning = true,
+        )
+
+        assertEquals(AutoMirrorDecision.Running, decision)
+    }
+
+    /** The mirrored pad gone, the one left is taken: keeping the old source is no reason to wait. */
+    @Test
+    fun autoMirrorMovesToThePadLeftWhenTheMirroredOneGoes() {
+        val left = externalController(path = "/dev/input/event15", guid = "generic")
+        val local = localController()
+        val settings = MirrorSettings(source = "/dev/input/event12", sourceGuid = "gamesir", target = local.path, targetGuid = local.guid)
+
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(local, left),
+            settings = settings,
+            mirrorRunning = false,
+        )
+
+        assertEquals(
+            AutoMirrorDecision.Start(mirrorRequest(source = "/dev/input/event15", sourceGuid = "generic")),
+            decision,
+        )
+    }
+
     @Test
     fun autoMirrorStopsWhenDockIsInactive() {
         val decision = ResolveAutoMirrorDecisionUseCase()(

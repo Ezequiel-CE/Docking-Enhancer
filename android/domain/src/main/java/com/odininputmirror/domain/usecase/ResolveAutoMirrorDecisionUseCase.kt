@@ -31,6 +31,8 @@ class ResolveAutoMirrorDecisionUseCase {
             settings.manualExternalName,
             settings.favoriteExternalId,
             settings.manualExternalId,
+            currentPath = settings.source,
+            currentGuid = settings.sourceGuid,
         )
             ?: return if (
                 mirrorRunning &&
