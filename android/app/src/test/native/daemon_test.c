@@ -186,6 +186,14 @@ static void a_target_axis_held_at_its_end_is_not_its_rest(void) {
     CHECK(axes[ABS_HAT0X].rest == 0);
     CHECK(axes[ABS_Y].rest == -1);
     CHECK(axes[ABS_X].rest == 128);
+
+    // A trigger has one rest, its minimum. A value a few percent in is the last one written to the
+    // node, and a run that took it for the rest would write it back on every exit.
+    axes[ABS_GAS] = (struct axis_range){.present = 1, .minimum = 0, .maximum = 32767, .rest = 899};
+    axes[ABS_BRAKE] = (struct axis_range){.present = 1, .minimum = 0, .maximum = 32767, .rest = 642};
+    settle_target_rest(axes);
+    CHECK(axes[ABS_GAS].rest == 0);
+    CHECK(axes[ABS_BRAKE].rest == 0);
 }
 
 static struct binding trigger_to_button(void) {

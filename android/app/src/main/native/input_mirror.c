@@ -302,7 +302,10 @@ static void settle_target_rest(struct axis_range *axes) {
             continue;
         }
         int at_end = a->rest == a->maximum || (a->minimum < 0 && a->rest == a->minimum);
-        if (at_end) {
+        // A trigger rests at its minimum and nowhere else. Whatever a node holds in between is the
+        // last value someone wrote, not a rest: believed, a run would put it back there on exit.
+        int trigger = (code == ABS_GAS || code == ABS_BRAKE) && a->minimum >= 0;
+        if (at_end || trigger) {
             a->rest = a->minimum < 0 ? (a->minimum + a->maximum) / 2 : a->minimum;
         }
     }
