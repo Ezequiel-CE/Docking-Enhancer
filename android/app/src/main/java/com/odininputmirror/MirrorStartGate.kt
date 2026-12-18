@@ -22,6 +22,12 @@ package com.odininputmirror
  * cheaper to reach, so something has to bound the total — a pad that drops and returns every few
  * seconds, a dock that flickers, a daemon that dies for a reason no retry fixes. [reset] does not
  * clear it: it is the one limit that holds whatever the cause.
+ *
+ * Replacing a mirror that is still RUNNING has a tighter cap of its own, [maxSwapsPerWindow] in
+ * [swapWindowMs]: a working mirror swapped for another every throttle window (two pads that both
+ * match the pick, a list whose order follows the pad being mirrored) stays under the breaker, and
+ * every swap restarts the pad and buzzes it. A swap the user asked for clears it ([reset]); a
+ * mirror that died is started whatever it says.
  */
 internal class MirrorStartGate(
     private val restartThrottleMs: Long,
@@ -29,7 +35,10 @@ internal class MirrorStartGate(
     private val maxQuickRetries: Int,
     private val maxLaunchesPerWindow: Int = 8,
     private val launchWindowMs: Long = 60_000L,
+    private val maxSwapsPerWindow: Int = 3,
+    private val swapWindowMs: Long = 300_000L,
 ) {
+    private val recentSwaps = ArrayDeque<Long>()
     private var nextRestartAllowedAt = 0L
     private var nextDeliveryRetryAllowedAt = 0L
     private var lastLaunchAt: Long? = null
@@ -45,6 +54,12 @@ internal class MirrorStartGate(
         if (recentLaunches.size >= maxLaunchesPerWindow) {
             return false
         }
+        while (recentSwaps.isNotEmpty() && recentSwaps.first() <= now - swapWindowMs) {
+            recentSwaps.removeFirst()
+        }
+        if (mirrorRunning && recentSwaps.size >= maxSwapsPerWindow) {
+            return false
+        }
         if (now >= nextRestartAllowedAt) {
             return true
         }
@@ -53,8 +68,14 @@ internal class MirrorStartGate(
         return !mirrorRunning && lastLaunchAt != null && quickRetriesUsed < maxQuickRetries
     }
 
-    /** Record a launch made at [now]. [delivered] is whether PServer took the command. */
-    fun onLaunch(now: Long, delivered: Boolean) {
+    /**
+     * Record a launch made at [now]. [delivered] is whether PServer took the command;
+     * [replacedRunning], whether it stopped a mirror that was still running to make room.
+     */
+    fun onLaunch(now: Long, delivered: Boolean, replacedRunning: Boolean = false) {
+        if (replacedRunning) {
+            recentSwaps.addLast(now)
+        }
         if (now < nextRestartAllowedAt) {
             quickRetriesUsed++
         }
@@ -80,6 +101,7 @@ internal class MirrorStartGate(
      */
     fun reset() {
         quickRetriesUsed = 0
+        recentSwaps.clear()
         lastLaunchAt = null
         nextRestartAllowedAt = 0L
     }

@@ -353,12 +353,13 @@ class InputMirrorSupervisorService : Service() {
                     is AutoMirrorDecision.Restart -> {
                         val request = decision.request.copy(mapping = mappingFor(devices, decision.request.source))
                         updateSupervisorState(SupervisorState.Restarting)
+                        AppLog.i(TAG, "Restart because: ${restartReason(settings, request)}")
                         runCatching { graph.stopMirror() }
                         val delivered = startMirror(request)
                         if (delivered) {
                             updateSupervisorState(SupervisorState.Active)
                         }
-                        startGate.onLaunch(now, delivered)
+                        startGate.onLaunch(now, delivered, replacedRunning = true)
                         announcer.onLaunch(delivered)
                         sleepMs = if (delivered) (POST_LAUNCH_CHECK_MS - awaitDaemonAnswer()).coerceAtLeast(100L) else SUPERVISOR_INTERVAL_MS
                     }

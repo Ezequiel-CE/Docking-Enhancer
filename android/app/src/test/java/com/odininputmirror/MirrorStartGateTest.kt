@@ -12,6 +12,35 @@ class MirrorStartGateTest {
         maxQuickRetries = 2,
     )
 
+    // Two pads both matching the pick swapped the mirror every throttle window (11 s apart, each
+    // start buzzing the pad), under the overall breaker's 8 a minute. Replacing a RUNNING mirror is
+    // bounded on its own: a few swaps, then the running one stays.
+    @Test
+    fun `a running mirror is swapped only a few times in a row`() {
+        val gate = gate()
+        var now = 0L
+        repeat(3) {
+            assertTrue(gate.isLaunchAllowed(now, mirrorRunning = true))
+            gate.onLaunch(now, delivered = true, replacedRunning = true)
+            now += THROTTLE_MS
+        }
+
+        assertFalse(gate.isLaunchAllowed(now, mirrorRunning = true))
+        // A dead mirror is still started: the cap is on churn, not on recovery.
+        assertTrue(gate.isLaunchAllowed(now, mirrorRunning = false))
+        assertTrue(gate.isLaunchAllowed(now + 300_000L, mirrorRunning = true))
+    }
+
+    @Test
+    fun `a user's own pick swaps the mirror whatever came before`() {
+        val gate = gate()
+        repeat(3) { gate.onLaunch(it * THROTTLE_MS, delivered = true, replacedRunning = true) }
+
+        gate.reset()
+
+        assertTrue(gate.isLaunchAllowed(3 * THROTTLE_MS, mirrorRunning = true))
+    }
+
     @Test
     fun `the first launch is allowed at once`() {
         assertTrue(gate().isLaunchAllowed(now = 0L, mirrorRunning = false))
