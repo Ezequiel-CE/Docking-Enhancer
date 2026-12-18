@@ -1202,15 +1202,6 @@ static void test_sdl_map_face_buttons_match_the_odin(void) {
 // SDL cannot sleep until a pad reports: it is pumped on a timer. Every 1 ms while the pad is in use,
 // so input is as quick as before; after a second without input, every 8 ms, so an idle pad no longer
 // wakes the handheld a thousand times a second.
-// A GameSir in Switch mode reports ZL, ZR and the d-pad held in the burst it sends while SDL opens it,
-// and sends nothing more until each control changes: forwarded, Android sees L2 and R2 held until the
-// first press of each. What arrives in the first half second after the open is not forwarded.
-static void test_sdl_open_burst_is_not_forwarded(void) {
-    CHECK(sdl_map_settling(0) == 1);
-    CHECK(sdl_map_settling(499) == 1);
-    CHECK(sdl_map_settling(500) == 0);
-}
-
 static void test_sdl_pump_interval_backs_off_when_idle(void) {
     CHECK(sdl_pump_interval_ms(0) == 1);
     CHECK(sdl_pump_interval_ms(999) == 1);
@@ -2102,7 +2093,6 @@ int main(void) {
         {"sdl map trigger range", test_sdl_map_trigger_range},
         {"sdl map face buttons match the odin", test_sdl_map_face_buttons_match_the_odin},
         {"sdl pump interval backs off when idle", test_sdl_pump_interval_backs_off_when_idle},
-        {"sdl open burst is not forwarded", test_sdl_open_burst_is_not_forwarded},
         {"sdl map drops touchpad", test_sdl_map_drops_touchpad},
         {"sdl map gamesir ps4 swaps select and capture", test_sdl_map_gamesir_ps4_swaps_select_and_capture},
         {"sdl map display name", test_sdl_map_display_name},

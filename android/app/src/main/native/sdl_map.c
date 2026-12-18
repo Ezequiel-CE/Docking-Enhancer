@@ -121,10 +121,6 @@ void sdl_map_set_quirks(struct sdl_map_state *st, int quirks) {
     st->quirks = quirks;
 }
 
-int sdl_map_settling(long long since_open_ms) {
-    return since_open_ms < 500;
-}
-
 int sdl_pump_interval_ms(long long since_input_ms) {
     // 1 ms in use: as quick as SDL's own wait was. 8 ms idle: an eighth of the wake-ups, and the first
     // press after a pause waits at most 8 ms more.
