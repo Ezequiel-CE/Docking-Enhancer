@@ -1,0 +1,42 @@
+# GameSir in PS4 mode over USB (054c:09cc), recorded with hidrec on 2026-12-18. The kernel binds
+# hid-sony to it and SDL drives it through its PS4 HIDAPI driver, asking for the F: replies below.
+# Its rest report already holds the L2/R2 digital bits (byte 6 = 0c) with the analog triggers
+# a few counts in: the pad does that, so the profile keeps it. The pad's and host's addresses in
+# features 12 and 81 are replaced with a made-up one.
+#
+# Codes are Android's reading of the built-in pad: the top face button (triangle) is 0x134 and the
+# left one (square) 0x133, as xpad sends Y and X. Its Select is the touchpad click (byte 7, 0x02): the
+# daemon's GameSir quirk, keyed on this pad's name CRC, makes it BTN_SELECT and Share the Capture key.
+N: Performance Designed Products Controller
+I: 3 054c 09cc
+R: 467 05 01 09 05 a1 01 85 01 09 30 09 31 09 32 09 35 15 00 26 ff 00 75 08 95 04 81 02 09 39 15 00 25 07 35 00 46 3b 01 65 14 75 04 95 01 81 42 65 00 05 09 19 01 29 0e 15 00 25 01 75 01 95 0e 81 02 06 00 ff 09 20 75 06 95 01 15 00 25 7f 81 02 05 01 09 33 09 34 15 00 26 ff 00 75 08 95 02 81 02 06 00 ff 09 21 95 36 81 02 85 05 09 22 95 1f 91 02 85 04 09 23 95 24 b1 02 85 02 09 24 95 24 b1 02 85 08 09 25 95 03 b1 02 85 10 09 26 95 04 b1 02 85 11 09 27 95 02 b1 02 85 12 06 02 ff 09 21 95 0f b1 02 85 13 09 22 95 16 b1 02 85 14 06 05 ff 09 20 95 10 b1 02 85 15 09 21 95 2c b1 02 06 80 ff 85 80 09 20 95 06 b1 02 85 81 09 21 95 06 b1 02 85 82 09 22 95 05 b1 02 85 83 09 23 95 01 b1 02 85 84 09 24 95 04 b1 02 85 85 09 25 95 06 b1 02 85 86 09 26 95 06 b1 02 85 87 09 27 95 23 b1 02 85 88 09 28 95 22 b1 02 85 89 09 29 95 02 b1 02 85 90 09 30 95 05 b1 02 85 91 09 31 95 03 b1 02 85 92 09 32 95 03 b1 02 85 93 09 33 95 0c b1 02 85 a0 09 40 95 06 b1 02 85 a1 09 41 95 01 b1 02 85 a2 09 42 95 01 b1 02 85 a3 09 43 95 30 b1 02 85 a4 09 44 95 0d b1 02 85 a5 09 45 95 15 b1 02 85 a6 09 46 95 15 b1 02 85 f0 09 47 95 3f b1 02 85 f1 09 48 95 3f b1 02 85 f2 09 49 95 0f b1 02 85 a7 09 4a 95 01 b1 02 85 a8 09 4b 95 01 b1 02 85 a9 09 4c 95 08 b1 02 85 aa 09 4e 95 01 b1 02 85 ab 09 4f 95 39 b1 02 85 ac 09 50 95 39 b1 02 85 ad 09 51 95 0b b1 02 85 ae 09 52 95 01 b1 02 85 af 09 53 95 02 b1 02 85 b0 09 54 95 3f b1 02 c0
+F: 02 37 02 fd ff 08 00 f5 ff 97 22 6e dd ee 22 24 dd 74 24 61 db 1c 02 1c 02 0f 1f f1 e0 b7 20 49 df 73 20 8e df 01 00
+F: 12 16 12 55 44 33 22 11 00 08 25 00 00 00 00 00 00 00
+F: 81 7 81 55 44 33 22 11 00
+F: a3 49 a3 4a 75 6c 20 31 31 20 32 30 31 36 00 00 00 00 00 31 31 3a 30 38 3a 32 32 00 00 00 00 00 00 00 00 00 01 04 74 01 00 00 00 07 80 00 05 00 80 03 00
+F: f1 64 f1 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 ff fc fd 12 01 00 00 00 00 98 39 00 00 6c 32 cc 1c cc 1c 98 39 98 39 98 39 98 39 00 00 98 39 98 39 98 39 98 39 98 39 98 39 00 00 00 00
+F: f2 16 f2 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+T: scan GameSir (PS4)
+T: driver sdl
+T: rest 01 80 80 80 80 0f 0c 00 06 09 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 80 00 00 00 80 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+T: set cruz 5 ff 20 130 =1
+T: set circulo 5 ff 40 131 =1
+T: set triangulo 5 ff 80 134 =1
+T: set cuadrado 5 ff 10 133 =1
+T: set L1 6 ff 01 136 =1
+T: set R1 6 ff 02 137 =1
+T: set select 7 ff 02 13a =1
+T: set home 7 ff 01 13c =1
+T: set options 6 ff 20 13b =1
+T: set L3 6 ff 40 13d =1
+T: set R3 6 ff 80 13e =1
+T: set cruceta-arriba 5 f0 00 11 <0
+T: set cruceta-derecha 5 f0 02 10 >0
+T: set cruceta-abajo 5 f0 04 11 >0
+T: set cruceta-izquierda 5 f0 06 10 <0
+T: set L2 8 00 ff 0a >20000
+T: set R2 9 00 ff 09 >20000
+T: set stick-izq-derecha 1 00 ff 00 >20000
+T: set stick-izq-arriba 2 00 00 01 <-20000
+T: set stick-der-derecha 3 00 ff 02 >20000
+T: set stick-der-abajo 4 00 ff 05 >20000

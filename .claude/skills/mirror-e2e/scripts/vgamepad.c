@@ -10,7 +10,7 @@
  *
  * Usage:
  *   vgamepad --path-file PATH [--name NAME] [--vendor HEX] [--product HEX] [--plain]
- *            [--abs-range MIN:MAX] [--layout kernel|hid] [--ff --ff-log PATH]
+ *            [--abs-range MIN:MAX] [--layout kernel|hid|odin] [--ff --ff-log PATH]
  *
  * Creates the device, writes its /dev/input/eventN path to --path-file (so a test can wait for the
  * file rather than guess a delay), then executes one command per line of stdin:
@@ -29,7 +29,8 @@
  * --layout picks the axis set. `kernel` (default) is the kernel's gamepad convention: right stick on
  * RX/RY, triggers on Z/RZ, as xpad and hid-playstation report. `hid` is the plain-HID one the Odin's
  * built-in pad uses: right stick on Z/RZ, triggers on BRAKE/GAS. A target in one and a source in the
- * other is how the suite proves the daemon bridges them.
+ * other is how the suite proves the daemon bridges them. `odin` is the built-in pad exactly, ranges
+ * included (sticks -32767..32767, triggers 0..32767, a -1..1 d-pad hat; --abs-range is ignored).
  *
  * --ff declares FF_RUMBLE (16 effect slots) and answers the uinput force-feedback protocol, appending
  * one line per request to --ff-log: `upload <id> <strong> <weak> <length_ms>`, `play <id> <value>`,
@@ -65,6 +66,8 @@ static const int KEYS[] = {
 
 static const int KERNEL_AXES[] = { ABS_X, ABS_Y, ABS_Z, ABS_RX, ABS_RY, ABS_RZ };
 static const int HID_AXES[] = { ABS_X, ABS_Y, ABS_Z, ABS_RZ, ABS_GAS, ABS_BRAKE };
+// The handheld's own pad, ranges included: sticks -32767..32767, triggers 0..32767, a d-pad hat.
+static const int ODIN_AXES[] = { ABS_X, ABS_Y, ABS_Z, ABS_RZ, ABS_GAS, ABS_BRAKE, ABS_HAT0X, ABS_HAT0Y };
 
 static int emit(int fd, unsigned short type, unsigned short code, int value) {
     struct input_event ev;
@@ -112,11 +115,15 @@ static int resolve_event_path(int fd, char *out, size_t out_len) {
 
 static int ff_enabled = 0;
 
+// Where an axis starts: the middle of a signed range, the bottom of an unsigned one.
+static int trigger_or_centre(int min, int max) { return min < 0 ? min + (max - min) / 2 : min; }
+
 static int create_device(const char *name, int vendor, int product, int plain, int abs_min, int abs_max,
                          int hid_layout) {
-    const int *AXES = hid_layout ? HID_AXES : KERNEL_AXES;
-    const size_t axis_count = hid_layout ? sizeof(HID_AXES) / sizeof(HID_AXES[0])
-                                         : sizeof(KERNEL_AXES) / sizeof(KERNEL_AXES[0]);
+    const int *AXES = hid_layout == 2 ? ODIN_AXES : hid_layout ? HID_AXES : KERNEL_AXES;
+    const size_t axis_count = hid_layout == 2 ? sizeof(ODIN_AXES) / sizeof(ODIN_AXES[0])
+                              : hid_layout    ? sizeof(HID_AXES) / sizeof(HID_AXES[0])
+                                              : sizeof(KERNEL_AXES) / sizeof(KERNEL_AXES[0]);
     int fd = open("/dev/uinput", O_RDWR | O_NONBLOCK);
     if (fd < 0) {
         perror("vgamepad: open /dev/uinput");
@@ -168,7 +175,14 @@ static int create_device(const char *name, int vendor, int product, int plain, i
             abs.code = (unsigned short)AXES[i];
             abs.absinfo.minimum = abs_min;
             abs.absinfo.maximum = abs_max;
-            abs.absinfo.value = abs_min + (abs_max - abs_min) / 2;
+            if (hid_layout == 2) {
+                int hat = AXES[i] == ABS_HAT0X || AXES[i] == ABS_HAT0Y;
+                int trigger = AXES[i] == ABS_GAS || AXES[i] == ABS_BRAKE;
+                abs.absinfo.minimum = hat ? -1 : trigger ? 0 : -32767;
+                abs.absinfo.maximum = hat ? 1 : 32767;
+            }
+            abs.absinfo.value = hid_layout == 2 ? trigger_or_centre(abs.absinfo.minimum, abs.absinfo.maximum)
+                                                : abs_min + (abs_max - abs_min) / 2;
             if (ioctl(fd, UI_ABS_SETUP, &abs) < 0) {
                 perror("vgamepad: UI_ABS_SETUP");
                 close(fd);
@@ -394,8 +408,10 @@ int main(int argc, char **argv) {
             const char *layout = argv[++i];
             if (strcmp(layout, "hid") == 0) {
                 hid_layout = 1;
+            } else if (strcmp(layout, "odin") == 0) {
+                hid_layout = 2;
             } else if (strcmp(layout, "kernel") != 0) {
-                fprintf(stderr, "vgamepad: bad --layout %s (want kernel or hid)\n", layout);
+                fprintf(stderr, "vgamepad: bad --layout %s (want kernel, hid or odin)\n", layout);
                 return 1;
             }
         } else if (strcmp(argv[i], "--abs-range") == 0 && i + 1 < argc) {

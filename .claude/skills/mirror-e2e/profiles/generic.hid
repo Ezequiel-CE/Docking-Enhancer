@@ -1,0 +1,18 @@
+# A plain HID gamepad, the shape of a cheap pad or an 8BitDo in D-input mode: no SDL HIDAPI driver
+# takes it, so the kernel's hid-generic serves it and the mirror reads its event node.
+# Report: buttons 1-16 (2 bytes), hat (low nibble; 8 = centred), X Y Z Rz (0..255, 128 centred).
+N: E2E Generic Pad
+I: 3 1209 e2e1
+R: 73 05 01 09 05 a1 01 05 09 19 01 29 10 15 00 25 01 75 01 95 10 81 02 05 01 09 39 15 00 25 07 35 00 46 3b 01 65 14 75 04 95 01 81 42 75 04 95 01 81 03 65 00 05 01 09 30 09 31 09 32 09 35 15 00 26 ff 00 75 08 95 04 81 02 c0
+T: scan none
+T: driver kernel
+T: rest 00 00 08 80 80 80 80
+T: set boton1 0 ff 01 130 =1
+T: set boton2 0 ff 02 131 =1
+T: set boton4 0 ff 08 133 =1
+T: set start 1 ff 08 13b =1
+T: set cruz-arriba 2 f0 00 11 <0
+T: set cruz-derecha 2 f0 02 10 >0
+T: set stick-izq-derecha 3 00 ff 00 >20000
+T: set stick-izq-arriba 4 00 00 01 <-20000
+T: set stick-der-derecha 5 00 ff 02 >20000

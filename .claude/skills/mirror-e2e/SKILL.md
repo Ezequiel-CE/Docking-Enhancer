@@ -69,6 +69,44 @@ path.
 | T21 SDL fallback | A pad SDL has no driver for (no hidraw, no USB interface) not starting, or starting late: `auto` and `sdl` must both fall back to the kernel path within the 3 s bound and forward as before. |
 | T22 scan | `--scan` failing, or listing an evdev node or a firmware pad: the app builds its controller list from it. |
 
+## Real controllers, simulated: `pads.sh`
+
+`vgamepad` makes uinput devices, which SDL never sees. `pads.sh` plugs in **whole HID devices** through
+`/dev/uhid` instead (`vhid`): each has a hidraw node, the kernel binds its real driver (hid-sony for a
+054c:09cc), the firmware twins it, and SDL opens it — the same path a pad on a USB cable takes. The
+pads come from `profiles/*.hid`, recordings of real controllers in hid-recorder's line format plus the
+feature replies their drivers ask for, and `T:` lines saying what each control must do.
+
+```powershell
+.\.claude\skills\mirror-e2e\scriptsuild-harness.ps1
+adb shell sh /data/local/tmp/pads.sh            # every profile
+adb shell sh /data/local/tmp/pads.sh generic    # one
+```
+
+For every profile: the scan name, the driver the mirror reads it with, the twin hidden while mirroring
+and back after, the target at rest when the mirror starts, every control landing on the right target
+code, a held control released on stop, a clean stop on unplug, a fast replug, and (with two profiles
+or more) a mode switch. The target is `vgamepad --layout odin`, the built-in pad's layout and ranges.
+
+**Unplug any real pad sharing a profile's name first** (a real GameSir in PS4 mode, for its profile):
+the suite finds the firmware's twin by name. It parks the app like `e2e.sh`; relaunch it afterwards.
+
+### Adding a controller
+
+1. Plug the real pad in, with the mirror not reading it. Find its node:
+   `adb shell "for h in /sys/class/hidraw/*; do echo \$h; grep HID_NAME \$h/device/uevent; done"`
+2. Record it at rest: `adb shell su -c '/data/local/tmp/hidrec /dev/hidrawN 3' > pad.hid`.
+3. Keep the `N:`, `I:`, `R:` and `F:` lines; replace any MAC or serial in the `F:` replies with a
+   made-up one. Take the first `E:` report as `T: rest`.
+4. Add `T: scan`, `T: driver` and one `T: set` per control (see the header of `pads.sh`; the
+   profiles show the codes Android expects).
+
+Xbox pads over USB are not HID and cannot be simulated this way: the Odin kernel has no dummy_hcd,
+raw-gadget or USB/IP. They need a USB gadget on separate hardware.
+
+`hidrec`'s descriptor parser has a host test: in WSL,
+`cc -I scripts tests/hidrec_parse_test.c scripts/hidrec_parse.c -o /tmp/t && /tmp/t`.
+
 ## Measuring what the mirror costs
 
 ```
