@@ -1254,6 +1254,9 @@ static void test_sdl_map_display_name(void) {
     sdl_map_display_name("0300d71f7e0500000920000079016803", 0x057e, "switchpro", "Nintendo Switch Pro Controller", name,
                          sizeof(name));
     CHECK(strcmp(name, "GameSir (Switch)") == 0);
+    // In Xbox mode it is a bare "Controller" under GameSir's own vendor id, 0x3537.
+    sdl_map_display_name("03000069373500009310000079016800", 0x3537, "xbox360", "Controller", name, sizeof(name));
+    CHECK(strcmp(name, "GameSir (Xbox)") == 0);
     CHECK(sdl_map_quirks_for_guid("0300d71f7e0500000920000079016803") == 0);
     sdl_map_display_name("0300d71f7e0500000920000010020000", 0x057e, "switchpro", "Nintendo Switch Pro Controller", name,
                          sizeof(name));

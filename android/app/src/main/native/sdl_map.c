@@ -58,6 +58,8 @@ static const struct {
     // GameSir in Switch mode: named "Pro Controller" like a real one, so only its device version,
     // 0x0179 as in PS4 mode, sets it apart.
     {NULL, "7e05", "0920", "7901", 0, "GameSir"},
+    // GameSir under its own vendor id (Xbox mode): a bare "Controller" by name, whatever the model.
+    {NULL, "3735", NULL, NULL, 0, "GameSir"},
 };
 
 static int known_pad(const char *guid) {
@@ -66,7 +68,8 @@ static int known_pad(const char *guid) {
     }
     for (size_t i = 0; i < sizeof(known_pads) / sizeof(known_pads[0]); i++) {
         if ((known_pads[i].crc == NULL || strncmp(guid + 4, known_pads[i].crc, 4) == 0) &&
-            strncmp(guid + 8, known_pads[i].vendor, 4) == 0 && strncmp(guid + 16, known_pads[i].product, 4) == 0 &&
+            strncmp(guid + 8, known_pads[i].vendor, 4) == 0 &&
+            (known_pads[i].product == NULL || strncmp(guid + 16, known_pads[i].product, 4) == 0) &&
             (known_pads[i].version == NULL || strncmp(guid + 24, known_pads[i].version, 4) == 0)) {
             return (int)i;
         }
