@@ -209,6 +209,10 @@ internal class AndroidInputDeviceRepository(
                 val vendor = pad.vendorProduct.substringBefore(':').toIntOrNull(16) ?: return@filter false
                 vendor != FIRMWARE_PAD_VENDOR && !handheld.isFirmwareVendor(vendor) && !pad.source.contains("/dev/input/")
             }
+            // One order whichever pad the mirror holds (the scan lists that one last): with no
+            // favourite the mirror takes the first pad, and an order that followed the held pad
+            // switched it between two pads on every tick. USB topology first, then the slot.
+            .sortedWith(compareBy({ it.syspath }, { it.source }))
     }
 
     /**

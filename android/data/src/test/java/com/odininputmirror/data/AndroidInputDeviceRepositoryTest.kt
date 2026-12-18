@@ -1339,6 +1339,26 @@ class AndroidInputDeviceRepositoryTest {
     }
 
     @Test
+    fun sdlPadsKeepOneOrderWhicheverTheMirrorHolds() {
+        // The scan skips the pad the mirror holds, and its line is carried over at the end. With no
+        // favourite the mirror takes the first pad, so an order that followed the held pad sent the
+        // mirror back and forth between two pads forever, buzzing each one on every start.
+        val gameSir = sdlLine(
+            "sdl:/dev/hidraw1#0", "057e:2009", "0300d71f7e0500000920000079016803", "", "switchpro",
+            "/sys$hub/1-1.2.2/1-1.2.2:1.0/0003:057E:2009.001A", "GameSir (Switch)",
+        )
+        val eightBitDo = sdlLine(
+            "sdl:1-1.2.1:1.0#0", "2dc8:310a", "03006594c82d00000a31000014016800", "E4AA8FA3BA", "xboxone",
+            "/sys$hub/1-1.2.1", "8BitDo Ultimate 2C Wireless (Xbox)",
+        )
+
+        val holdingGameSir = repository.sdlPadsFrom(eightBitDo + "\n" + gameSir, null, emptyList())
+        val holding8BitDo = repository.sdlPadsFrom(gameSir + "\n" + eightBitDo, null, emptyList())
+
+        assertEquals(holdingGameSir.map { it.source }, holding8BitDo.map { it.source })
+    }
+
+    @Test
     fun hidPadWithoutASerialIsKnownByItsUsbPort() {
         // A Switch-mode pad reports no USB serial. Its hidraw number changes with every replug, so
         // the id is the USB port the hidraw node sits under, as the kernel list saved it ("usb/").
