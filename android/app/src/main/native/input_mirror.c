@@ -289,6 +289,25 @@ static void settle_stick_rests(struct axis_range *axes) {
 // Record every absolute axis a device declares, with its travel, so a remapped axis can be rescaled
 // between the two controllers. Asked once per device at startup: the source is grabbed straight
 // afterwards, and neither device's ranges change while it is connected.
+/*
+ * The target is the handheld's own pad node, and the kernel keeps the last value written to it: a run
+ * that died with a trigger or the d-pad held leaves the node reading "held", and taken as the rest it
+ * stayed held through every reset after. An axis at its far end is not at rest: a trigger goes back
+ * to its minimum, a stick or hat to its centre. Anything in between (a stick off by a hair) is believed.
+ */
+static void settle_target_rest(struct axis_range *axes) {
+    for (int code = 0; code < ABS_CNT; code++) {
+        struct axis_range *a = &axes[code];
+        if (!a->present) {
+            continue;
+        }
+        int at_end = a->rest == a->maximum || (a->minimum < 0 && a->rest == a->minimum);
+        if (at_end) {
+            a->rest = a->minimum < 0 ? (a->minimum + a->maximum) / 2 : a->minimum;
+        }
+    }
+}
+
 static void query_axis_ranges(int fd, struct axis_range *out) {
     unsigned long bits[(ABS_CNT + 8 * sizeof(unsigned long) - 1) / (8 * sizeof(unsigned long))];
     memset(bits, 0, sizeof(bits));
@@ -557,6 +576,30 @@ static void release_target_holds(struct mirror_state *s) {
     for (int code = 0; code < ABS_CNT; code++) {
         const struct axis_range *axis = &s->target_axes[code];
         if (axis->present && s->abs_last[code] != axis->rest) {
+            emit_event(s->target_fd, EV_ABS, (unsigned short)code, axis->rest);
+            s->abs_last[code] = axis->rest;
+        }
+    }
+    emit_event(s->target_fd, EV_SYN, SYN_REPORT, 0);
+}
+
+// Every target axis written back to its rest, and every key the node reports down released. The
+// target is the handheld's own pad node and the kernel keeps the last value written to it: a run
+// that died with a trigger held, or a pad pulled out mid-press, leaves it held, and the next run
+// (which assumes rest) would leave Android seeing L2/R2 down until the first press of each.
+static void reset_target(struct mirror_state *s) {
+    unsigned char keys[KEY_CNT / 8 + 1];
+    memset(keys, 0, sizeof(keys));
+    if (ioctl(s->target_fd, EVIOCGKEY(sizeof(keys)), keys) >= 0) {
+        for (int code = 0; code < KEY_CNT; code++) {
+            if (keys[code / 8] & (1 << (code % 8))) {
+                emit_event(s->target_fd, EV_KEY, (unsigned short)code, 0);
+            }
+        }
+    }
+    for (int code = 0; code < ABS_CNT; code++) {
+        const struct axis_range *axis = &s->target_axes[code];
+        if (axis->present) {
             emit_event(s->target_fd, EV_ABS, (unsigned short)code, axis->rest);
             s->abs_last[code] = axis->rest;
         }
@@ -1619,12 +1662,14 @@ int main(int argc, char **argv) {
         query_axis_ranges(s.source_fd, s.source_axes);
     }
     query_axis_ranges(s.target_fd, s.target_axes);
+    settle_target_rest(s.target_axes);
     for (int code = 0; code < ABS_CNT; code++) {
         // The capture step measures deflection from the SOURCE's rest; the target side starts out
         // believing its own rest, which is what release_target_holds puts it back to.
         s.abs_neutral[code] = s.source_axes[code].rest;
         s.abs_last[code] = s.target_axes[code].rest;
     }
+    reset_target(&s);
 
     // A config file, when present, is the authority; the command-line flags are only what to start
     // from if it is missing or unreadable. Reading it here also means a daemon restarted for an
@@ -1862,6 +1907,8 @@ int main(int argc, char **argv) {
         }
     }
 
+    // Nothing the mirror held stays held on the handheld's pad once it is gone.
+    release_target_holds(&s);
     // Then the pad's outputs, the USB claim, and the vibration setting, in that order.
     shutdown_outputs(&s);
 

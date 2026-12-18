@@ -145,6 +145,49 @@ static void mouse_entry_releases_axes_to_the_targets_rest(void) {
     CHECK(s.abs_last[ABS_Z] == 0);
 }
 
+// The target is the handheld's own pad node, and the kernel keeps whatever value was last written
+// to it: a mirror that died with a trigger held, or a pad pulled out mid-press, leaves it there. A
+// new run writes every axis back to rest, even ones it believes are there already, or Android sees
+// L2/R2 held until the first press of each.
+static void a_start_puts_the_target_at_rest(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    s.target_axes[ABS_GAS] = (struct axis_range){.present = 1, .minimum = 0, .maximum = 32767, .rest = 0};
+    s.target_axes[ABS_HAT0Y] = (struct axis_range){.present = 1, .minimum = -1, .maximum = 1, .rest = 0};
+    s.abs_last[ABS_GAS] = 0;
+    s.abs_last[ABS_HAT0Y] = 0;
+
+    reset_target(&s);
+
+    struct input_event out[8];
+    int n = read_target(out, 8);
+    CHECK(n == 3);
+    CHECK(out[0].type == EV_ABS && out[0].code == ABS_GAS && out[0].value == 0);
+    CHECK(out[1].type == EV_ABS && out[1].code == ABS_HAT0Y && out[1].value == 0);
+    CHECK(out[2].type == EV_SYN);
+}
+
+// The target's rest is read from the node, and a node left with a trigger or the d-pad held reads
+// "held": taken as rest, it stayed held through every reset. An axis sitting at its far end is not at
+// rest; anything in between (a stick off by a hair) is believed.
+static void a_target_axis_held_at_its_end_is_not_its_rest(void) {
+    struct axis_range axes[ABS_CNT];
+    memset(axes, 0, sizeof(axes));
+    axes[ABS_GAS] = (struct axis_range){.present = 1, .minimum = 0, .maximum = 32767, .rest = 32767};
+    axes[ABS_HAT0Y] = (struct axis_range){.present = 1, .minimum = -1, .maximum = 1, .rest = 1};
+    axes[ABS_HAT0X] = (struct axis_range){.present = 1, .minimum = -1, .maximum = 1, .rest = -1};
+    axes[ABS_Y] = (struct axis_range){.present = 1, .minimum = -32767, .maximum = 32767, .rest = -1};
+    axes[ABS_X] = (struct axis_range){.present = 1, .minimum = 0, .maximum = 255, .rest = 128};
+
+    settle_target_rest(axes);
+
+    CHECK(axes[ABS_GAS].rest == 0);
+    CHECK(axes[ABS_HAT0Y].rest == 0);
+    CHECK(axes[ABS_HAT0X].rest == 0);
+    CHECK(axes[ABS_Y].rest == -1);
+    CHECK(axes[ABS_X].rest == 128);
+}
+
 static struct binding trigger_to_button(void) {
     return (struct binding){.source_kind = BIND_HALF, .source_code = ABS_Z, .source_dir = 1,
                             .target_kind = BIND_KEY, .target_code = BTN_TR, .target_dir = 0};
@@ -1159,6 +1202,15 @@ static void test_sdl_map_face_buttons_match_the_odin(void) {
 // SDL cannot sleep until a pad reports: it is pumped on a timer. Every 1 ms while the pad is in use,
 // so input is as quick as before; after a second without input, every 8 ms, so an idle pad no longer
 // wakes the handheld a thousand times a second.
+// A GameSir in Switch mode reports ZL, ZR and the d-pad held in the burst it sends while SDL opens it,
+// and sends nothing more until each control changes: forwarded, Android sees L2 and R2 held until the
+// first press of each. What arrives in the first half second after the open is not forwarded.
+static void test_sdl_open_burst_is_not_forwarded(void) {
+    CHECK(sdl_map_settling(0) == 1);
+    CHECK(sdl_map_settling(499) == 1);
+    CHECK(sdl_map_settling(500) == 0);
+}
+
 static void test_sdl_pump_interval_backs_off_when_idle(void) {
     CHECK(sdl_pump_interval_ms(0) == 1);
     CHECK(sdl_pump_interval_ms(999) == 1);
@@ -2005,6 +2057,8 @@ int main(void) {
         {"kill combo never fires without an armed hold", kill_combo_never_fires_without_an_armed_hold},
         {"a capture does not leave combo keys held", a_capture_does_not_leave_combo_keys_held},
         {"mouse entry releases axes to the target's rest", mouse_entry_releases_axes_to_the_targets_rest},
+        {"a start puts the target at rest", a_start_puts_the_target_at_rest},
+        {"a target axis held at its end is not its rest", a_target_axis_held_at_its_end_is_not_its_rest},
         {"a reload with the same table keeps a held trigger", a_reload_with_the_same_table_keeps_a_held_trigger},
         {"a new table releases what the old one held", a_new_table_releases_what_the_old_one_held},
         {"the pointer tracks sticks while it is down", the_pointer_tracks_sticks_while_it_is_down},
@@ -2048,6 +2102,7 @@ int main(void) {
         {"sdl map trigger range", test_sdl_map_trigger_range},
         {"sdl map face buttons match the odin", test_sdl_map_face_buttons_match_the_odin},
         {"sdl pump interval backs off when idle", test_sdl_pump_interval_backs_off_when_idle},
+        {"sdl open burst is not forwarded", test_sdl_open_burst_is_not_forwarded},
         {"sdl map drops touchpad", test_sdl_map_drops_touchpad},
         {"sdl map gamesir ps4 swaps select and capture", test_sdl_map_gamesir_ps4_swaps_select_and_capture},
         {"sdl map display name", test_sdl_map_display_name},

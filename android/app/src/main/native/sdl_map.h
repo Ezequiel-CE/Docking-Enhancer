@@ -70,6 +70,12 @@ void sdl_map_set_quirks(struct sdl_map_state *st, int quirks);
  */
 int sdl_pump_interval_ms(long long since_input_ms);
 
+/**
+ * Whether input this long after SDL opened the pad is still the open's own burst, not forwarded: a
+ * GameSir in Switch mode reports ZL, ZR and the d-pad held in it and then nothing until they change.
+ */
+int sdl_map_settling(long long since_open_ms);
+
 /** The pad an SDL type string ("ps4", "xbox360", "switchpro") passes as, for a name; NULL if none. */
 const char *sdl_map_mode_label(const char *type);
 

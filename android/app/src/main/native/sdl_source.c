@@ -232,6 +232,7 @@ static void *thread_main(void *unused) {
     struct input_event batch[BATCH_MAX + 1];
     int count = 0;
     long long last_input = now_ms();
+    long long opened_at = last_input;
     while (!st.quit) {
         // SDL's own wait polls every millisecond while a pad is open, whatever the pad does. Pumped
         // here instead, on a cadence that slows down once the pad goes quiet; a rumble request
@@ -240,19 +241,23 @@ static void *thread_main(void *unused) {
         poll(&cmd, 1, sdl_pump_interval_ms(now_ms() - last_input));
         SDL_Event e;
         int have = SDL_PollEvent(&e);
+        // The open's own burst is dropped (sdl_map_settling): the target stays at the rest the run
+        // started from. A control the burst left "held" in SDL's eyes sends its first press as no
+        // change, so that one press is lost; a stuck L2/R2 until it is pressed was worse.
+        int settling = sdl_map_settling(now_ms() - opened_at);
         while (have) {
             struct input_event *slot = &batch[count];
             int room = BATCH_MAX - count;
             switch (e.type) {
             case SDL_EVENT_GAMEPAD_BUTTON_DOWN:
             case SDL_EVENT_GAMEPAD_BUTTON_UP:
-                if (e.gbutton.which == id) {
+                if (e.gbutton.which == id && !settling) {
                     last_input = now_ms();
                     count += sdl_map_button(&map, e.gbutton.button, e.gbutton.down, slot, room);
                 }
                 break;
             case SDL_EVENT_GAMEPAD_AXIS_MOTION:
-                if (e.gaxis.which == id) {
+                if (e.gaxis.which == id && !settling) {
                     last_input = now_ms();
                     count += sdl_map_axis(e.gaxis.axis, e.gaxis.value, slot, room);
                 }
