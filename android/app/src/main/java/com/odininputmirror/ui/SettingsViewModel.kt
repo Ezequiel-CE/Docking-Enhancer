@@ -11,6 +11,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.odininputmirror.BuildConfig
+import com.odininputmirror.MirrorStateStore
 import com.odininputmirror.data.AppLog
 import com.odininputmirror.data.InputMirrorGraph
 import kotlinx.coroutines.Dispatchers
@@ -44,6 +45,17 @@ class SettingsViewModel(private val appContext: Context) : ViewModel() {
 
     private val _state = MutableStateFlow(SettingsUiState())
     val state: StateFlow<SettingsUiState> = _state.asStateFlow()
+
+    val combos = ComboCaptureController(
+        process = graph.processRepository,
+        settings = graph.settingsRepository,
+        scope = viewModelScope,
+        // The supervisor pushes the new buttons to the running daemon on its next tick: make it now.
+        onSaved = {
+            AppLog.i(TAG, "User: combos ${graph.settingsRepository.getSettings().comboTriggers}")
+            MirrorStateStore.wake()
+        },
+    )
 
     /** Write a fresh report to the cache and hand back a shareable uri for it. */
     fun prepareShare(onReady: (Uri) -> Unit) = run("Could not build the report") {

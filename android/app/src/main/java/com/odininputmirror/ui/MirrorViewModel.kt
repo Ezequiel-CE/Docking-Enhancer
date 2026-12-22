@@ -11,6 +11,7 @@ import com.odininputmirror.InputMirrorSupervisorService
 import com.odininputmirror.MirrorStateStore
 import com.odininputmirror.data.AppLog
 import com.odininputmirror.data.InputMirrorGraph
+import com.odininputmirror.domain.model.ComboTriggers
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.profile.ProfileSource
@@ -65,6 +66,7 @@ data class MirrorUiState(
     val serviceUnresponsive: Boolean = false,
     val virtualMouse: Boolean = false,
     val rumble: Boolean = true,
+    val comboTriggers: ComboTriggers = ComboTriggers.DEFAULT,
     // What the running mirror reports about rumble; null while it is not running.
     val rumbleState: RumbleState? = null,
 ) {
@@ -316,6 +318,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 comboHoldKillApp = status.comboHoldKillApp,
                 virtualMouse = status.virtualMouse,
                 rumble = status.rumble,
+                comboTriggers = status.comboTriggers,
                 rumbleState = status.rumbleState,
                 autoMirrorEnabled = status.autoMirrorEnabled,
                 restartWaiting = status.expectedRunning && !status.running,
@@ -369,7 +372,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    AppLog.i(TAG, "User: Home as Back $nextValue")
+                    AppLog.i(TAG, "User: Back shortcut $nextValue")
                     graph.setHomeAsBackEnabled(nextValue)
                 }
                 MirrorStateStore.wake()
@@ -386,7 +389,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    AppLog.i(TAG, "User: Select+Start closes app $nextValue")
+                    AppLog.i(TAG, "User: Close app shortcut $nextValue")
                     graph.setComboHoldKillAppEnabled(nextValue)
                 }
                 MirrorStateStore.wake()

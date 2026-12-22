@@ -2,6 +2,7 @@ package com.odininputmirror.ui
 
 import com.odininputmirror.ui.profile.ControllerSetupActions
 import com.odininputmirror.ui.profile.ControllerSetupScreen
+import com.odininputmirror.domain.model.describe
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.domain.profile.describeProfileSource
 import android.content.Context
@@ -350,16 +351,16 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
 
             Spacer(Modifier.height(20.dp))
             SettingRow(
-                title = "Home as Back",
-                description = "External controller Home button acts as Back",
+                title = "Back",
+                description = "Tap ${state.comboTriggers.back.describe()} on the external controller to go back",
                 checked = state.homeAsBack,
                 enabled = !state.busy,
                 onCheckedChange = { viewModel.toggleHomeAsBack(it) },
             )
             Spacer(Modifier.height(12.dp))
             SettingRow(
-                title = "Select + Start closes app",
-                description = "Hold Select and Start for 3 seconds to close the current app",
+                title = "Close app",
+                description = "Hold ${state.comboTriggers.killApp.describe()} for 3 seconds to close the current app",
                 checked = state.comboHoldKillApp,
                 enabled = !state.busy,
                 onCheckedChange = { viewModel.toggleComboHoldKillApp(it) },
@@ -377,7 +378,7 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
             Spacer(Modifier.height(12.dp))
             SettingRow(
                 title = "Virtual mouse",
-                description = "Turn the external controller into a mouse. Hold Select + right-stick (R3) to switch in or out. " +
+                description = "Turn the external controller into a mouse. Hold ${state.comboTriggers.mouse.describe()} to switch in or out. " +
                     "Left stick moves the pointer, right stick scrolls, A left-clicks, B right-clicks, " +
                     "R1 opens/closes the notification shade.",
                 checked = state.virtualMouse,

@@ -63,11 +63,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.odininputmirror.BuildConfig
 import com.odininputmirror.InputMirrorSupervisorService
+import com.odininputmirror.domain.model.ComboAction
 import com.odininputmirror.ui.theme.Palette
 import kotlinx.coroutines.delay
 
 /**
- * Settings: whether the app may post its status notification, and the diagnostics export.
+ * Settings: whether the app may post its status notification, the shortcut buttons, and the diagnostics
+ * export.
  *
  * A whole screen, like the mapping editor, so the controller drives one thing at a time. Back (the
  * pad's B) leaves. Every control is a focusable row or button the D-pad reaches, and nothing on it is
@@ -77,8 +79,11 @@ import kotlinx.coroutines.delay
 @OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun SettingsScreen(viewModel: SettingsViewModel, onClose: () -> Unit) {
-    BackHandler(onBack = onClose)
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val capture by viewModel.combos.state.collectAsStateWithLifecycle()
+    val triggers by viewModel.combos.triggers.collectAsStateWithLifecycle()
+    val capturing = capture !is ComboCaptureState.Idle
+    BackHandler { if (capturing) viewModel.combos.cancel() else onClose() }
     val context = LocalContext.current
 
     // Re-read on every resume: the answer changes behind our back whenever the user comes back from
@@ -102,12 +107,15 @@ fun SettingsScreen(viewModel: SettingsViewModel, onClose: () -> Unit) {
     // anchor as soon as the screen (or the window) can take one.
     val scrollState = rememberScrollState()
     val firstFocus = remember { FocusRequester() }
+    val comboFocus = remember { ComboAction.entries.associateWith { FocusRequester() } }
+    // The shortcut being changed: its button gets the focus back once the capture panel is gone.
+    var changing by remember { mutableStateOf<ComboAction?>(null) }
     val inputModeManager = LocalInputModeManager.current
     var screenHasFocus by remember { mutableStateOf(false) }
     val anchor: () -> Unit = remember(inputModeManager, firstFocus) {
         {
             inputModeManager.requestInputMode(InputMode.Keyboard)
-            runCatching { firstFocus.requestFocus() }
+            runCatching { (changing?.let(comboFocus::getValue) ?: firstFocus).requestFocus() }
         }
     }
     DisposableEffect(context, scrollState, anchor) {
@@ -129,9 +137,16 @@ fun SettingsScreen(viewModel: SettingsViewModel, onClose: () -> Unit) {
     // "Allow notifications" for "Notification settings", and the button that held the focus goes
     // with it. Stops on OBSERVED focus — a request "succeeds" as soon as the node exists, which is
     // not the same as the focus having landed on it.
-    LaunchedEffect(notifications) {
-        repeat(24) {
-            if (screenHasFocus) return@LaunchedEffect
+    LaunchedEffect(notifications, capturing) {
+        // The capture panel anchors itself.
+        if (capturing) return@LaunchedEffect
+        // Coming back from the panel, a focus seen on the first pass may still be the panel's own.
+        val returning = changing != null
+        repeat(24) { attempt ->
+            if (screenHasFocus && !(returning && attempt == 0)) {
+                changing = null
+                return@LaunchedEffect
+            }
             anchor()
             delay(50)
         }
@@ -143,6 +158,15 @@ fun SettingsScreen(viewModel: SettingsViewModel, onClose: () -> Unit) {
             .background(Palette.screen)
             .onFocusChanged { screenHasFocus = it.hasFocus },
     ) {
+        if (capturing) {
+            ComboCapturePanel(
+                state = capture,
+                onSave = viewModel.combos::save,
+                onRetry = viewModel.combos::retry,
+                onCancel = viewModel.combos::cancel,
+            )
+            return@Box
+        }
         Column(
             modifier = Modifier
                 .fillMaxSize()
@@ -202,6 +226,17 @@ fun SettingsScreen(viewModel: SettingsViewModel, onClose: () -> Unit) {
                     }
                 }
             }
+
+            Spacer(Modifier.height(16.dp))
+            ComboSettingsSection(
+                triggers = triggers,
+                focusFor = comboFocus,
+                onChange = { action ->
+                    changing = action
+                    viewModel.combos.start(action)
+                },
+                onRestoreDefaults = viewModel.combos::restoreDefaults,
+            )
 
             Spacer(Modifier.height(16.dp))
             SettingsSection(
@@ -280,7 +315,7 @@ private fun shareReport(context: Context, uri: Uri) {
 }
 
 @Composable
-private fun SettingsSection(title: String, description: String, content: @Composable () -> Unit) {
+internal fun SettingsSection(title: String, description: String, content: @Composable () -> Unit) {
     val shape = RoundedCornerShape(14.dp)
     Column(
         modifier = Modifier
@@ -313,7 +348,7 @@ private fun StatusLine(label: String, ok: Boolean) {
 }
 
 @Composable
-private fun SettingsButton(
+internal fun SettingsButton(
     text: String,
     background: Color,
     onClick: () -> Unit,
