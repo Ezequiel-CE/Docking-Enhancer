@@ -14,6 +14,7 @@
 #include "../../main/native/input_mirror.c"
 #undef main
 #include "../../main/native/capture.c"
+#include "../../main/native/combos.c"
 #include "../../main/native/config.c"
 #include "../../main/native/evdev.c"
 #include "../../main/native/hide_nodes.c"
@@ -51,8 +52,7 @@ static void key(struct mirror_state *s, unsigned short code, int value) {
     ev.type = EV_KEY;
     ev.code = code;
     ev.value = value;
-    update_combo_tracking(s, &ev);
-    handle_kill_combo_event(s, &ev);
+    feed_hold_combos(s, &ev);
 }
 
 // A fresh state whose target writes land in a pipe the test can read back.
@@ -60,6 +60,9 @@ static int target_read_fd = -1;
 static void fresh_state(struct mirror_state *s) {
     memset(s, 0, sizeof(*s));
     mouse_init(&s->mouse);
+    s->kill_app_trigger = TRIGGER_DEFAULT_KILL_APP;
+    s->mouse_trigger = TRIGGER_DEFAULT_MOUSE;
+    s->back_trigger = TRIGGER_DEFAULT_BACK;
     int fds[2];
     if (pipe(fds) != 0) {
         perror("pipe");
@@ -88,7 +91,7 @@ static void kill_combo_fires_once_held_long_enough(void) {
     CHECK(commands_run == 0);  // just pressed
 
     // Held past the threshold. The main loop checks this on every pass, events or not.
-    s.combo_pressed_at_ms -= COMBO_HOLD_KILL_APP_MS + 1;
+    s.kill_combo.armed_at_ms -= COMBO_HOLD_KILL_APP_MS + 1;
     maybe_fire_kill_combo(&s);
     CHECK(commands_run == 1);
     maybe_fire_kill_combo(&s);
@@ -103,7 +106,9 @@ static void kill_combo_never_fires_without_an_armed_hold(void) {
     // Both held while the combo is OFF: tracked, but no timer armed.
     key(&s, BTN_SELECT, 1);
     key(&s, BTN_START, 1);
-    struct config next = {.combo_hold_kill_app = 1, .generation = 1};
+    struct config next = {.kill_app_trigger = {2, {BTN_SELECT, BTN_START}}, .mouse_trigger = {2, {BTN_SELECT, BTN_THUMBR}},
+                          .back_trigger = {1, {BTN_MODE}},
+                          .combo_hold_kill_app = 1, .generation = 1};
     apply_config(&s, &next);
     maybe_fire_kill_combo(&s);
     CHECK(commands_run == 0);
@@ -120,7 +125,7 @@ static void a_capture_does_not_leave_combo_keys_held(void) {
     reset_combos(&s);
     // Later, Start alone, held well past the threshold.
     key(&s, BTN_START, 1);
-    s.combo_pressed_at_ms = now_ms() - COMBO_HOLD_KILL_APP_MS - 1;
+    s.kill_combo.armed_at_ms = now_ms() - COMBO_HOLD_KILL_APP_MS - 1;
     maybe_fire_kill_combo(&s);
     CHECK(commands_run == 0);
 }
@@ -216,7 +221,9 @@ static void a_reload_with_the_same_table_keeps_a_held_trigger(void) {
     mapping_load(&s.mapping, &b, 1);
     s.mapping.pressed[0] = 1;  // the trigger is holding the button down
 
-    struct config next = {.home_as_back = 1, .generation = 2, .binding_count = 1};
+    struct config next = {.kill_app_trigger = {2, {BTN_SELECT, BTN_START}}, .mouse_trigger = {2, {BTN_SELECT, BTN_THUMBR}},
+                          .back_trigger = {1, {BTN_MODE}},
+                          .home_as_back = 1, .generation = 2, .binding_count = 1};
     next.bindings[0] = b;
     apply_config(&s, &next);
 
@@ -233,7 +240,9 @@ static void a_new_table_releases_what_the_old_one_held(void) {
     s.mapping.pressed[0] = 1;
     s.key_down[BTN_TR] = 1;
 
-    struct config next = {.generation = 2, .binding_count = 0};
+    struct config next = {.kill_app_trigger = {2, {BTN_SELECT, BTN_START}}, .mouse_trigger = {2, {BTN_SELECT, BTN_THUMBR}},
+                          .back_trigger = {1, {BTN_MODE}},
+                          .generation = 2, .binding_count = 0};
     apply_config(&s, &next);
 
     struct input_event out[4];
@@ -511,7 +520,7 @@ static int home(struct mirror_state *s, int value) {
     ev.type = EV_KEY;
     ev.code = BTN_MODE;
     ev.value = value;
-    return handle_home_as_back(s, &ev);
+    return handle_back(s, &ev);
 }
 
 static void a_short_home_press_sends_back(void) {
@@ -535,11 +544,11 @@ static void a_long_home_hold_sends_nothing(void) {
     commands_run = 0;
 
     CHECK(home(&s, 1) == 1);
-    s.home_pressed_at_ms -= HOME_AS_BACK_MAX_PRESS_MS + 1;
+    s.back_combo.pressed_at_ms -= HOME_AS_BACK_MAX_PRESS_MS + 1;
     CHECK(home(&s, 2) == 1);  // autorepeat while held is swallowed too
     CHECK(home(&s, 0) == 1);
     CHECK(commands_run == 0);
-    CHECK(s.home_swallowed == 0);
+    CHECK(s.back_combo.swallowing == 0);
 
     // The next tap is a fresh press, not tainted by the hold before it.
     CHECK(home(&s, 1) == 1);
@@ -1646,7 +1655,9 @@ static void reload_keeps_the_sdl_source(void) {
     int starts = fake_sdl_starts, stops = fake_sdl_stops;
 
     struct binding swap = {BIND_KEY, BTN_SOUTH, 0, BIND_KEY, BTN_EAST, 0};
-    struct config next = {.generation = 7, .binding_count = 1};
+    struct config next = {.kill_app_trigger = {2, {BTN_SELECT, BTN_START}}, .mouse_trigger = {2, {BTN_SELECT, BTN_THUMBR}},
+                          .back_trigger = {1, {BTN_MODE}},
+                          .generation = 7, .binding_count = 1};
     next.bindings[0] = swap;
     apply_config(&s, &next);
 
@@ -2057,6 +2068,284 @@ static void usb_source_without_sdl_ends_the_run(void) {
     fake_sdl_fail = 0;
 }
 
+// ---- configurable combos ----------------------------------------------------------------------
+
+static struct trigger pair(unsigned short a, unsigned short b) {
+    return (struct trigger){2, {a, b}};
+}
+
+static void read_triggers(const char *json, const struct config *current, struct config *out) {
+    char path[] = "/tmp/config_triggersXXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    close(fd);
+    write_config(path, json);
+    CHECK(parse_config(path, current, out) == 0);
+    unlink(path);
+}
+
+static void default_config(struct config *out) {
+    struct mirror_state s;
+    init_state(&s);
+    running_config(&s, out);
+}
+
+static void test_config_reads_triggers(void) {
+    struct config current, next;
+    default_config(&current);
+    read_triggers("{\"generation\": 1, \"triggers\": {\"kill_app\": [304, 305], \"mouse\": [314, 318], "
+                  "\"back\": [314, 305]}}", &current, &next);
+    struct trigger kill = pair(304, 305), mouse = pair(314, 318), back = pair(314, 305);
+    CHECK(trigger_same(&next.kill_app_trigger, &kill));
+    CHECK(trigger_same(&next.mouse_trigger, &mouse));
+    CHECK(trigger_same(&next.back_trigger, &back));
+}
+
+static void test_config_without_triggers_keeps_defaults(void) {
+    struct config current, next;
+    default_config(&current);
+    read_triggers("{\"generation\": 1, \"home_as_back\": true, \"virtual_mouse\": true}", &current, &next);
+    CHECK(trigger_same(&next.kill_app_trigger, &TRIGGER_DEFAULT_KILL_APP));
+    CHECK(trigger_same(&next.mouse_trigger, &TRIGGER_DEFAULT_MOUSE));
+    CHECK(trigger_same(&next.back_trigger, &TRIGGER_DEFAULT_BACK));
+}
+
+static void test_config_invalid_trigger_falls_back(void) {
+    struct config current, next;
+    default_config(&current);
+    current.kill_app_trigger = current.mouse_trigger = current.back_trigger = pair(304, 305);
+    read_triggers("{\"generation\": 1, \"triggers\": {\"kill_app\": [304], \"mouse\": [314, 314], \"back\": []}}",
+                  &current, &next);
+    CHECK(trigger_same(&next.kill_app_trigger, &TRIGGER_DEFAULT_KILL_APP));
+    CHECK(trigger_same(&next.mouse_trigger, &TRIGGER_DEFAULT_MOUSE));
+    CHECK(trigger_same(&next.back_trigger, &TRIGGER_DEFAULT_BACK));
+    read_triggers("{\"generation\": 1, \"triggers\": {\"kill_app\": [304, 305, 306], \"back\": [70000]}}",
+                  &current, &next);
+    CHECK(trigger_same(&next.kill_app_trigger, &TRIGGER_DEFAULT_KILL_APP));
+    CHECK(trigger_same(&next.back_trigger, &TRIGGER_DEFAULT_BACK));
+}
+
+static void test_config_absent_action_keeps_current(void) {
+    struct config current, next;
+    default_config(&current);
+    current.back_trigger = (struct trigger){1, {304}};
+    read_triggers("{\"generation\": 1, \"triggers\": {\"kill_app\": [304, 305]}}", &current, &next);
+    CHECK(next.back_trigger.count == 1 && next.back_trigger.codes[0] == 304);
+}
+
+static void test_trigger_aliases(void) {
+    CHECK(trigger_key_matches(BTN_SELECT, KEY_SELECT));
+    CHECK(!trigger_key_matches(BTN_SELECT, BTN_START));
+    CHECK(trigger_key_matches(BTN_MODE, 172));
+    CHECK(trigger_key_matches(BTN_MODE, KEY_HOME));
+}
+
+static void test_custom_kill_trigger_fires(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    s.combo_hold_kill_app = 1;
+    s.kill_app_trigger = pair(BTN_SOUTH, BTN_EAST);
+    commands_run = 0;
+
+    key(&s, BTN_SELECT, 1);
+    key(&s, BTN_START, 1);
+    CHECK(!hold_combo_pending(&s.kill_combo));  // the old combo is just two buttons now
+    key(&s, BTN_SOUTH, 1);
+    key(&s, BTN_EAST, 1);
+    CHECK(compute_loop_timeout(&s) == 50);
+    s.kill_combo.armed_at_ms -= COMBO_HOLD_KILL_APP_MS + 1;
+    maybe_fire_kill_combo(&s);
+    CHECK(commands_run == 1);
+}
+
+static void test_hold_fires_once_until_released(void) {
+    struct hold_combo c;
+    hold_combo_reset(&c);
+    struct trigger t = pair(304, 305);
+    struct input_event a = {.type = EV_KEY, .code = 304, .value = 1};
+    struct input_event b = {.type = EV_KEY, .code = 305, .value = 1};
+    hold_combo_feed(&c, &t, &a, 1000);
+    hold_combo_feed(&c, &t, &b, 1000);
+    CHECK(!hold_combo_due(&c, 3000, 3999));
+    CHECK(hold_combo_due(&c, 3000, 4000));
+    CHECK(!hold_combo_due(&c, 3000, 9000));
+    b.value = 0;
+    hold_combo_feed(&c, &t, &b, 9000);
+    b.value = 1;
+    hold_combo_feed(&c, &t, &b, 9100);
+    CHECK(!hold_combo_due(&c, 3000, 12000));
+    CHECK(hold_combo_due(&c, 3000, 12100));
+}
+
+static enum tap_result tap(struct tap_combo *c, const struct trigger *t, unsigned short code, int value, long long at) {
+    struct input_event ev = {.type = EV_KEY, .code = code, .value = value};
+    return tap_combo_feed(c, t, 1, &ev, at, 700);
+}
+
+static void test_back_single_custom_swallows(void) {
+    struct tap_combo c;
+    tap_combo_reset(&c);
+    struct trigger t = {1, {304}};
+    CHECK(tap(&c, &t, 304, 1, 1000) == TAP_SWALLOW);
+    CHECK(tap(&c, &t, 304, 0, 1200) == TAP_FIRE);
+    CHECK(tap(&c, &t, 304, 1, 2000) == TAP_SWALLOW);
+    CHECK(tap(&c, &t, 304, 2, 2500) == TAP_SWALLOW);
+    CHECK(tap(&c, &t, 304, 0, 2900) == TAP_SWALLOW);  // too long for a tap
+    CHECK(tap(&c, &t, BTN_MODE, 1, 3000) == TAP_PASS);
+}
+
+static void test_back_chord_passes_the_first_button(void) {
+    struct tap_combo c;
+    tap_combo_reset(&c);
+    struct trigger t = pair(314, 305);
+    CHECK(tap(&c, &t, 314, 1, 1000) == TAP_PASS);
+    CHECK(tap(&c, &t, 305, 1, 1100) == TAP_SWALLOW);
+    CHECK(tap(&c, &t, 305, 0, 1300) == TAP_FIRE);
+    CHECK(tap(&c, &t, 314, 0, 1400) == TAP_PASS);
+    // Without the first, the second is an ordinary button, all the way to its release.
+    CHECK(tap(&c, &t, 305, 1, 2000) == TAP_PASS);
+    CHECK(tap(&c, &t, 314, 1, 2100) == TAP_PASS);
+    CHECK(tap(&c, &t, 305, 0, 2200) == TAP_PASS);
+}
+
+static void test_back_chord_first_released_first(void) {
+    struct tap_combo c;
+    tap_combo_reset(&c);
+    struct trigger t = pair(314, 305);
+    CHECK(tap(&c, &t, 314, 1, 1000) == TAP_PASS);
+    CHECK(tap(&c, &t, 305, 1, 1100) == TAP_SWALLOW);
+    CHECK(tap(&c, &t, 314, 0, 1200) == TAP_PASS);
+    CHECK(tap(&c, &t, 305, 0, 1300) == TAP_FIRE);
+}
+
+static void test_back_trigger_change_mid_press_finishes_old_press(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    s.home_as_back = 1;
+    commands_run = 0;
+    CHECK(home(&s, 1) == 1);
+    struct config next;
+    running_config(&s, &next);
+    next.back_trigger = (struct trigger){1, {304}};
+    apply_config(&s, &next);
+    CHECK(home(&s, 0) == 1);  // the target never saw it go down
+    CHECK(home(&s, 1) == 0);  // from here on Home is a plain button
+}
+
+static void test_trigger_change_forgets_the_old_hold(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    s.combo_hold_kill_app = 1;
+    key(&s, BTN_SELECT, 1);
+    struct config next;
+    running_config(&s, &next);
+    next.kill_app_trigger = pair(304, 305);
+    apply_config(&s, &next);
+    key(&s, 305, 1);
+    CHECK(!hold_combo_pending(&s.kill_combo));
+}
+
+static void test_reset_combos_clears_every_trigger(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    s.home_as_back = 1;
+    key(&s, BTN_SELECT, 1);
+    CHECK(home(&s, 1) == 1);
+    reset_combos(&s);
+    CHECK(!s.kill_combo.held[0] && !s.mouse_combo.held[0] && !s.back_combo.swallowing);
+}
+
+static char chord_path[] = "/tmp/chord_logXXXXXX";
+static struct axis_range chord_axes[ABS_CNT];
+static int chord_neutral[ABS_CNT];
+
+static void chord_open(struct capture *c) {
+    memset(c, 0, sizeof(*c));
+    strcpy(chord_path, "/tmp/chord_logXXXXXX");
+    int fd = mkstemp(chord_path);
+    CHECK(fd >= 0);
+    close(fd);
+    memset(chord_axes, 0, sizeof(chord_axes));
+    memset(chord_neutral, 0, sizeof(chord_neutral));
+    chord_axes[ABS_Z] = (struct axis_range){.present = 1, .minimum = 0, .maximum = 255};
+    chord_axes[ABS_RX] = (struct axis_range){.present = 1, .minimum = -32768, .maximum = 32767};
+    chord_axes[ABS_HAT0X] = (struct axis_range){.present = 1, .minimum = -1, .maximum = 1};
+    c->log_path = chord_path;
+    capture_begin(c, CAPTURE_CHORD, 1000);
+}
+
+static void chord_send(struct capture *c, int type, int code, int value) {
+    struct input_event ev = {.type = (unsigned short)type, .code = (unsigned short)code, .value = value};
+    CHECK(capture_feed(c, &ev, chord_axes, chord_neutral, 1000) == 1);
+}
+
+static int chord_log_is(const char *expected) {
+    char text[128] = {0};
+    int fd = open(chord_path, O_RDONLY);
+    (void)!read(fd, text, sizeof(text) - 1);
+    close(fd);
+    return strcmp(text, expected) == 0;
+}
+
+static void test_chord_single_button(void) {
+    struct capture c;
+    chord_open(&c);
+    chord_send(&c, EV_KEY, 304, 0);  // the button that opened the dialog, let go late
+    CHECK(chord_log_is(""));
+    chord_send(&c, EV_KEY, 304, 1);
+    chord_send(&c, EV_KEY, 304, 0);
+    CHECK(chord_log_is("chord 304\n"));
+    CHECK(c.latched);
+    unlink(chord_path);
+}
+
+static void test_chord_two_buttons_wait_for_every_release(void) {
+    struct capture c;
+    chord_open(&c);
+    chord_send(&c, EV_KEY, 314, 1);
+    chord_send(&c, EV_KEY, 305, 1);
+    chord_send(&c, EV_KEY, 305, 0);
+    CHECK(chord_log_is(""));
+    chord_send(&c, EV_KEY, 314, 0);
+    CHECK(chord_log_is("chord 314 305\n"));
+    unlink(chord_path);
+}
+
+static void test_chord_third_button_ignored(void) {
+    struct capture c;
+    chord_open(&c);
+    int codes[] = {314, 305, 304};
+    for (int v = 1; v >= 0; v--) {
+        for (int i = 0; i < 3; i++) chord_send(&c, EV_KEY, codes[i], v);
+    }
+    CHECK(chord_log_is("chord 314 305\n"));
+    unlink(chord_path);
+}
+
+static void test_chord_rejects_triggers_and_dpad_not_sticks(void) {
+    struct capture c;
+    chord_open(&c);
+    chord_send(&c, EV_ABS, ABS_RX, 30000);  // R3 pushed off centre
+    CHECK(chord_log_is(""));
+    chord_send(&c, EV_ABS, ABS_Z, 200);
+    CHECK(chord_log_is("chord_axis\n"));
+    unlink(chord_path);
+    chord_open(&c);
+    chord_send(&c, EV_ABS, ABS_HAT0X, 1);
+    CHECK(chord_log_is("chord_axis\n"));
+    unlink(chord_path);
+}
+
+static void test_control_parses_capture_chord(void) {
+    int fds[2];
+    CHECK(pipe(fds) == 0);
+    fcntl(fds[0], F_SETFL, O_NONBLOCK);
+    (void)!write(fds[1], "capture chord\n", 14);
+    CHECK(drain_control(fds[0]) == CONTROL_CAPTURE_CHORD);
+    close(fds[0]);
+    close(fds[1]);
+}
+
 int main(void) {
     run_command = record_command;
     struct {
@@ -2144,6 +2433,24 @@ int main(void) {
         {"sdl source hides its twin", sdl_source_hides_its_twin},
         {"exit frees the pad before the restore", test_exit_frees_the_pad_before_the_restore},
         {"pick uniq disagrees returns none", test_pick_uniq_disagrees_returns_none},
+        {"config reads triggers", test_config_reads_triggers},
+        {"config without triggers keeps defaults", test_config_without_triggers_keeps_defaults},
+        {"config invalid trigger falls back", test_config_invalid_trigger_falls_back},
+        {"config absent action keeps current", test_config_absent_action_keeps_current},
+        {"trigger aliases", test_trigger_aliases},
+        {"custom kill trigger fires", test_custom_kill_trigger_fires},
+        {"hold fires once until released", test_hold_fires_once_until_released},
+        {"back single custom swallows", test_back_single_custom_swallows},
+        {"back chord passes the first button", test_back_chord_passes_the_first_button},
+        {"back chord first released first", test_back_chord_first_released_first},
+        {"back trigger change mid press finishes old press", test_back_trigger_change_mid_press_finishes_old_press},
+        {"trigger change forgets the old hold", test_trigger_change_forgets_the_old_hold},
+        {"reset combos clears every trigger", test_reset_combos_clears_every_trigger},
+        {"chord single button", test_chord_single_button},
+        {"chord two buttons wait for every release", test_chord_two_buttons_wait_for_every_release},
+        {"chord third button ignored", test_chord_third_button_ignored},
+        {"chord rejects triggers and dpad not sticks", test_chord_rejects_triggers_and_dpad_not_sticks},
+        {"control parses capture chord", test_control_parses_capture_chord},
     };
     size_t count = sizeof(tests) / sizeof(tests[0]);
     for (size_t i = 0; i < count; i++) {

@@ -12,6 +12,7 @@
 #include <unistd.h>
 
 #include "capture.h"
+#include "combos.h"
 #include "config.h"
 #include "evdev.h"
 #include "hide_nodes.h"
@@ -129,53 +130,6 @@ static void run_detached(const char *command) {
         _exit(system(command) == -1 ? EXIT_FAILURE : EXIT_SUCCESS);
     }
     // Parent: with SIGCHLD ignored (set in main) the child is auto-reaped; never wait on it.
-}
-
-static int is_home_button(unsigned short code) {
-#ifdef KEY_HOMEPAGE
-    if (code == KEY_HOMEPAGE) {
-        return 1;
-    }
-#endif
-#ifdef KEY_HOME
-    if (code == KEY_HOME) {
-        return 1;
-    }
-#endif
-#ifdef BTN_MODE
-    if (code == BTN_MODE) {
-        return 1;
-    }
-#endif
-    return code == 172;
-}
-
-static int is_select_button(unsigned short code) {
-#ifdef BTN_SELECT
-    if (code == BTN_SELECT) {
-        return 1;
-    }
-#endif
-#ifdef KEY_SELECT
-    if (code == KEY_SELECT) {
-        return 1;
-    }
-#endif
-    return code == 314;
-}
-
-static int is_start_button(unsigned short code) {
-#ifdef BTN_START
-    if (code == BTN_START) {
-        return 1;
-    }
-#endif
-#ifdef KEY_START
-    if (code == KEY_START) {
-        return 1;
-    }
-#endif
-    return code == 315;
 }
 
 // Where the shell commands go. A pointer only so the host tests can record them instead of forking a
@@ -381,26 +335,20 @@ struct mirror_state {
     int virtual_mouse;
     int activation_buzz;
     int swap_nintendo_layout;
-    // A Home press we swallowed and still owe a release for. Tracked so turning Home-as-Back off
-    // mid-hold keeps swallowing that press to completion instead of handing the target a release
-    // for a key it never saw go down.
-    int home_swallowed;
-    long long home_pressed_at_ms;  // when that swallowed press went down
 
-    // Select+Start "close app" combo.
-    int select_pressed;
-    int start_pressed;
-    int thumbr_pressed;
-    int combo_triggered;
-    long long combo_pressed_at_ms;
+    // The shortcuts: what fires each one, and how far along each is (see combos.h).
+    struct trigger kill_app_trigger;
+    struct trigger mouse_trigger;
+    struct trigger back_trigger;
+    struct hold_combo kill_combo;
+    struct hold_combo mouse_combo;
+    struct tap_combo back_combo;
 
     long long last_heartbeat_ms;
 
     // The pointer, when the user has summoned it. Owned by mouse.c: what is left here is only the
     // combo that toggles it and the one thing it cannot do for itself.
     struct mouse_state mouse;
-    int mouse_combo_triggered;
-    long long mouse_combo_pressed_at_ms;
     int shade_open;  // our view of whether R1 last opened the notification shade
 
     // The mapping wizard's capture step, when one is open. While it is, nothing is forwarded.
@@ -471,6 +419,9 @@ static void init_state(struct mirror_state *s) {
     s->heartbeat_fd = -1;
     s->activation_buzz = 1;
     s->rumble = 1;
+    s->kill_app_trigger = TRIGGER_DEFAULT_KILL_APP;
+    s->mouse_trigger = TRIGGER_DEFAULT_MOUSE;
+    s->back_trigger = TRIGGER_DEFAULT_BACK;
     s->pad.fd = -1;
     s->pad.buzz_id = -1;
     s->sink.fd = -1;
@@ -484,6 +435,9 @@ static void running_config(const struct mirror_state *s, struct config *out) {
     out->virtual_mouse = s->virtual_mouse;
     out->activation_buzz = s->activation_buzz;
     out->rumble = s->rumble;
+    out->kill_app_trigger = s->kill_app_trigger;
+    out->mouse_trigger = s->mouse_trigger;
+    out->back_trigger = s->back_trigger;
     out->generation = s->config_generation;
 }
 
@@ -634,10 +588,10 @@ static int compute_loop_timeout(const struct mirror_state *s) {
     // loop 83 times a second for frames that emitted nothing.
     if (s->mouse.mode && mouse_wants_frames(&s->mouse, now_ms())) {
         timeout_ms = (int)MOUSE_FRAME_INTERVAL_MS;
-    } else if (s->combo_hold_kill_app && s->select_pressed && s->start_pressed && !s->combo_triggered) {
+    } else if (s->combo_hold_kill_app && hold_combo_pending(&s->kill_combo)) {
         timeout_ms = 50;
     }
-    if (s->virtual_mouse && s->select_pressed && s->thumbr_pressed && !s->mouse_combo_triggered && timeout_ms > 50) {
+    if (s->virtual_mouse && hold_combo_pending(&s->mouse_combo) && timeout_ms > 50) {
         timeout_ms = 50;
     }
     // A rumble on a usbfs pad has no kernel timer to end it: wake up when its stop is due.
@@ -782,21 +736,29 @@ static void apply_config(struct mirror_state *s, const struct config *next) {
         if (s->mouse.mode) {
             leave_mouse_mode(s);
         }
-        s->mouse_combo_triggered = 0;
-        s->mouse_combo_pressed_at_ms = 0;
     }
+    // Drop a hold in progress when its switch flips either way. The buttons are tracked even while the
+    // action is off, so without this turning it on could inherit a stale, already-expired timer.
     if (s->combo_hold_kill_app != next->combo_hold_kill_app) {
-        // Drop a hold in progress either way. Turning it off: re-enabling later must not inherit a
-        // stale, already-expired timer. Turning it on: Select and Start are tracked even while the
-        // combo is off, so both may already read as held with no timer ever armed for them.
-        s->combo_triggered = 0;
-        s->combo_pressed_at_ms = 0;
+        hold_combo_disarm(&s->kill_combo);
     }
-    if (!s->virtual_mouse && next->virtual_mouse) {
-        // Same reason as above, for Select+R3.
-        s->mouse_combo_triggered = 0;
-        s->mouse_combo_pressed_at_ms = 0;
+    if (s->virtual_mouse != next->virtual_mouse) {
+        hold_combo_disarm(&s->mouse_combo);
     }
+    // New buttons: which of the old ones were down says nothing about them.
+    if (!trigger_same(&s->kill_app_trigger, &next->kill_app_trigger)) {
+        hold_combo_reset(&s->kill_combo);
+    }
+    if (!trigger_same(&s->mouse_trigger, &next->mouse_trigger)) {
+        hold_combo_reset(&s->mouse_combo);
+    }
+    if (!trigger_same(&s->back_trigger, &next->back_trigger)) {
+        // Only the modifier: a press already swallowed still owes its release (see tap_combo).
+        s->back_combo.first_held = 0;
+    }
+    s->kill_app_trigger = next->kill_app_trigger;
+    s->mouse_trigger = next->mouse_trigger;
+    s->back_trigger = next->back_trigger;
 
     s->home_as_back = next->home_as_back;
     s->combo_hold_kill_app = next->combo_hold_kill_app;
@@ -828,6 +790,7 @@ enum control_command {
     CONTROL_RELOAD,
     CONTROL_CAPTURE_BUTTON,
     CONTROL_CAPTURE_STICK,
+    CONTROL_CAPTURE_CHORD,
     CONTROL_CAPTURE_OFF,
     CONTROL_MONITOR_ON,
     CONTROL_MONITOR_OFF,
@@ -850,6 +813,8 @@ static enum control_command drain_control(int fd) {
             command = CONTROL_CAPTURE_BUTTON;
         } else if (strstr(buffer, "capture stick") != NULL) {
             command = CONTROL_CAPTURE_STICK;
+        } else if (strstr(buffer, "capture chord") != NULL) {
+            command = CONTROL_CAPTURE_CHORD;
         } else if (strstr(buffer, "capture off") != NULL) {
             command = CONTROL_CAPTURE_OFF;
         } else if (strstr(buffer, "monitor on") != NULL) {
@@ -863,14 +828,12 @@ static enum control_command drain_control(int fd) {
     return command;
 }
 
-// Flip mouse mode if Select+R3 has been held past the threshold. Checked every loop because the hold
+// Flip mouse mode if its combo has been held past the threshold. Checked every loop because the hold
 // may complete on a poll timeout with no new event.
 static void maybe_toggle_mouse_mode(struct mirror_state *s) {
-    if (!s->virtual_mouse || !s->select_pressed || !s->thumbr_pressed || s->mouse_combo_triggered ||
-        s->mouse_combo_pressed_at_ms == 0 || now_ms() - s->mouse_combo_pressed_at_ms < MOUSE_TOGGLE_HOLD_MS) {
+    if (!s->virtual_mouse || !hold_combo_due(&s->mouse_combo, MOUSE_TOGGLE_HOLD_MS, now_ms())) {
         return;
     }
-    s->mouse_combo_triggered = 1;
     if (!s->mouse.mode) {
         enter_mouse_mode(s);
     } else {
@@ -880,41 +843,17 @@ static void maybe_toggle_mouse_mode(struct mirror_state *s) {
 
 // Fire the kill-app combo once it has been held long enough. Checked on EVERY loop, events or not: it
 // used to run only on a poll timeout, so a pad streaming events — a jittery stick, a resting thumb, a
-// noisy Bluetooth link — never gave it a quiet moment and the combo never fired. A zero timestamp
-// means no hold was ever armed (see apply_config and reset_combos), and never counts as an old one.
+// noisy Bluetooth link — never gave it a quiet moment and the combo never fired.
 static void maybe_fire_kill_combo(struct mirror_state *s) {
-    if (s->combo_hold_kill_app && s->select_pressed && s->start_pressed && !s->combo_triggered &&
-        s->combo_pressed_at_ms != 0 && now_ms() - s->combo_pressed_at_ms >= COMBO_HOLD_KILL_APP_MS) {
+    if (s->combo_hold_kill_app && hold_combo_due(&s->kill_combo, COMBO_HOLD_KILL_APP_MS, now_ms())) {
         force_stop_foreground_app();
-        s->combo_triggered = 1;
     }
 }
 
-// Track Select/Start/R3 press state (read by both combos) and (re)arm the mouse-toggle hold. Only a
-// combo key's own press may (re)arm the timer, so another button pressed while both are held can't
-// reset an in-progress hold. Called for every EV_KEY event.
-static void update_combo_tracking(struct mirror_state *s, const struct input_event *ev) {
-    if (is_select_button(ev->code)) {
-        if (ev->value == 1) s->select_pressed = 1;
-        else if (ev->value == 0) s->select_pressed = 0;
-    } else if (is_start_button(ev->code)) {
-        if (ev->value == 1) s->start_pressed = 1;
-        else if (ev->value == 0) s->start_pressed = 0;
-    } else if (ev->code == BTN_THUMBR) {
-        if (ev->value == 1) s->thumbr_pressed = 1;
-        else if (ev->value == 0) s->thumbr_pressed = 0;
-    }
-
-    if (s->virtual_mouse) {
-        int is_mouse_combo_key = is_select_button(ev->code) || ev->code == BTN_THUMBR;
-        if (is_mouse_combo_key && ev->value == 1 && s->select_pressed && s->thumbr_pressed) {
-            s->mouse_combo_pressed_at_ms = now_ms();
-            s->mouse_combo_triggered = 0;
-        }
-        if (ev->value == 0 && (!s->select_pressed || !s->thumbr_pressed)) {
-            s->mouse_combo_triggered = 0;
-        }
-    }
+static void feed_hold_combos(struct mirror_state *s, const struct input_event *ev) {
+    long long now = now_ms();
+    hold_combo_feed(&s->kill_combo, &s->kill_app_trigger, ev, now);
+    hold_combo_feed(&s->mouse_combo, &s->mouse_trigger, ev, now);
 }
 
 // Forget every combo key and hold. Used around a capture step: the step swallows events before the
@@ -922,62 +861,19 @@ static void update_combo_tracking(struct mirror_state *s, const struct input_eve
 // later Start alone would complete Select+Start. Failing closed is the safe side: a key still held
 // when the step ends simply has to be pressed again to count.
 static void reset_combos(struct mirror_state *s) {
-    s->select_pressed = 0;
-    s->start_pressed = 0;
-    s->thumbr_pressed = 0;
-    s->combo_triggered = 0;
-    s->combo_pressed_at_ms = 0;
-    s->mouse_combo_triggered = 0;
-    s->mouse_combo_pressed_at_ms = 0;
+    hold_combo_reset(&s->kill_combo);
+    hold_combo_reset(&s->mouse_combo);
+    tap_combo_reset(&s->back_combo);
 }
 
-// Home-as-Back: swallow the Home button entirely (press, repeat and release) so the target never
-// sees a Home-down without its up, and inject Back once, on the release of a short press. A long
-// hold (powering the pad off) sends nothing. Returns 1 if the event was consumed (must not be
-// forwarded).
-static int handle_home_as_back(struct mirror_state *s, const struct input_event *ev) {
-    if (ev->type != EV_KEY || !is_home_button(ev->code)) {
-        return 0;
+// Send Back on a tap of its trigger. Returns 1 if the event was consumed (must not be forwarded).
+static int handle_back(struct mirror_state *s, const struct input_event *ev) {
+    enum tap_result result = tap_combo_feed(&s->back_combo, &s->back_trigger, s->home_as_back, ev,
+                                            now_ms(), HOME_AS_BACK_MAX_PRESS_MS);
+    if (result == TAP_FIRE) {
+        run_command("input keyevent 4");
     }
-    // Keep swallowing a press we already swallowed even if the setting was turned off mid-hold: the
-    // target never saw that key go down, so letting its release through would be a release out of
-    // nowhere. The press finishes under the rules it started with.
-    if (!s->home_as_back && !s->home_swallowed) {
-        return 0;
-    }
-    // The mirror image: a press the target already saw (the setting came on mid-hold) must reach
-    // the target's release too, or Home stays stuck down there.
-    if (!s->home_swallowed && ev->value != 1) {
-        return 0;
-    }
-    if (ev->value == 1) {
-        s->home_swallowed = 1;
-        s->home_pressed_at_ms = now_ms();
-    } else if (ev->value == 0) {
-        int short_press = now_ms() - s->home_pressed_at_ms < HOME_AS_BACK_MAX_PRESS_MS;
-        s->home_swallowed = 0;
-        if (short_press) {
-            run_command("input keyevent 4");
-        }
-    }
-    return 1;
-}
-
-// Advance the Select+Start "close app" combo on a Select/Start event.
-static void handle_kill_combo_event(struct mirror_state *s, const struct input_event *ev) {
-    if (!s->combo_hold_kill_app || ev->type != EV_KEY ||
-        !(is_select_button(ev->code) || is_start_button(ev->code))) {
-        return;
-    }
-    // Only arms the hold; maybe_fire_kill_combo decides when it has lasted long enough.
-    if (ev->value == 1 && s->select_pressed && s->start_pressed) {
-        s->combo_pressed_at_ms = now_ms();
-        s->combo_triggered = 0;
-    }
-    if (ev->value == 0 && !s->select_pressed && !s->start_pressed) {
-        s->combo_triggered = 0;
-        s->combo_pressed_at_ms = 0;
-    }
+    return result != TAP_PASS;
 }
 
 // Forward one event to the target: apply the Nintendo face-button swap, record what the target now
@@ -1016,7 +912,7 @@ static int forward_event(struct mirror_state *s, const struct input_event *ev) {
     return 0;
 }
 
-// Everything one batch of source events does: the capture step, the combos, Home-as-Back, the
+// Everything one batch of source events does: the capture step, the combos, Back, the
 // pointer, and forwarding. Shared by the evdev and usbfs sources. Returns -1 when the target can no
 // longer be written, which ends the run.
 static int process_events(struct mirror_state *s, struct input_event *events, size_t event_count) {
@@ -1035,16 +931,14 @@ static int process_events(struct mirror_state *s, struct input_event *events, si
             continue;
         }
 
-        // Track Select/Start/R3 for both combos, regardless of which feature is enabled.
+        // Follow the hold combos' buttons regardless of which feature is enabled.
         if (event->type == EV_KEY) {
-            update_combo_tracking(s, event);
+            feed_hold_combos(s, event);
         }
 
-        if (handle_home_as_back(s, event)) {
+        if (handle_back(s, event)) {
             continue;
         }
-
-        handle_kill_combo_event(s, event);
 
         if (s->mouse.mode) {
             // The pointer reports back what it cannot do itself. R1 asks for the notification
@@ -1836,6 +1730,9 @@ int main(int argc, char **argv) {
             reset_combos(&s);
         } else if (command == CONTROL_CAPTURE_STICK) {
             capture_begin(&s.capture, CAPTURE_STICK, now_ms());
+            reset_combos(&s);
+        } else if (command == CONTROL_CAPTURE_CHORD) {
+            capture_begin(&s.capture, CAPTURE_CHORD, now_ms());
             reset_combos(&s);
         } else if (command == CONTROL_CAPTURE_OFF) {
             capture_end(&s.capture);

@@ -152,6 +152,7 @@ record says `null`), and exits.
   "virtual_mouse": false,
   "rumble": true,
   "activation_buzz": true,
+  "triggers": { "kill_app": [314, 315], "mouse": [314, 318], "back": [316] },
   "mapping": {
     "bindings": [[0, 304, 0, 0, 305, 0], [1, 0, 1, 1, 3, 1]]
   }
@@ -165,6 +166,10 @@ button, `1` a whole axis and `2` one half of an axis, codes are evdev `KEY_*`/`A
 is `1` or `-1` (ignored for buttons). A row with an unknown kind or an out-of-range code is dropped
 on its own.
 
+`triggers` names the buttons behind each shortcut, as the pad's own codes (before any remap). `kill_app`
+and `mouse` take exactly two buttons, `back` one or two. A missing block or action keeps its running
+value; a list that is there but unusable falls back to the factory one shown above, never to none.
+
 **Control fifo.** The app creates it with `Os.mkfifo` and writes one command per line, non-blocking:
 
 | Command | Effect |
@@ -172,6 +177,7 @@ on its own.
 | `reload` | Re-read the config file. |
 | `capture button` | Stop forwarding and report the next button press (or trigger pull). |
 | `capture stick` | Stop forwarding and report the next two axes moved. |
+| `capture chord` | Stop forwarding and report the one or two buttons pressed together, once all are released. |
 | `capture off` | End the capture step and resume forwarding. |
 
 A capture step with no command for 30 s ends on its own, so a crashed wizard cannot leave the pad mute.
@@ -193,6 +199,8 @@ they are still its own.
 - `button CODE` — a key press.
 - `axis_button CODE SIGN` — an axis pushed past the threshold in a button step (an analog trigger).
 - `stick FIRST SECOND FIRST_SIGN SECOND_SIGN` — the two axes moved in a stick step, in order.
+- `chord CODE` or `chord CODE CODE` — the button or pair pressed in a chord step.
+- `chord_axis` — a trigger or the d-pad was pressed in a chord step; neither can be a shortcut.
 
 ## Latency
 
@@ -225,8 +233,8 @@ Reproduce it with the e2e suite's `latency.sh`.
   may cost one extra press to resync.
 - The mirror writes directly to the internal controller's evdev node, which depends on the device
   exposing it that way. (The virtual mouse is the exception — it creates its own `uinput` pointer.)
-- **Custom mappings do not move the combos or the mouse buttons.** Select+Start, Select+R3, and the
-  A/B/R1 controls inside mouse mode all read the pad's *physical* codes, because the mapping is
+- **Custom mappings do not move the combos or the mouse buttons.** The shortcut buttons (Select+Start
+  and Select+R3 unless changed in Settings) and the A/B/R1 controls inside mouse mode all read the pad's *physical* codes, because the mapping is
   applied on the forwarding path and those never reach it. This is deliberate: a combo that moved
   when you remapped your face buttons would be a combo you could accidentally remap away, with no way
   left to get back. Remapping A does change what the game sees; it does not change which button
@@ -254,7 +262,7 @@ adb install -r .\android\app\build\outputs\apk\debug\app-debug.apk
 The daemon is one binary split across a few translation units — `input_mirror.c` holds the mirror
 loop and its handlers, `config.c` the live configuration and control fifo, `hide_nodes.c` the
 hide/restore/heal of `/dev/input` entries, `mapping.c` the per-controller remapping, `capture.c` the
-wizard's capture step, `mouse.c` the virtual pointer, and `evdev.c` the few write primitives the rest
+wizard's capture step, `combos.c` the shortcut buttons, `mouse.c` the virtual pointer, and `evdev.c` the few write primitives the rest
 share. The build script compiles every `.c` in that directory, so adding a module means dropping a
 file in rather than editing the script.
 

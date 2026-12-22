@@ -126,6 +126,47 @@ static int json_tuples(const char *json, const char *key, int width, int *out, i
     return count;
 }
 
+/*
+ * Read a "key": [code, ...] trigger. An absent key keeps `current`. A list that is present but wrong
+ * (too few or too many buttons, one repeated, a code no key has) means the default, never "no
+ * trigger": an action switched on that nothing can fire would look broken.
+ */
+static void parse_trigger(const char *json, const char *key, int min_keys, const struct trigger *current,
+                          const struct trigger *fallback, struct trigger *out) {
+    *out = *current;
+    const char *at = json_value_of(json, key);
+    if (at == NULL) {
+        return;
+    }
+    *out = *fallback;
+    if (*at != '[') {
+        return;
+    }
+    at++;
+
+    struct trigger parsed = {0, {0}};
+    for (;;) {
+        while (*at == ' ' || *at == '\t' || *at == '\n' || *at == '\r' || *at == ',') {
+            at++;
+        }
+        if (*at == ']') {
+            break;
+        }
+        char *end = NULL;
+        long code = strtol(at, &end, 10);
+        if (end == at || code <= 0 || code >= KEY_CNT || parsed.count == TRIGGER_MAX_KEYS) {
+            return;
+        }
+        parsed.codes[parsed.count++] = (unsigned short)code;
+        at = end;
+    }
+    if (parsed.count < min_keys ||
+        (parsed.count == 2 && trigger_key_matches(parsed.codes[0], parsed.codes[1]))) {
+        return;
+    }
+    *out = parsed;
+}
+
 // A code is only meaningful within its own kind's namespace: BTN_SOUTH and ABS_HAT0X are both small
 // numbers, and reading one as the other would drive a completely unrelated control.
 static int kind_holds_code(int kind, int code) {
@@ -208,6 +249,9 @@ int parse_config(const char *path, const struct config *current, struct config *
     out->virtual_mouse = json_bool(buffer, "virtual_mouse", current->virtual_mouse);
     out->activation_buzz = json_bool(buffer, "activation_buzz", current->activation_buzz);
     out->rumble = json_bool(buffer, "rumble", current->rumble);
+    parse_trigger(buffer, "kill_app", 2, &current->kill_app_trigger, &TRIGGER_DEFAULT_KILL_APP, &out->kill_app_trigger);
+    parse_trigger(buffer, "mouse", 2, &current->mouse_trigger, &TRIGGER_DEFAULT_MOUSE, &out->mouse_trigger);
+    parse_trigger(buffer, "back", 1, &current->back_trigger, &TRIGGER_DEFAULT_BACK, &out->back_trigger);
     parse_mapping(buffer, out);
     return 0;
 }
