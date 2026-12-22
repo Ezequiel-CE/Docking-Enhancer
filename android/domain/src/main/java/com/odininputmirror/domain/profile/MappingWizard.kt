@@ -141,7 +141,7 @@ class MappingWizard(
                 if (role.isStick) SdlSource.Axis(index, inverted = result.sign < 0) else SdlSource.Axis(index, half = result.sign)
             }
         }
-        is CaptureResult.Stick, is CaptureResult.Forwarded -> null
+        is CaptureResult.Stick, is CaptureResult.Forwarded, is CaptureResult.Chord, CaptureResult.ChordAxis -> null
     }
 
     // SDL hat masks: 1 up, 2 right, 4 down, 8 left; evdev counts hat Y downward.

@@ -4,6 +4,9 @@ import com.odininputmirror.domain.model.CaptureKind
 import com.odininputmirror.domain.model.CaptureRead
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.ControllerMapping
+import com.odininputmirror.domain.model.ComboAction
+import com.odininputmirror.domain.model.ComboTrigger
+import com.odininputmirror.domain.model.ComboTriggers
 import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
 import com.odininputmirror.domain.model.findSavedControllerDevice
@@ -1156,6 +1159,17 @@ private class FakeMirrorSettingsRepository(
 
     override fun bumpConfigGeneration() {
         state = state.copy(configGeneration = state.configGeneration + 1)
+    }
+
+    override fun setComboTrigger(action: ComboAction, trigger: ComboTrigger) {
+        state = state.copy(
+            comboTriggers = state.comboTriggers.with(action, trigger),
+            configGeneration = state.configGeneration + 1,
+        )
+    }
+
+    override fun resetComboTriggers() {
+        state = state.copy(comboTriggers = ComboTriggers.DEFAULT, configGeneration = state.configGeneration + 1)
     }
 
     override fun setAutoMirrorEnabled(enabled: Boolean) {

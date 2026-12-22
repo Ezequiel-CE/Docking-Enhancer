@@ -5,6 +5,7 @@ import android.system.OsConstants
 import com.odininputmirror.domain.model.CaptureKind
 import com.odininputmirror.domain.model.CaptureRead
 import com.odininputmirror.domain.model.CaptureResult
+import com.odininputmirror.domain.model.ComboTriggers
 import com.odininputmirror.domain.model.ControllerMapping
 import com.odininputmirror.domain.model.DaemonHeartbeat
 import com.odininputmirror.domain.model.MirrorSettings
@@ -49,6 +50,7 @@ internal class RootMirrorProcessRepository(
                 comboHoldKillApp = request.comboHoldKillApp,
                 virtualMouse = request.virtualMouse,
                 rumble = request.rumble,
+                triggers = request.comboTriggers,
                 mapping = request.mapping,
             ),
         )
@@ -198,6 +200,7 @@ internal class RootMirrorProcessRepository(
                 comboHoldKillApp = settings.comboHoldKillApp,
                 virtualMouse = settings.virtualMouse,
                 rumble = settings.rumble,
+                triggers = settings.comboTriggers,
                 mapping = mapping,
             ),
         )
@@ -208,6 +211,7 @@ internal class RootMirrorProcessRepository(
         val command = when (kind) {
             CaptureKind.BUTTON -> CAPTURE_BUTTON_COMMAND
             CaptureKind.STICK -> CAPTURE_STICK_COMMAND
+            CaptureKind.CHORD -> CAPTURE_CHORD_COMMAND
         }
         return sendCommand(files.ensureControlFifo(), command)
     }
@@ -320,6 +324,13 @@ internal fun parseCaptureLine(line: String): CaptureResult? {
             }
         }
 
+        parts.size in 2..3 && parts[0] == "chord" -> {
+            val codes = parts.drop(1).map { it.toIntOrNull() }
+            if (codes.any { it == null }) null else CaptureResult.Chord(codes.filterNotNull())
+        }
+
+        parts == listOf("chord_axis") -> CaptureResult.ChordAxis
+
         parts.size == 4 && parts[0] == "out" -> {
             val values = parts.drop(1).map { it.toIntOrNull() }
             if (values.any { it == null }) null else CaptureResult.Forwarded(values[0]!!, values[1]!!, values[2]!!)
@@ -358,6 +369,7 @@ private fun configJson(
     comboHoldKillApp: Boolean,
     virtualMouse: Boolean,
     rumble: Boolean,
+    triggers: ComboTriggers,
     mapping: ControllerMapping,
 ): String = """
     {
@@ -366,6 +378,11 @@ private fun configJson(
       "combo_hold_kill_app": $comboHoldKillApp,
       "virtual_mouse": $virtualMouse,
       "rumble": $rumble,
+      "triggers": {
+        "kill_app": ${triggers.killApp.codes},
+        "mouse": ${triggers.mouse.codes},
+        "back": ${triggers.back.codes}
+      },
       "mapping": {
         "bindings": [${mapping.configBindingRows()}]
       }

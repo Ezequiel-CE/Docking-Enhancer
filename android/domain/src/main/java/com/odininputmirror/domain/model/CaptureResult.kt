@@ -7,7 +7,7 @@ package com.odininputmirror.domain.model
  * button was asked for, and half of a stick when a stick was. Asking, rather than guessing from what
  * arrives, is what lets a d-pad fill a stick slot and an analog trigger fill a button slot.
  */
-enum class CaptureKind { BUTTON, STICK }
+enum class CaptureKind { BUTTON, STICK, CHORD }
 
 /** One control the user pressed, as the daemon saw it on the grabbed controller. */
 sealed interface CaptureResult {
@@ -18,6 +18,12 @@ sealed interface CaptureResult {
 
     /** Both axes of a stick, captured from one gesture: the user rolls it and two axes move. */
     data class Stick(val axisX: Int, val axisY: Int, val signX: Int, val signY: Int) : CaptureResult
+
+    /** The one or two buttons pressed together in a chord step, reported once all are released. */
+    data class Chord(val codes: List<Int>) : CaptureResult
+
+    /** A trigger or the d-pad's hat in a chord step: they are axes, and a shortcut is made of buttons. */
+    data object ChordAxis : CaptureResult
 
     /** Monitor mode: one event the daemon wrote to the TARGET, after mapping. */
     data class Forwarded(val type: Int, val code: Int, val value: Int) : CaptureResult

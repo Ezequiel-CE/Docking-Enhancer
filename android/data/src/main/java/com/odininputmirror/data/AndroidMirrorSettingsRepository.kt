@@ -1,6 +1,8 @@
 package com.odininputmirror.data
 
 import android.content.Context
+import com.odininputmirror.domain.model.ComboAction
+import com.odininputmirror.domain.model.ComboTrigger
 import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
 import com.odininputmirror.domain.repository.MirrorSettingsRepository
@@ -18,6 +20,7 @@ class AndroidMirrorSettingsRepository(context: Context) : MirrorSettingsReposito
             comboHoldKillApp = prefs.getBoolean(KEY_COMBO_HOLD_KILL_APP, false),
             virtualMouse = prefs.getBoolean(KEY_VIRTUAL_MOUSE, false),
             rumble = prefs.getBoolean(KEY_RUMBLE, true),
+            comboTriggers = comboTriggersFromPrefs { prefs.getString(it, null) },
             autoMirrorEnabled = prefs.getBoolean(KEY_AUTO_MIRROR_ENABLED, true),
             expectedRunning = prefs.getBoolean(KEY_EXPECTED_RUNNING, false),
             startedAt = prefs.getLong(KEY_STARTED_AT, 0L),
@@ -62,6 +65,20 @@ class AndroidMirrorSettingsRepository(context: Context) : MirrorSettingsReposito
     override fun setVirtualMouseEnabled(enabled: Boolean) = setLiveOption(KEY_VIRTUAL_MOUSE, enabled)
 
     override fun setRumbleEnabled(enabled: Boolean) = setLiveOption(KEY_RUMBLE, enabled)
+
+    override fun setComboTrigger(action: ComboAction, trigger: ComboTrigger) = synchronized(generationLock) {
+        prefs.edit()
+            .putString(action.prefsKey, trigger.toPrefs())
+            .putLong(KEY_CONFIG_GENERATION, prefs.getLong(KEY_CONFIG_GENERATION, 0L) + 1)
+            .apply()
+    }
+
+    override fun resetComboTriggers() = synchronized(generationLock) {
+        prefs.edit().apply {
+            ComboAction.entries.forEach { remove(it.prefsKey) }
+            putLong(KEY_CONFIG_GENERATION, prefs.getLong(KEY_CONFIG_GENERATION, 0L) + 1)
+        }.apply()
+    }
 
     // Options the running daemon can adopt without being restarted. The generation advances in the
     // same commit as the value: it is the number the daemon acknowledges once it has adopted the

@@ -10,6 +10,8 @@ data class MirrorSettings(
     val virtualMouse: Boolean = false,
     // Game vibration goes to the external controller instead of the handheld.
     val rumble: Boolean = true,
+    // Which buttons fire each shortcut.
+    val comboTriggers: ComboTriggers = ComboTriggers.DEFAULT,
     val autoMirrorEnabled: Boolean = true,
     val expectedRunning: Boolean = false,
     val startedAt: Long = 0L,

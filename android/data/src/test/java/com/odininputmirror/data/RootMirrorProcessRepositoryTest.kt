@@ -4,6 +4,9 @@ import com.odininputmirror.domain.model.Binding
 import com.odininputmirror.domain.model.CaptureResult
 import com.odininputmirror.domain.model.ControlRef
 import com.odininputmirror.domain.model.ControllerMapping
+import com.odininputmirror.domain.model.ComboAction
+import com.odininputmirror.domain.model.ComboTrigger
+import com.odininputmirror.domain.model.ComboTriggers
 import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
 import com.odininputmirror.domain.model.RumbleState
@@ -188,6 +191,7 @@ class RootMirrorProcessRepositoryTest {
                 homeAsBack = true,
                 comboHoldKillApp = false,
                 virtualMouse = true,
+                comboTriggers = ComboTriggers.DEFAULT.with(ComboAction.BACK, ComboTrigger(listOf(314, 304))),
                 configGeneration = 3L,
             )
         )
@@ -197,6 +201,9 @@ class RootMirrorProcessRepositoryTest {
         assertTrue(config.contains("\"home_as_back\": true"))
         assertTrue(config.contains("\"combo_hold_kill_app\": false"))
         assertTrue(config.contains("\"virtual_mouse\": true"))
+        assertTrue(config.contains("\"kill_app\": [314, 315]"))
+        assertTrue(config.contains("\"mouse\": [314, 318]"))
+        assertTrue(config.contains("\"back\": [314, 304]"))
     }
 
     /**
@@ -267,7 +274,12 @@ class RootMirrorProcessRepositoryTest {
         )
 
         val delivered = reloading.applyLiveSettings(
-            MirrorSettings(configGeneration = 9L, homeAsBack = true, virtualMouse = false),
+            MirrorSettings(
+                configGeneration = 9L,
+                homeAsBack = true,
+                virtualMouse = false,
+                comboTriggers = ComboTriggers.DEFAULT.with(ComboAction.MOUSE, ComboTrigger(listOf(310, 311))),
+            ),
             ControllerMapping(listOf(Binding(ControlRef.button(304), ControlRef.button(307)))),
         )
 
@@ -277,6 +289,7 @@ class RootMirrorProcessRepositoryTest {
         assertTrue(config.contains("\"generation\": 9"))
         assertTrue(config.contains("\"home_as_back\": true"))
         assertTrue(config.contains("\"virtual_mouse\": false"))
+        assertTrue(config.contains("\"mouse\": [310, 311]"))
         assertTrue(config.contains("\"bindings\": [[0, 304, 0, 0, 307, 0]]"))
         // The reload must never travel through PServer: that queue is serialized process-wide, and
         // keeping a toggle off it is the whole reason the fifo exists.
@@ -550,6 +563,14 @@ class RootMirrorProcessRepositoryTest {
         assertEquals(null, parseCaptureLine("out 3 x 1"))
     }
 
+    @Test
+    fun parsesWhatAChordStepReports() {
+        assertEquals(CaptureResult.Chord(listOf(314, 305)), parseCaptureLine("chord 314 305"))
+        assertEquals(CaptureResult.Chord(listOf(316)), parseCaptureLine("chord 316"))
+        assertEquals(CaptureResult.ChordAxis, parseCaptureLine("chord_axis"))
+        assertEquals(null, parseCaptureLine("chord x"))
+    }
+
     private companion object {
         val FAKE_BINARY = "fake-binary".toByteArray()
     }
@@ -593,6 +614,17 @@ private class FakeSettingsRepository(
 
     override fun setRumbleEnabled(enabled: Boolean) {
         state = state.copy(rumble = enabled)
+    }
+
+    override fun setComboTrigger(action: ComboAction, trigger: ComboTrigger) {
+        state = state.copy(
+            comboTriggers = state.comboTriggers.with(action, trigger),
+            configGeneration = state.configGeneration + 1,
+        )
+    }
+
+    override fun resetComboTriggers() {
+        state = state.copy(comboTriggers = ComboTriggers.DEFAULT, configGeneration = state.configGeneration + 1)
     }
 
     override fun setAutoMirrorEnabled(enabled: Boolean) {
