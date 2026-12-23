@@ -131,7 +131,7 @@ lists such pads from `/sys/bus/usb/devices`. Options:
 | `--hidden-state-file PATH` | Where the daemon records what it hid (`input_mirror.hidden`), so a crash can be healed. |
 | `--rumble-state-file PATH` | Where the daemon records `vibrate_input_devices` before setting it to 1 (`input_mirror.rumble`). Without it the daemon never touches the setting, so it never creates the rumble sink. |
 | `--usb-state-file PATH` | Where the daemon records a claimed USB pad as `bus dev iface` (`input_mirror.usb`), so a crash can hand it back to its kernel driver. SDL's libusb hold on a pad is recorded the same way. |
-| `--input-driver auto\|sdl\|kernel` | Who reads the pad. `auto` (the default): SDL when the source is a pad SDL has a HIDAPI driver for (its hidraw node, or its USB interface through libusb), the kernel otherwise or when SDL does not open it within 3 s. `sdl`: the same for now (it still falls back). `kernel`: never SDL. |
+| `--input-driver auto\|sdl\|kernel` | Who reads the pad. `auto` (the default): SDL when the source is a pad SDL has a HIDAPI driver for (its hidraw node, or its USB interface through libusb), the kernel otherwise, at once when no SDL driver takes the pad, or when SDL does not open it within 3 s. `sdl`: the same for now (it still falls back). `kernel`: never SDL. |
 | `--config-file PATH` | The live config (`input_mirror.config.json`). |
 | `--control-fifo PATH` | The command channel (`input_mirror.ctl`). |
 | `--capture-file PATH` | Where capture results are appended (`input_mirror.capture`). |
@@ -296,6 +296,10 @@ backends need Java, which a root daemon does not have. The patch keeps `SDL_PLAT
 bionic and lets libusb link statically. libudev-zero answers SDL's libudev calls from sysfs, since
 Android runs no udev daemon; SDL finds those symbols with `dlsym`, so the daemon links it whole and with
 `--export-dynamic`.
+
+`sdl-3.4.0-no-driver.patch` lets the daemon ask whether SDL has turned a device down
+(`HIDAPI_IsPathWithoutDriver`). SDL never offers a device to its drivers twice, so a plain HID pad goes
+to the kernel right away instead of losing its first 3 s.
 
 It targets `arm64-v8a` and drops the result into
 `android/app/src/main/assets/input_mirror/input_mirror`, which is tracked intentionally so users

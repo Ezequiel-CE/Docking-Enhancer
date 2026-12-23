@@ -39,6 +39,9 @@ _Static_assert((int)SDLM_AXIS_RIGHT_TRIGGER == (int)SDL_GAMEPAD_AXIS_RIGHT_TRIGG
 // A pipe write of at most PIPE_BUF bytes is atomic, so the loop never reads half a batch.
 #define BATCH_MAX 64
 
+// Added by our SDL patch: SDL has listed the device at `path` and none of its drivers takes it.
+extern bool HIDAPI_IsPathWithoutDriver(const char *path);
+
 struct rumble_cmd {
     unsigned short strong, weak, duration_ms;
 };
@@ -210,6 +213,11 @@ static void *thread_main(void *unused) {
             if (pad == NULL) {
                 fprintf(stderr, "sdl: open failed: %s\n", SDL_GetError());
             }
+            break;
+        }
+        // SDL never offers a device to its drivers again, so waiting out the bound would only keep a
+        // plain HID pad dead for its first seconds: the kernel can have it now.
+        if (HIDAPI_IsPathWithoutDriver(st.path)) {
             break;
         }
         SDL_Delay(20);

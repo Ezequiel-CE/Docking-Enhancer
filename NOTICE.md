@@ -46,7 +46,7 @@ in `third-party/sdl/VERSIONS` with the patches in `third-party/sdl/patches`. The
   >    the original software.
   > 3. This notice may not be removed or altered from any source distribution.
 
-  The version built here is altered by `third-party/sdl/patches/sdl-3.4.0.patch`.
+  The version built here is altered by the patches in `third-party/sdl/patches`.
 
   SDL3 includes **HIDAPI** (Copyright (c) 2010, Alan Ott, Signal 11 Software), used here under its
   BSD-style licence: `third-party/sdl/licenses/hidapi-LICENSE-bsd.txt`.

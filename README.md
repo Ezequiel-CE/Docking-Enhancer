@@ -155,7 +155,7 @@ The mirror daemon (`input_mirror`) links these libraries statically. Their full 
 
 | Component | License | Text |
 |---|---|---|
-| [SDL3](https://libsdl.org) 3.4.0, altered by [our patch](third-party/sdl/patches/sdl-3.4.0.patch) | zlib | [SDL3-LICENSE.txt](third-party/sdl/licenses/SDL3-LICENSE.txt) |
+| [SDL3](https://libsdl.org) 3.4.0, altered by [our patches](third-party/sdl/patches) | zlib | [SDL3-LICENSE.txt](third-party/sdl/licenses/SDL3-LICENSE.txt) |
 | HIDAPI (part of SDL3) | BSD-style (one of its three options) | [hidapi-LICENSE.txt](third-party/sdl/licenses/hidapi-LICENSE.txt), [hidapi-LICENSE-bsd.txt](third-party/sdl/licenses/hidapi-LICENSE-bsd.txt) |
 | [libusb](https://libusb.info) 1.0.27 | GNU LGPL v2.1 | [libusb-COPYING.txt](third-party/sdl/licenses/libusb-COPYING.txt) |
 | [libudev-zero](https://github.com/illiliti/libudev-zero) | ISC | [libudev-zero-LICENSE.txt](third-party/sdl/licenses/libudev-zero-LICENSE.txt) |
