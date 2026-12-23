@@ -338,6 +338,11 @@ internal fun parseCaptureLine(line: String): CaptureResult? {
             if (values.any { it == null }) null else CaptureResult.Forwarded(values[0]!!, values[1]!!, values[2]!!)
         }
 
+        parts.size == 5 && parts[0] == "range" -> {
+            val values = parts.drop(1).mapNotNull { it.toIntOrNull() }
+            if (values.size != 4) null else CaptureResult.AxisRange(values[0], values[1], values[2], values[3])
+        }
+
         else -> null
     }
 }

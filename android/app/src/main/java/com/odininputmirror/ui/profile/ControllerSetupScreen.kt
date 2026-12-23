@@ -42,12 +42,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.odininputmirror.domain.model.GamepadRole
 import com.odininputmirror.domain.model.MappingSlot
 import com.odininputmirror.domain.model.PadFamily
 import com.odininputmirror.domain.model.SlotIcon
 import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.profile.RoleTarget
+import com.odininputmirror.domain.profile.StickPositions
 import com.odininputmirror.domain.profile.WizardStep
 import com.odininputmirror.ui.AppButton
 import com.odininputmirror.ui.CardShape
@@ -58,6 +60,7 @@ import com.odininputmirror.ui.FootNote
 import com.odininputmirror.ui.Hints
 import com.odininputmirror.ui.ScreenTitle
 import com.odininputmirror.ui.theme.Palette
+import kotlinx.coroutines.flow.StateFlow
 
 /** Everything the mapping screens can ask for. */
 class ControllerSetupActions(
@@ -88,6 +91,7 @@ private sealed interface Step {
 internal fun ControllerSetupScreen(
     family: PadFamily,
     test: TestUiState,
+    sticks: StateFlow<StickPositions?>,
     wizard: WizardUiState,
     remap: RemapUiState,
     /** Something the user should know about this pad's mapping, or null. */
@@ -106,7 +110,7 @@ internal fun ControllerSetupScreen(
     when {
         wizard.open -> MapAllScreen(family, wizard, actions.onCancelMapping)
         picking != null -> PickScreen(family, picking, test.slots, remap, actions)
-        now is Step.TryIt -> TryItScreen(family, test, toButtons)
+        now is Step.TryIt -> TryItScreen(family, test, sticks, toButtons)
         now is Step.Presets -> PresetsScreen(
             family = family,
             slots = test.slots,
@@ -597,7 +601,13 @@ private fun WizardStep.stickWay(): String =
  * accident while trying buttons.
  */
 @Composable
-private fun TryItScreen(family: PadFamily, test: TestUiState, onLeave: () -> Unit) {
+private fun TryItScreen(
+    family: PadFamily,
+    test: TestUiState,
+    sticks: StateFlow<StickPositions?>,
+    onLeave: () -> Unit,
+) {
+    val live = sticks.collectAsStateWithLifecycle()
     val blocker = test.blocker
     // B from the pad under test arrives as Back: it is a test press, unless there is nothing to test.
     BackHandler { if (blocker != null) onLeave() }
@@ -623,7 +633,7 @@ private fun TryItScreen(family: PadFamily, test: TestUiState, onLeave: () -> Uni
                     .pointerInput(Unit) { detectTapGestures { onLeave() } },
                 contentAlignment = Alignment.Center,
             ) {
-                ControllerDrawing(family, test.lit, Modifier.width(690.dp), light = Palette.accent)
+                ControllerDrawing(family, test.lit, Modifier.width(690.dp), light = Palette.accent, sticks = { live.value })
             }
             FootNote("Press both sticks in together to leave, or tap the screen.")
         }

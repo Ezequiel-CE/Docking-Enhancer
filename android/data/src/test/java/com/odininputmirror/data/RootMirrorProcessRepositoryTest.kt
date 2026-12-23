@@ -564,6 +564,8 @@ class RootMirrorProcessRepositoryTest {
         assertEquals(CaptureResult.Forwarded(1, 305, 1), parseCaptureLine("out 1 305 1"))
         assertEquals(CaptureResult.Forwarded(3, 0, -42), parseCaptureLine("out 3 0 -42"))
         assertEquals(null, parseCaptureLine("out 3 x 1"))
+        assertEquals(CaptureResult.AxisRange(0, -32768, 32767, 0), parseCaptureLine("range 0 -32768 32767 0"))
+        assertEquals(null, parseCaptureLine("range 0 x 32767 0"))
     }
 
     @Test

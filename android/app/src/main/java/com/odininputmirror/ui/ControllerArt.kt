@@ -36,6 +36,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.odininputmirror.domain.model.PadFamily
 import com.odininputmirror.domain.model.SlotIcon
+import com.odininputmirror.domain.profile.StickPositions
 import com.odininputmirror.ui.profile.padName
 import com.odininputmirror.ui.profile.printedColour
 import com.odininputmirror.ui.theme.AppFont
@@ -46,6 +47,11 @@ import com.odininputmirror.ui.theme.Palette
 private const val ART_WIDTH = 640f
 private const val ART_HEIGHT = 500f
 private const val ART_TOP = 35f
+
+// A stick that follows the real one: its well, its cap, and how far the cap goes from the middle.
+private const val LIVE_WELL = 50f
+private const val LIVE_CAP = 21f
+private const val LIVE_TRAVEL = LIVE_WELL - LIVE_CAP
 
 /** Where the parts of one family's controller sit. */
 private class PadShape(
@@ -124,7 +130,7 @@ private val RIGHT_STICK_WAYS = mapOf(
 
 /**
  * The connected controller, drawn the way its [family] looks. Only a picture: the controls in [lit]
- * light up in [light] and a lit stick leans that way. Nothing here takes focus, because a D-pad moving
+ * light up in [light] and a lit stick leans that way, or follows [sticks] when it says where they are. Nothing here takes focus, because a D-pad moving
  * across a drawing goes wherever geometry says rather than where the user meant.
  */
 @Composable
@@ -137,6 +143,8 @@ internal fun ControllerDrawing(
     marked: Set<SlotIcon> = emptySet(),
     /** Breathe, for the one control being asked for. */
     pulsing: Boolean = false,
+    /** Read while drawing, so a moving stick only draws the picture again. */
+    sticks: () -> StickPositions? = { null },
 ) {
     val measurer = rememberTextMeasurer(cacheSize = 32)
     val glow = if (pulsing) {
@@ -157,7 +165,7 @@ internal fun ControllerDrawing(
     ) {
         scale(size.width / ART_WIDTH, pivot = Offset.Zero) {
             translate(top = ART_TOP) {
-                PadPainter(this, family, shape, lit, lerp(Palette.part, light, glow), marked, measurer).paint()
+                PadPainter(this, family, shape, lit, lerp(Palette.part, light, glow), marked, measurer, sticks()).paint()
             }
         }
     }
@@ -171,14 +179,15 @@ private class PadPainter(
     private val light: Color,
     private val marked: Set<SlotIcon>,
     private val measurer: TextMeasurer,
+    private val sticks: StickPositions?,
 ) {
     fun paint() {
         shoulders()
         scope.drawPath(shape.body, Palette.surface)
         scope.drawPath(shape.body, Palette.accent, style = Stroke(3f))
         middle()
-        stick(shape.leftStick, SlotIcon.LEFT_STICK_CLICK, LEFT_STICK_WAYS)
-        stick(shape.rightStick, SlotIcon.RIGHT_STICK_CLICK, RIGHT_STICK_WAYS)
+        stick(shape.leftStick, SlotIcon.LEFT_STICK_CLICK, LEFT_STICK_WAYS, sticks?.let { Offset(it.leftX, it.leftY) })
+        stick(shape.rightStick, SlotIcon.RIGHT_STICK_CLICK, RIGHT_STICK_WAYS, sticks?.let { Offset(it.rightX, it.rightY) })
         dpad()
         face()
         marks()
@@ -280,7 +289,8 @@ private class PadPainter(
         }
     }
 
-    private fun stick(at: Offset, click: SlotIcon, ways: Map<SlotIcon, Offset>) {
+    private fun stick(at: Offset, click: SlotIcon, ways: Map<SlotIcon, Offset>, position: Offset?) {
+        if (position != null) return liveStick(at, click, position)
         var lean = Offset.Zero
         ways.forEach { (icon, way) -> if (icon in lit) lean += way * 12f }
         val leaning = lean != Offset.Zero
@@ -289,6 +299,17 @@ private class PadPainter(
         scope.drawCircle(if (leaning) light else Palette.partEdge, 45f, at, style = Stroke(4f))
         circle(click, cap, 33f)
         scope.drawCircle(if (click in lit) Palette.screen else Palette.borderStrong, 20f, cap, style = Stroke(2f))
+    }
+
+    /** A wider well and a smaller cap than the still picture, so the whole travel can be seen. */
+    private fun liveStick(at: Offset, click: SlotIcon, position: Offset) {
+        // Both axes can be at their end at once; the cap stays in its round well.
+        val reach = position.getDistance()
+        val cap = at + position * (LIVE_TRAVEL / maxOf(reach, 1f))
+        scope.drawCircle(Palette.screen, LIVE_WELL, at)
+        scope.drawCircle(lerp(Palette.partEdge, light, reach.coerceAtMost(1f)), LIVE_WELL, at, style = Stroke(4f))
+        circle(click, cap, LIVE_CAP)
+        scope.drawCircle(if (click in lit) Palette.screen else Palette.borderStrong, 12f, cap, style = Stroke(2f))
     }
 
     private fun dpad() = with(scope) {

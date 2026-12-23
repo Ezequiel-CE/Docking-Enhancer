@@ -76,6 +76,12 @@ void monitor_end(struct capture *c);
 /** Append one forwarded event as `out <type> <code> <value>`; SYN is skipped. No-op when off. */
 void monitor_note(const struct capture *c, const struct input_event *event);
 
+/**
+ * Append each axis of the target as `range <code> <min> <max> <rest>` and where it is now as an `out`
+ * line, so the reader can place a stick exactly. `current` is indexed by axis code. No-op when off.
+ */
+void monitor_ranges(const struct capture *c, const struct axis_range *target, const int *current);
+
 /** True once monitor mode has gone 30 s without a command: its owner is presumably gone. */
 int monitor_expired(const struct capture *c, long long now_ms);
 

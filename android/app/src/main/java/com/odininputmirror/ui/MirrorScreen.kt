@@ -110,6 +110,7 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
                 ControllerSetupScreen(
                     family = state.externalDevice?.family ?: PadFamily.XBOX,
                     test = testState,
+                    sticks = viewModel.controllerTest.sticks,
                     wizard = wizardState,
                     remap = remapState,
                     note = mappingNote(state.profileSource, state.migrationLost),

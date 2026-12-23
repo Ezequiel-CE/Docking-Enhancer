@@ -491,6 +491,25 @@ static void monitor_echoes_forwarded_events(void) {
     unlink(monitor_path);
 }
 
+static void monitor_tells_the_target_ranges(void) {
+    struct mirror_state s;
+    monitored_state(&s);
+    memset(s.target_axes, 0, sizeof(s.target_axes));
+    s.target_axes[ABS_X] = (struct axis_range){.present = 1, .minimum = -32768, .maximum = 32767, .rest = 0};
+    s.abs_last[ABS_X] = 1200;
+    char log[256];
+
+    monitor_ranges(&s.capture, s.target_axes, s.abs_last);
+    read_monitor(log, sizeof(log));
+    CHECK(strcmp(log, "") == 0);
+
+    monitor_begin(&s.capture, now_ms());
+    monitor_ranges(&s.capture, s.target_axes, s.abs_last);
+    read_monitor(log, sizeof(log));
+    CHECK(strcmp(log, "range 0 -32768 32767 0\nout 3 0 1200\n") == 0);
+    unlink(monitor_path);
+}
+
 static void monitor_expires_and_yields_to_capture(void) {
     struct capture c;
     memset(&c, 0, sizeof(c));
@@ -2439,6 +2458,7 @@ int main(void) {
         {"a kernel-layout pad is bridged to a HID target", a_kernel_layout_pad_is_bridged_to_a_hid_target},
         {"a stick sampled at its limit rests in the middle", a_stick_sampled_at_its_limit_rests_in_the_middle},
         {"monitor echoes forwarded events", monitor_echoes_forwarded_events},
+        {"monitor tells the target ranges", monitor_tells_the_target_ranges},
         {"monitor expires and yields to capture", monitor_expires_and_yields_to_capture},
         {"control parses monitor commands", control_parses_monitor_commands},
         {"a short home press sends back", a_short_home_press_sends_back},

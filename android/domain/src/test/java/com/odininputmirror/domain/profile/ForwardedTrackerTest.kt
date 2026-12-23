@@ -1,5 +1,6 @@
 package com.odininputmirror.domain.profile
 
+import com.odininputmirror.domain.model.CaptureResult
 import com.odininputmirror.domain.model.SlotIcon
 import com.odininputmirror.domain.model.mappingSlots
 import com.odininputmirror.domain.model.odinFallbackTraits
@@ -37,7 +38,30 @@ class ForwardedTrackerTest {
         assertTrue(tracker.lit().isEmpty())
     }
 
+    @Test
+    fun sticksFollowTheExactPositionOnceTheRangesAreKnown() {
+        assertEquals(null, tracker.sticks())
+        STICK_AXES.forEach { tracker.range(CaptureResult.AxisRange(it, -32768, 32767, 0)) }
+        assertEquals(StickPositions(0f, 0f, 0f, 0f), tracker.sticks())
+        tracker.feed(EV_ABS, 0x00, 8192)
+        tracker.feed(EV_ABS, 0x01, -32768)
+        val sticks = tracker.sticks()!!
+        assertEquals(0.25f, sticks.leftX, 0.001f)
+        assertEquals(-1f, sticks.leftY, 0.001f)
+        assertEquals(setOf(SlotIcon.LEFT_STICK_UP), tracker.lit())
+    }
+
+    @Test
+    fun anUnevenRangeStillReachesBothEnds() {
+        STICK_AXES.forEach { tracker.range(CaptureResult.AxisRange(it, 0, 255, 128)) }
+        tracker.feed(EV_ABS, 0x00, 0)
+        assertEquals(-1f, tracker.sticks()!!.leftX, 0.001f)
+        tracker.feed(EV_ABS, 0x00, 255)
+        assertEquals(1f, tracker.sticks()!!.leftX, 0.001f)
+    }
+
     private companion object {
+        val STICK_AXES = listOf(0x00, 0x01, 0x02, 0x05)
         const val EV_KEY = 1
         const val EV_ABS = 3
     }

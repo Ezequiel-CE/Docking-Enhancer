@@ -901,6 +901,7 @@ else
     kill $T19GE 2>/dev/null
 
     expect_contains $MONLOG "out 1 304 1" "el log repite el boton que llego al target"
+    expect_contains $MONLOG "range 0 " "el log dice el recorrido de los ejes del target"
     if [ -s $TMP/t19.out ]; then
         ok "sigue reenviando con el monitor prendido"
     else

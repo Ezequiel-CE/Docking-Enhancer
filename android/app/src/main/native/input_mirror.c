@@ -1751,6 +1751,7 @@ int main(int argc, char **argv) {
             reset_combos(&s);
         } else if (command == CONTROL_MONITOR_ON) {
             monitor_begin(&s.capture, now_ms());
+            monitor_ranges(&s.capture, s.target_axes, s.abs_last);
         } else if (command == CONTROL_MONITOR_OFF) {
             monitor_end(&s.capture);
         }

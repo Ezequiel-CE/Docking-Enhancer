@@ -27,6 +27,9 @@ sealed interface CaptureResult {
 
     /** Monitor mode: one event the daemon wrote to the TARGET, after mapping. */
     data class Forwarded(val type: Int, val code: Int, val value: Int) : CaptureResult
+
+    /** Monitor mode: how far one of the target's axes goes, and where it sits untouched. */
+    data class AxisRange(val code: Int, val min: Int, val max: Int, val rest: Int) : CaptureResult
 }
 
 /**

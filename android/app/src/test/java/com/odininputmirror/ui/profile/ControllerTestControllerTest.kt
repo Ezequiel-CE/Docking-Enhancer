@@ -50,6 +50,20 @@ class ControllerTestControllerTest {
     }
 
     @Test
+    fun theSticksFollowWhatTheDaemonForwards() {
+        val process = FakeProcess()
+        val controller = ControllerTestController(FakeDevices(), process, scope)
+        controller.open("Pad")
+        awaitUntil("the monitor never started") { "beginMonitor" in process.calls }
+        listOf(0x00, 0x01, 0x02, 0x05).forEach { process.push(CaptureResult.AxisRange(it, -100, 100, 0)) }
+        process.push(CaptureResult.Forwarded(EV_ABS, 0x00, 10))
+        awaitUntil("a light push never moved the stick") { controller.sticks.value?.leftX == 0.1f }
+        assertTrue(controller.state.value.lit.isEmpty())
+        runBlocking { controller.pause() }
+        assertEquals(null, controller.sticks.value)
+    }
+
+    @Test
     fun aMirrorThatIsNotRunningShowsTheBlocker() {
         val process = FakeProcess().apply { monitorAccepted = false }
         val controller = ControllerTestController(FakeDevices(), process, scope)
