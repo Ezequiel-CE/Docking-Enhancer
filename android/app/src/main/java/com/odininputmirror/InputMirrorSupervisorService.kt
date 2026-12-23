@@ -481,6 +481,7 @@ class InputMirrorSupervisorService : Service() {
                 favoriteExternalId = settings.favoriteExternalId,
                 favoriteExternalName = settings.favoriteExternalName,
                 rumble = settings.rumble,
+                rumbleStrength = settings.rumbleStrength,
                 comboTriggers = settings.comboTriggers,
                 rumbleState = if (mirrorRunning) {
                     runCatching { graph.processRepository.readHeartbeat()?.rumble }.getOrNull()

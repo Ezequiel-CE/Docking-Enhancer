@@ -30,4 +30,7 @@ data class ControllerDevice(
     // only its model and name. [guid] cannot tell two pads of the same model apart; this can, as long
     // as they report a MAC or serial, or sit in different ports. Null for the internal controller.
     val stableId: String? = null,
+    val family: PadFamily = PadFamily.XBOX,
+    // Null when the kernel does not say, and for the internal controller.
+    val connection: PadConnection? = null,
 )

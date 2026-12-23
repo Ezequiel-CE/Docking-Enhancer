@@ -309,6 +309,7 @@ class MappingWizardControllerTest {
         override fun setComboHoldKillAppEnabled(enabled: Boolean) = Unit
         override fun setVirtualMouseEnabled(enabled: Boolean) = Unit
         override fun setRumbleEnabled(enabled: Boolean) = Unit
+        override fun setRumbleStrength(percent: Int) = Unit
         override fun setComboTrigger(action: ComboAction, trigger: ComboTrigger) = Unit
         override fun resetComboTriggers() = Unit
         override fun setAutoMirrorEnabled(enabled: Boolean) = Unit

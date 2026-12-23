@@ -20,6 +20,7 @@ class AndroidMirrorSettingsRepository(context: Context) : MirrorSettingsReposito
             comboHoldKillApp = prefs.getBoolean(KEY_COMBO_HOLD_KILL_APP, false),
             virtualMouse = prefs.getBoolean(KEY_VIRTUAL_MOUSE, false),
             rumble = prefs.getBoolean(KEY_RUMBLE, true),
+            rumbleStrength = prefs.getInt(KEY_RUMBLE_STRENGTH, 100).coerceIn(0, 100),
             comboTriggers = comboTriggersFromPrefs { prefs.getString(it, null) },
             autoMirrorEnabled = prefs.getBoolean(KEY_AUTO_MIRROR_ENABLED, true),
             expectedRunning = prefs.getBoolean(KEY_EXPECTED_RUNNING, false),
@@ -65,6 +66,13 @@ class AndroidMirrorSettingsRepository(context: Context) : MirrorSettingsReposito
     override fun setVirtualMouseEnabled(enabled: Boolean) = setLiveOption(KEY_VIRTUAL_MOUSE, enabled)
 
     override fun setRumbleEnabled(enabled: Boolean) = setLiveOption(KEY_RUMBLE, enabled)
+
+    override fun setRumbleStrength(percent: Int) = synchronized(generationLock) {
+        prefs.edit()
+            .putInt(KEY_RUMBLE_STRENGTH, percent)
+            .putLong(KEY_CONFIG_GENERATION, prefs.getLong(KEY_CONFIG_GENERATION, 0L) + 1)
+            .apply()
+    }
 
     override fun setComboTrigger(action: ComboAction, trigger: ComboTrigger) = synchronized(generationLock) {
         prefs.edit()

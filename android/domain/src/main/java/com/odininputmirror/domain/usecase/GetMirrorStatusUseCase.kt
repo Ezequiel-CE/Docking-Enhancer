@@ -32,6 +32,7 @@ class GetMirrorStatusUseCase(
             favoriteExternalId = settings.favoriteExternalId,
             favoriteExternalName = settings.favoriteExternalName,
             rumble = settings.rumble,
+            rumbleStrength = settings.rumbleStrength,
             comboTriggers = settings.comboTriggers,
             rumbleState = if (running) mirrorProcessRepository.readHeartbeat()?.rumble else null,
         )

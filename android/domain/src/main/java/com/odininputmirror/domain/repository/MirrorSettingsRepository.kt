@@ -13,6 +13,8 @@ interface MirrorSettingsRepository {
     fun setComboHoldKillAppEnabled(enabled: Boolean)
     fun setVirtualMouseEnabled(enabled: Boolean)
     fun setRumbleEnabled(enabled: Boolean)
+    /** [percent] of the vibration a game asks for, 0 to 100. */
+    fun setRumbleStrength(percent: Int)
     /** Change the buttons behind [action]. Live, like the toggles: it advances the config generation. */
     fun setComboTrigger(action: ComboAction, trigger: ComboTrigger)
 

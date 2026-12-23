@@ -50,6 +50,7 @@ internal class RootMirrorProcessRepository(
                 comboHoldKillApp = request.comboHoldKillApp,
                 virtualMouse = request.virtualMouse,
                 rumble = request.rumble,
+                rumbleStrength = request.rumbleStrength,
                 triggers = request.comboTriggers,
                 mapping = request.mapping,
             ),
@@ -200,6 +201,7 @@ internal class RootMirrorProcessRepository(
                 comboHoldKillApp = settings.comboHoldKillApp,
                 virtualMouse = settings.virtualMouse,
                 rumble = settings.rumble,
+                rumbleStrength = settings.rumbleStrength,
                 triggers = settings.comboTriggers,
                 mapping = mapping,
             ),
@@ -369,6 +371,7 @@ private fun configJson(
     comboHoldKillApp: Boolean,
     virtualMouse: Boolean,
     rumble: Boolean,
+    rumbleStrength: Int,
     triggers: ComboTriggers,
     mapping: ControllerMapping,
 ): String = """
@@ -378,6 +381,7 @@ private fun configJson(
       "combo_hold_kill_app": $comboHoldKillApp,
       "virtual_mouse": $virtualMouse,
       "rumble": $rumble,
+      "rumble_strength": $rumbleStrength,
       "triggers": {
         "kill_app": ${triggers.killApp.codes},
         "mouse": ${triggers.mouse.codes},

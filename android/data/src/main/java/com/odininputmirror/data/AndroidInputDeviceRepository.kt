@@ -3,6 +3,8 @@ package com.odininputmirror.data
 import android.view.InputDevice
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.MappingKey
+import com.odininputmirror.domain.model.PadConnection
+import com.odininputmirror.domain.model.PadFamily
 import com.odininputmirror.domain.model.SdlPad
 import com.odininputmirror.domain.model.TargetTraits
 import com.odininputmirror.domain.profile.ControllerIdentity
@@ -287,6 +289,13 @@ internal class AndroidInputDeviceRepository(
             val port = if (device.startsWith("/dev/")) usbInterfaceOf(syspath) else null
             "$vendorProduct/port/" + (port ?: device.removeSuffix("#0"))
         },
+        family = PadFamily.of(driver, vendorProduct),
+        // SDL reads a pad over libusb (a source that is no /dev node) or through a HID node.
+        connection = if (!source.startsWith("sdl:/dev/") || usbInterfaceOf(syspath) != null) {
+            PadConnection.USB
+        } else {
+            PadConnection.BLUETOOTH
+        },
     )
 
     // "1-1.2.2:1.0" from ".../1-1.2.2/1-1.2.2:1.0/0003:057E:2009.001A": the USB interface a HID node
@@ -324,6 +333,7 @@ internal class AndroidInputDeviceRepository(
         mappingKey = MappingKey.of(vendorId, productId),
         // The port, not the bus/device number: those change on every replug, the port does not.
         stableId = String.format(Locale.US, "%04x:%04x/usb/%s", vendorId, productId, port),
+        connection = PadConnection.USB,
     )
 
     // Once per poll: keep what this read says about an unlisted handheld's vendor. Read before
@@ -368,6 +378,8 @@ internal class AndroidInputDeviceRepository(
                 // Same answer the pad got before it was hidden: a favourite being mirrored must still
                 // be recognised as the favourite, or the supervisor would stop it on the next tick.
                 stableId = resolveStableId(entry, procEntries),
+                family = familyOf(entry, procEntries),
+                connection = connectionOf(entry, procEntries),
             ),
         )
     }
@@ -483,6 +495,24 @@ internal class AndroidInputDeviceRepository(
         }
     }
 
+    // The twin's own vendor and bus are the firmware's: both questions are about the pad behind it.
+    private fun realEntryOf(source: ProcInputEntry, entries: List<ProcInputEntry>): ProcInputEntry =
+        if (handheldSnapshot(entries).isFirmwareVendor(source.vendorId)) {
+            pairedRealEntry(source, entries) ?: source
+        } else {
+            source
+        }
+
+    private fun familyOf(source: ProcInputEntry, entries: List<ProcInputEntry>): PadFamily =
+        PadFamily.of(null, String.format(Locale.US, "%04x", realEntryOf(source, entries).vendorId))
+
+    private fun connectionOf(source: ProcInputEntry, entries: List<ProcInputEntry>): PadConnection? =
+        when (realEntryOf(source, entries).bus) {
+            BUS_USB -> PadConnection.USB
+            BUS_BLUETOOTH -> PadConnection.BLUETOOTH
+            else -> null
+        }
+
     /**
      * The real pad behind a firmware twin.
      *
@@ -586,6 +616,8 @@ internal class AndroidInputDeviceRepository(
                     // it has no separate real entry to point at, and it is never the one remapped.
                     mappingKey = if (isInternal) null else resolveMappingKey(entry.name, entries),
                     stableId = if (isInternal) null else resolveStableId(entry, entries),
+                    family = if (isInternal) PadFamily.XBOX else familyOf(entry, entries),
+                    connection = if (isInternal) null else connectionOf(entry, entries),
                 )
             }
     }

@@ -368,9 +368,11 @@ class RootMirrorProcessRepositoryTest {
                 homeAsBack = false,
                 comboHoldKillApp = false,
                 rumble = false,
+                rumbleStrength = 40,
             ),
         )
         assertTrue(files.configFile.readText().contains("\"rumble\": false"))
+        assertTrue(files.configFile.readText().contains("\"rumble_strength\": 40"))
         assertTrue(shell.launchedDaemons.single().contains("--rumble-state-file '${files.rumbleStateFile.absolutePath}'"))
 
         val live = RootMirrorProcessRepository(
@@ -381,8 +383,9 @@ class RootMirrorProcessRepositoryTest {
             procRoot = procRoot,
             sendCommand = { _, _ -> true },
         )
-        live.applyLiveSettings(MirrorSettings(configGeneration = 4L, rumble = true), ControllerMapping())
+        live.applyLiveSettings(MirrorSettings(configGeneration = 4L, rumble = true, rumbleStrength = 70), ControllerMapping())
         assertTrue(files.configFile.readText().contains("\"rumble\": true"))
+        assertTrue(files.configFile.readText().contains("\"rumble_strength\": 70"))
     }
 
     @Test
@@ -610,6 +613,10 @@ private class FakeSettingsRepository(
 
     override fun setVirtualMouseEnabled(enabled: Boolean) {
         state = state.copy(virtualMouse = enabled)
+    }
+
+    override fun setRumbleStrength(percent: Int) {
+        state = state.copy(rumbleStrength = percent)
     }
 
     override fun setRumbleEnabled(enabled: Boolean) {

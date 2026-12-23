@@ -1153,6 +1153,10 @@ private class FakeMirrorSettingsRepository(
         state = state.copy(virtualMouse = enabled)
     }
 
+    override fun setRumbleStrength(percent: Int) {
+        state = state.copy(rumbleStrength = percent)
+    }
+
     override fun setRumbleEnabled(enabled: Boolean) {
         state = state.copy(rumble = enabled)
     }
