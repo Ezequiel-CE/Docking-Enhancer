@@ -1008,6 +1008,16 @@ else
     else
         bad "fuerza al 50%: esperaba la mitad de [$FULL] y llego [$HALF]"
     fi
+    # The app's Test button: a shake nobody's game asked for, at that same strength.
+    : > $FFLOG
+    timeout 2 sh -c "echo 'rumble test' > $RFIFO"
+    sleep 1
+    TESTED=$(sed -n 's/^upload [0-9]* \([0-9]*\) [0-9]* 500$/\1/p' $FFLOG | tail -n 1)
+    if [ -n "$TESTED" ] && [ "$TESTED" -ge 32766 ] && [ "$TESTED" -le 32769 ] && grep -q '^play [0-9]* 1$' $FFLOG; then
+        ok "vibracion de prueba al 50% ($TESTED)"
+    else
+        bad "vibracion de prueba: llego [$(tr '\n' ';' < $FFLOG)]"
+    fi
     NONE=$(strength_config 3 0)
     if [ -z "$NONE" ] || [ "$NONE" = "0" ]; then ok "fuerza al 0%: no vibra"; else bad "fuerza al 0%: llego [$NONE]"; fi
 

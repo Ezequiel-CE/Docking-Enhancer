@@ -533,6 +533,19 @@ static void control_parses_monitor_commands(void) {
     close(fds[1]);
 }
 
+static void control_parses_rumble_test(void) {
+    int fds[2];
+    CHECK(pipe(fds) == 0);
+    fcntl(fds[0], F_SETFL, O_NONBLOCK);
+    (void)!write(fds[1], "rumble test\n", 12);
+    CHECK(drain_control(fds[0]) == CONTROL_RUMBLE_TEST);
+    // A new config that arrived with it must not be lost to it.
+    (void)!write(fds[1], "reload\nrumble test\n", 19);
+    CHECK(drain_control(fds[0]) == CONTROL_RELOAD);
+    close(fds[0]);
+    close(fds[1]);
+}
+
 static int home(struct mirror_state *s, int value) {
     struct input_event ev;
     memset(&ev, 0, sizeof(ev));
@@ -2461,6 +2474,7 @@ int main(void) {
         {"monitor tells the target ranges", monitor_tells_the_target_ranges},
         {"monitor expires and yields to capture", monitor_expires_and_yields_to_capture},
         {"control parses monitor commands", control_parses_monitor_commands},
+        {"control parses rumble test", control_parses_rumble_test},
         {"a short home press sends back", a_short_home_press_sends_back},
         {"a long home hold sends nothing", a_long_home_hold_sends_nothing},
         {"home passes through when the setting is off", home_passes_through_when_the_setting_is_off},

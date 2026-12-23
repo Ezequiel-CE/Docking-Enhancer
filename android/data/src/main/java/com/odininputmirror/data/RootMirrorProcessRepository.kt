@@ -224,6 +224,8 @@ internal class RootMirrorProcessRepository(
 
     override fun endMonitor(): Boolean = sendCommand(files.ensureControlFifo(), MONITOR_OFF_COMMAND)
 
+    override fun testRumble(): Boolean = sendCommand(files.ensureControlFifo(), RUMBLE_TEST_COMMAND)
+
     override fun clearCaptures() {
         files.captureFile.delete()
     }

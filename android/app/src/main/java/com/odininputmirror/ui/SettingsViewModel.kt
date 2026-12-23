@@ -14,6 +14,7 @@ import com.odininputmirror.BuildConfig
 import com.odininputmirror.MirrorStateStore
 import com.odininputmirror.data.AppLog
 import com.odininputmirror.data.InputMirrorGraph
+import com.odininputmirror.domain.model.RumbleHints
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -36,6 +37,8 @@ data class SettingsUiState(
     val resultIsError: Boolean = false,
     // How much of the game's rumble reaches the controller, in percent.
     val rumbleStrength: Int = 100,
+    // Why the last press of Test could not be felt, or null when it could.
+    val rumbleTestProblem: String? = null,
 )
 
 /**
@@ -75,7 +78,7 @@ class SettingsViewModel(private val appContext: Context) : ViewModel() {
      * saved, and stepping from 100 to 50 should be felt once, not five times.
      */
     fun setRumbleStrength(percent: Int, done: Boolean) {
-        _state.update { it.copy(rumbleStrength = percent) }
+        _state.update { it.copy(rumbleStrength = percent, rumbleTestProblem = null) }
         strengthWrite?.cancel()
         if (!done) return
         strengthWrite = viewModelScope.launch {
@@ -85,6 +88,21 @@ class SettingsViewModel(private val appContext: Context) : ViewModel() {
                 graph.setRumbleStrength(percent)
             }
             MirrorStateStore.wake()
+        }
+    }
+
+    /** Shake the controller once, so rumble can be felt without opening a game. */
+    fun testRumble() {
+        val rumble = MirrorStateStore.snapshot.value?.status?.takeIf { it.running }?.rumbleState
+        val problem = RumbleHints.testProblem(rumble, _state.value.rumbleStrength)
+        _state.update { it.copy(rumbleTestProblem = problem) }
+        // A strength still being saved shakes the controller by itself once it lands.
+        if (problem != null || strengthWrite?.isActive == true) return
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!graph.processRepository.testRumble()) {
+                AppLog.w(TAG, "Rumble test did not reach the mirror")
+                _state.update { it.copy(rumbleTestProblem = "The controller did not answer. Try again.") }
+            }
         }
     }
 

@@ -805,6 +805,7 @@ enum control_command {
     CONTROL_CAPTURE_OFF,
     CONTROL_MONITOR_ON,
     CONTROL_MONITOR_OFF,
+    CONTROL_RUMBLE_TEST,
 };
 
 static enum control_command drain_control(int fd) {
@@ -834,6 +835,8 @@ static enum control_command drain_control(int fd) {
             command = CONTROL_MONITOR_OFF;
         } else if (strstr(buffer, "reload") != NULL) {
             command = CONTROL_RELOAD;
+        } else if (strstr(buffer, "rumble test") != NULL) {
+            command = CONTROL_RUMBLE_TEST;
         }
     }
     return command;
@@ -1754,6 +1757,8 @@ int main(int argc, char **argv) {
             monitor_ranges(&s.capture, s.target_axes, s.abs_last);
         } else if (command == CONTROL_MONITOR_OFF) {
             monitor_end(&s.capture);
+        } else if (command == CONTROL_RUMBLE_TEST) {
+            pad_out_rumble(&s.pad, 0xffff, 0xffff, 500);
         }
         if (command == CONTROL_RELOAD) {
             struct config running;

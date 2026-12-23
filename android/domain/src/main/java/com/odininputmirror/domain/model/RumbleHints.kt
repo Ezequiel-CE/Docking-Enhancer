@@ -28,4 +28,13 @@ object RumbleHints {
     fun hintFor(vendorId: Int, productId: Int): String? = hints[MappingKey.of(vendorId, productId)]
 
     fun hintFor(key: MappingKey?): String? = key?.let { hints[it] }
+
+    /** Why a test shake would not be felt, or null when it will. [state] is null while nothing is mirrored. */
+    fun testProblem(state: RumbleState?, strength: Int): String? = when {
+        state == null -> "Connect a controller and start the mirror first."
+        state == RumbleState.OFF -> "Rumble is turned off."
+        state == RumbleState.NO_FF -> NO_RUMBLE
+        strength == 0 -> "The strength is at 0%."
+        else -> null
+    }
 }

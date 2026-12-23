@@ -83,6 +83,9 @@ interface MirrorProcessRepository {
 
     fun endMonitor(): Boolean = false
 
+    /** Ask the running daemon to shake the controller once, at the strength it is running with. */
+    fun testRumble(): Boolean = false
+
     /** Read whatever the daemon has appended to the capture log past [offset]. */
     fun readCaptures(offset: Long): CaptureRead
 

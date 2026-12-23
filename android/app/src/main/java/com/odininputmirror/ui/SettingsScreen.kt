@@ -127,7 +127,12 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, family: PadFamily, onC
                     }
                     AppButton("Restore defaults", viewModel.combos::restoreDefaults, Modifier.padding(top = 10.dp), quiet = true)
                 }
-                StrengthSlider(state.rumbleStrength, viewModel::setRumbleStrength)
+                RumbleStrength(
+                    percent = state.rumbleStrength,
+                    problem = state.rumbleTestProblem,
+                    onChange = viewModel::setRumbleStrength,
+                    onTest = viewModel::testRumble,
+                )
             }
             Column(Modifier.weight(1f).focusGroup(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 Notifications()
@@ -239,6 +244,31 @@ private fun SettingLine(name: String, detail: String, trailing: @Composable RowS
     }
 }
 
+@Composable
+private fun RumbleStrength(
+    percent: Int,
+    /** Why Test did nothing, or null. */
+    problem: String?,
+    onChange: (percent: Int, done: Boolean) -> Unit,
+    onTest: () -> Unit,
+) {
+    Column(Modifier.fillMaxWidth().clip(CardShape).background(Palette.surface).padding(horizontal = 12.dp, vertical = 14.dp)) {
+        Row(
+            modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(16.dp),
+        ) {
+            Text("Rumble strength", Modifier.weight(1f), fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text("$percent%", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+            AppButton("Test", onTest)
+        }
+        StrengthSlider(percent, onChange)
+        if (problem != null) {
+            Text(problem, Modifier.padding(horizontal = 12.dp), color = Palette.textSecondary, fontSize = 18.sp)
+        }
+    }
+}
+
 private const val STRENGTH_STEP = 10
 
 /**
@@ -278,13 +308,8 @@ private fun StrengthSlider(percent: Int, onChange: (percent: Int, done: Boolean)
             }
             .onFocusChanged { focused = it.isFocused }
             .focusable()
-            .padding(horizontal = 24.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
+            .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Rumble strength", Modifier.weight(1f), fontSize = 26.sp, fontWeight = FontWeight.Bold)
-            Text("$percent%", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-        }
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()

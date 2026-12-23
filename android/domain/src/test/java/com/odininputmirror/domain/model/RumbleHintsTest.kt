@@ -34,4 +34,13 @@ class RumbleHintsTest {
         assertEquals(RumbleHints.hintFor(0x3537, 0x1093), RumbleHints.hintFor(MappingKey.of(0x3537, 0x1093)))
         assertNull(RumbleHints.hintFor(null))
     }
+
+    @Test
+    fun testIsOnlyRefusedWhenNothingWouldBeFelt() {
+        assertNull(RumbleHints.testProblem(RumbleState.OK, 50))
+        assertEquals(RumbleHints.NO_RUMBLE, RumbleHints.testProblem(RumbleState.NO_FF, 50))
+        assertEquals("Rumble is turned off.", RumbleHints.testProblem(RumbleState.OFF, 50))
+        assertEquals("The strength is at 0%.", RumbleHints.testProblem(RumbleState.OK, 0))
+        assertTrue(RumbleHints.testProblem(null, 50)!!.startsWith("Connect a controller"))
+    }
 }

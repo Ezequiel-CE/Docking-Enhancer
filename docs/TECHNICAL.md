@@ -183,6 +183,7 @@ value; a list that is there but unusable falls back to the factory one shown abo
 | `capture stick` | Stop forwarding and report the next two axes moved. |
 | `capture chord` | Stop forwarding and report the one or two buttons pressed together, once all are released. |
 | `capture off` | End the capture step and resume forwarding. |
+| `rumble test` | Shake the controller once, at the configured strength. |
 
 A capture step with no command for 30 s ends on its own, so a crashed wizard cannot leave the pad mute.
 
