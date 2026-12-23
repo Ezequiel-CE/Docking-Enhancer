@@ -1,28 +1,25 @@
 package com.odininputmirror.ui
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
@@ -33,7 +30,6 @@ import com.odininputmirror.domain.model.ComboTriggers
 import com.odininputmirror.domain.model.TriggerCheck
 import com.odininputmirror.domain.model.describe
 import com.odininputmirror.ui.theme.Palette
-import kotlinx.coroutines.delay
 
 internal val ComboAction.title: String
     get() = when (this) {
@@ -42,151 +38,155 @@ internal val ComboAction.title: String
         ComboAction.BACK -> "Back"
     }
 
-private val ComboAction.gesture: String
+internal val ComboAction.gesture: String
     get() = when (this) {
-        ComboAction.KILL_APP -> "hold for 3 seconds"
-        ComboAction.MOUSE -> "hold for half a second"
-        ComboAction.BACK -> "tap"
+        ComboAction.KILL_APP -> "Hold for 3 seconds"
+        ComboAction.MOUSE -> "Hold for half a second"
+        ComboAction.BACK -> "Tap"
     }
 
-@Composable
-internal fun ComboSettingsSection(
-    triggers: ComboTriggers,
-    focusFor: Map<ComboAction, FocusRequester>,
-    onChange: (ComboAction) -> Unit,
-    onRestoreDefaults: () -> Unit,
-) {
-    SettingsSection(
-        title = "Combos",
-        description = "The external controller's buttons for each shortcut. Turn the shortcuts on or off on the main screen.",
-    ) {
-        ComboAction.entries.forEach { action ->
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(14.dp),
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(action.title, color = Palette.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-                    Text(
-                        "${triggers.of(action).describe()}, ${action.gesture}",
-                        color = Palette.textSecondary,
-                        fontSize = 13.sp,
-                    )
-                }
-                SettingsButton(
-                    "Change",
-                    Palette.surfaceRaised,
-                    onClick = { onChange(action) },
-                    modifier = Modifier.focusRequester(focusFor.getValue(action)),
-                )
-            }
-        }
-        SettingsButton("Restore defaults", Palette.surface, onRestoreDefaults)
+private val ComboAction.does: String
+    get() = when (this) {
+        ComboAction.KILL_APP -> "close the app"
+        ComboAction.MOUSE -> "turn on the mouse"
+        ComboAction.BACK -> "go back"
     }
-}
 
 /**
- * Takes the place of the settings while a shortcut is being changed, so the pad has one thing to
- * answer. While listening, the external controller reaches the app only through the capture: Cancel is
- * for touch and the handheld's own buttons.
+ * A shortcut's new buttons, asked of the controller itself. While it listens the controller reaches
+ * the app only through the capture: Cancel is for touch and the console's own buttons.
  */
-@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-internal fun ComboCapturePanel(
+internal fun ChangeButtonsScreen(
     state: ComboCaptureState,
+    triggers: ComboTriggers,
     onSave: () -> Unit,
     onRetry: () -> Unit,
     onCancel: () -> Unit,
 ) {
     val focus = remember { FocusRequester() }
-    val inputModeManager = LocalInputModeManager.current
-    var focused by remember { mutableStateOf(false) }
-    // The buttons change with the state's kind, and the one holding the focus goes with them.
-    LaunchedEffect(state::class) {
-        repeat(24) { attempt ->
-            // On the first pass it may still be the focus of a button that is going away.
-            if (focused && attempt > 0) return@LaunchedEffect
-            inputModeManager.requestInputMode(InputMode.Keyboard)
-            runCatching { focus.requestFocus() }
-            delay(50)
-        }
+    val action = when (state) {
+        is ComboCaptureState.Idle -> return
+        is ComboCaptureState.Listening -> state.action
+        is ComboCaptureState.Captured -> state.action
+        is ComboCaptureState.Failed -> state.action
     }
-    Column(
-        modifier = Modifier.fillMaxSize().padding(28.dp).onFocusChanged { focused = it.hasFocus },
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        when (state) {
-            is ComboCaptureState.Idle -> Unit
-            is ComboCaptureState.Listening -> {
-                val name = state.action.title
-                val first = state.first
-                Prompt(
-                    title = when {
-                        first != null -> "${ButtonNames.label(first)} + ?"
-                        state.action.needsTwoButtons -> "$name: press two buttons together"
-                        else -> "$name: press a button, or two together"
-                    },
-                    detail = when {
-                        state.axisRejected -> "Triggers and the d-pad can't be used. Press another button."
-                        first != null -> "$name needs two buttons. Press the second one."
-                        else -> "Press them on the external controller, then let go."
-                    },
-                    warning = state.axisRejected,
+    // The buttons change with the kind of state, and the one holding the focus goes with them.
+    FocusScreen(key = state::class, anchor = { focus.requestFocus() }) {
+        ScreenTitle("Change buttons")
+        Column(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalArrangement = Arrangement.spacedBy(28.dp, Alignment.CenterVertically),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                when {
+                    state is ComboCaptureState.Failed -> "The controller can't be read"
+                    action.needsTwoButtons -> "Press the two buttons that ${action.does}"
+                    else -> "Press what should ${action.does}"
+                },
+                fontSize = 48.sp,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+            )
+            when (state) {
+                is ComboCaptureState.Listening -> BigKeys(
+                    listOfNotNull(state.first).map(ButtonNames::label),
+                    if (action.needsTwoButtons) 2 else 1,
                 )
-                Text("Cancels in ${state.secondsLeft} s", color = Palette.textMuted, fontSize = 13.sp)
-                Spacer(Modifier.height(18.dp))
-                SettingsButton("Cancel", Palette.surface, onCancel, Modifier.focusRequester(focus))
+                is ComboCaptureState.Captured -> BigKeys(state.trigger.codes.map(ButtonNames::label), state.trigger.codes.size)
+                else -> Unit
             }
-            is ComboCaptureState.Captured -> {
-                val check = state.check
-                Prompt(
-                    title = "${state.action.title}: ${state.trigger.describe()}",
-                    detail = when (check) {
-                        is TriggerCheck.UsedBy -> "Already used by ${check.action.title}. Choose other buttons."
-                        TriggerCheck.SwallowsButton ->
-                            "Games will stop receiving ${state.trigger.describe()} while Back is on. Use it anyway?"
-                        else -> "To use it, ${state.action.gesture}."
-                    },
-                    warning = check != TriggerCheck.Ok,
+            Text(
+                detail(state, action),
+                modifier = Modifier.widthIn(max = 900.dp),
+                color = if (state.isWarning()) Palette.danger else Palette.textSecondary,
+                fontSize = 22.sp,
+                lineHeight = 31.sp,
+                textAlign = TextAlign.Center,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                val check = (state as? ComboCaptureState.Captured)?.check
+                val savable = check == TriggerCheck.Ok || check == TriggerCheck.SwallowsButton
+                if (savable) {
+                    AppButton(
+                        if (check == TriggerCheck.SwallowsButton) "Use it anyway" else "Save",
+                        onSave,
+                        Modifier.focusRequester(focus),
+                    )
+                }
+                if (state !is ComboCaptureState.Listening) {
+                    AppButton(
+                        "Try again",
+                        onRetry,
+                        if (savable) Modifier else Modifier.focusRequester(focus),
+                        quiet = savable,
+                    )
+                }
+                AppButton(
+                    "Cancel",
+                    onCancel,
+                    if (state is ComboCaptureState.Listening) Modifier.focusRequester(focus) else Modifier,
+                    quiet = true,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (check is TriggerCheck.UsedBy) {
-                        SettingsButton("Try again", Palette.accentSoft, onRetry, Modifier.focusRequester(focus))
-                    } else {
-                        SettingsButton(
-                            if (check == TriggerCheck.SwallowsButton) "Use it anyway" else "Save",
-                            Palette.accentSoft,
-                            onSave,
-                            Modifier.focusRequester(focus),
-                        )
-                        SettingsButton("Try again", Palette.surface, onRetry)
-                    }
-                    SettingsButton("Cancel", Palette.surface, onCancel)
-                }
-            }
-            is ComboCaptureState.Failed -> {
-                Prompt(title = state.action.title, detail = state.reason, warning = true)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SettingsButton("Try again", Palette.accentSoft, onRetry, Modifier.focusRequester(focus))
-                    SettingsButton("Cancel", Palette.surface, onCancel)
-                }
             }
         }
+        FootNote(
+            "Now: ${triggers.of(action).describe()}." +
+                if (state is ComboCaptureState.Listening) " Games don't receive anything while this screen listens." else "",
+        )
     }
 }
 
+private fun ComboCaptureState.isWarning(): Boolean = when (this) {
+    is ComboCaptureState.Listening -> axisRejected
+    is ComboCaptureState.Captured -> check != TriggerCheck.Ok
+    is ComboCaptureState.Failed -> true
+    is ComboCaptureState.Idle -> false
+}
+
+private fun detail(state: ComboCaptureState, action: ComboAction): String = when (state) {
+    is ComboCaptureState.Listening -> when {
+        state.axisRejected -> "Triggers and the d-pad can't be used. Press another button."
+        state.first != null -> "Now the second one. Cancels in ${state.secondsLeft} s."
+        action.needsTwoButtons -> "On your controller, both together. Cancels in ${state.secondsLeft} s."
+        else -> "On your controller, one button or two together. Cancels in ${state.secondsLeft} s."
+    }
+    is ComboCaptureState.Captured -> when (val check = state.check) {
+        TriggerCheck.Ok -> "${action.gesture} to ${action.does}."
+        TriggerCheck.SwallowsButton ->
+            "Games stop receiving ${state.trigger.describe()} while Back is on."
+        TriggerCheck.NeedsTwoButtons -> "${action.title} needs two buttons."
+        is TriggerCheck.UsedBy -> "${check.action.title} already uses them. Choose others."
+    }
+    is ComboCaptureState.Failed -> state.reason
+    is ComboCaptureState.Idle -> ""
+}
+
 @Composable
-private fun Prompt(title: String, detail: String, warning: Boolean) {
-    Text(title, color = Palette.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
-    Spacer(Modifier.height(8.dp))
-    Text(
-        detail,
-        color = if (warning) Palette.danger else Palette.textSecondary,
-        fontSize = 15.sp,
-        textAlign = TextAlign.Center,
-        modifier = Modifier.widthIn(max = 480.dp),
-    )
-    Spacer(Modifier.height(18.dp))
+private fun BigKeys(names: List<String>, count: Int) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(20.dp)) {
+        repeat(count) { index ->
+            if (index > 0) Text("+", color = Palette.textSecondary, fontSize = 36.sp)
+            val name = names.getOrNull(index)
+            Box(
+                modifier = Modifier
+                    .width(210.dp)
+                    .height(104.dp)
+                    .clip(CircleShape)
+                    .background(if (name != null) Palette.surface else Palette.screen)
+                    .border(4.dp, if (name != null) Palette.accent else Palette.border, CircleShape)
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    name ?: "?",
+                    color = if (name != null) Palette.textPrimary else Palette.textDim,
+                    fontSize = if ((name?.length ?: 0) > 8) 24.sp else 36.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                )
+            }
+        }
+    }
 }

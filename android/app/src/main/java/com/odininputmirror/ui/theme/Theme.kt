@@ -5,39 +5,40 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 
-// Palette mirrored from the former React Native theme tokens.
 object Palette {
-    val screen = Color(0xFF0A0F17)
-    val surface = Color(0xFF141B26)
-    val surfaceRaised = Color(0xFF1A2331)
-    val border = Color(0xFF2B3A52)
-    val borderStrong = Color(0xFF4F6EA0)
-    val textPrimary = Color(0xFFEEF4FF)
-    val textSecondary = Color(0xFFB3C1D8)
-    val textMuted = Color(0xFF7F90AC)
-    val accent = Color(0xFF55B5FF)
-    val accentSoft = Color(0xFF1F344D)
+    val screen = Color(0xFF0A1A3A)
+    val surface = Color(0xFF13295A)
+    val surfaceRaised = Color(0xFF1E3C7E)
+    val border = Color(0xFF2C4A8C)
+    val borderStrong = Color(0xFF7F9DDB)
+    val textPrimary = Color(0xFFF3F7FF)
+    val textSecondary = Color(0xFFB4C6EA)
+    // For what is there but does nothing right now: the mirror's options with no mirror running.
+    val textDim = Color(0xFF93A9D8)
+    val borderDim = Color(0xFF3F5A96)
+    val accent = Color(0xFF5AA2FF)
+    val switchOn = Color(0xFF2F7BFF)
+    // Where the controller is. Nothing else on any screen is orange, so the eye finds it at once.
+    val focus = Color(0xFFFFA24A)
+    val focusBg = Color(0xFF1E3C7E)
     val danger = Color(0xFFFF7E86)
-    val dangerSoft = Color(0xFF4A1F28)
-    val focus = Color(0xFF8EC2FF)
-    val focusBg = Color(0xFF1E2A3C)
-    // Behind a prompt that owns the screen. Dark enough to say "answer this first", sheer enough to
-    // leave the row it belongs to legible underneath.
-    val scrim = Color(0xCC060A11)
-    // Reserved for a controller carrying a mapping the user captured themselves: it marks the card
-    // as "yours", distinct from the blue that means "selected".
+    // Something the user changed themselves: a mapping, a button.
     val custom = Color(0xFF4ADE80)
-    val customSoft = Color(0xFF14301F)
-    // The favourite external controller: the one pad the mirror will take, and wait for.
-    val favorite = Color(0xFFFFC83D)
-    val favoriteSoft = Color(0xFF3A2E10)
-    // Focus on the favourite card and its star: a deeper gold instead of the usual blue, so the
-    // highlight still reads as "favourite" while showing where the D-pad is.
-    val favoriteFocus = Color(0xFFC9971F)
-    val favoriteFocusBg = Color(0xFF2B2412)
+    val customSoft = Color(0xFF123F3A)
+    val favorite = Color(0xFFFFD45C)
+    // The controller drawing.
+    val part = Color(0xFF2A478A)
+    val partEdge = Color(0xFF3A5796)
 }
+
+/** The one typeface of the app; PromptFont draws the buttons. */
+val AppFont: FontFamily = FontFamily.Default
 
 private val DarkColors = darkColorScheme(
     primary = Palette.accent,
@@ -60,6 +61,11 @@ fun DockingEnhancerTheme(
     MaterialTheme(
         colorScheme = DarkColors,
         typography = Typography(),
-        content = content,
-    )
+    ) {
+        // A plain style: Material's own sets a line height that would squash the larger titles.
+        CompositionLocalProvider(
+            LocalTextStyle provides TextStyle(fontFamily = AppFont, color = Palette.textPrimary),
+            content = content,
+        )
+    }
 }

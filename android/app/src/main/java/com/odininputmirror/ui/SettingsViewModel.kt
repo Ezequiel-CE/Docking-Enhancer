@@ -15,6 +15,8 @@ import com.odininputmirror.MirrorStateStore
 import com.odininputmirror.data.AppLog
 import com.odininputmirror.data.InputMirrorGraph
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -32,6 +34,8 @@ data class SettingsUiState(
     // What the last action did, in words, or null before the first one.
     val result: String? = null,
     val resultIsError: Boolean = false,
+    // How much of the game's rumble reaches the controller, in percent.
+    val rumbleStrength: Int = 100,
 )
 
 /**
@@ -56,6 +60,33 @@ class SettingsViewModel(private val appContext: Context) : ViewModel() {
             MirrorStateStore.wake()
         },
     )
+
+    private var strengthWrite: Job? = null
+
+    init {
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) { graph.settingsRepository.getSettings().rumbleStrength }
+            _state.update { it.copy(rumbleStrength = saved) }
+        }
+    }
+
+    /**
+     * Show [percent] now, and save it once the user stops: the controller shakes at every strength
+     * saved, and stepping from 100 to 50 should be felt once, not five times.
+     */
+    fun setRumbleStrength(percent: Int, done: Boolean) {
+        _state.update { it.copy(rumbleStrength = percent) }
+        strengthWrite?.cancel()
+        if (!done) return
+        strengthWrite = viewModelScope.launch {
+            delay(STRENGTH_SETTLE_MS)
+            withContext(Dispatchers.IO) {
+                AppLog.i(TAG, "User: rumble strength $percent%")
+                graph.setRumbleStrength(percent)
+            }
+            MirrorStateStore.wake()
+        }
+    }
 
     /** Write a fresh report to the cache and hand back a shareable uri for it. */
     fun prepareShare(onReady: (Uri) -> Unit) = run("Could not build the report") {
@@ -139,6 +170,7 @@ class SettingsViewModel(private val appContext: Context) : ViewModel() {
 
     companion object {
         private const val TAG = "Settings"
+        private const val STRENGTH_SETTLE_MS = 300L
         // Must match res/xml/diagnostics_paths.xml.
         private const val CACHE_FOLDER = "diagnostics"
         private const val DOWNLOAD_FOLDER = "DockingEnhancer"

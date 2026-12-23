@@ -1,31 +1,23 @@
 package com.odininputmirror.ui.profile
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.ui.input.key.onPreviewKeyEvent
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.focusable
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.wrapContentHeight
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
@@ -39,594 +31,583 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.odininputmirror.domain.model.GamepadRole
 import com.odininputmirror.domain.model.MappingSlot
+import com.odininputmirror.domain.model.PadFamily
 import com.odininputmirror.domain.model.SlotIcon
 import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.profile.RoleTarget
-import com.odininputmirror.domain.profile.describeChoice
-import com.odininputmirror.domain.profile.roleLabel
+import com.odininputmirror.domain.profile.WizardStep
+import com.odininputmirror.ui.AppButton
+import com.odininputmirror.ui.CardShape
+import com.odininputmirror.ui.ControllerDrawing
+import com.odininputmirror.ui.FocusBox
+import com.odininputmirror.ui.FocusScreen
+import com.odininputmirror.ui.FootNote
+import com.odininputmirror.ui.Hints
+import com.odininputmirror.ui.ScreenTitle
+import com.odininputmirror.ui.backKey
+import com.odininputmirror.ui.confirmKey
 import com.odininputmirror.ui.theme.Palette
 
-/** What the side panel is showing when no mapping and no choice list owns it. */
-private enum class Panel { CONTROLS, ACTIONS, PRESETS }
-
-/** Everything the setup screen can ask for. */
+/** Everything the mapping screens can ask for. */
 class ControllerSetupActions(
     val onMapAll: () -> Unit,
-    val onSkip: () -> Unit,
-    val onBack: () -> Unit,
-    val onFinishMapping: () -> Unit,
     val onCancelMapping: () -> Unit,
     val onPickRow: (GamepadRole) -> Unit,
     val onPick: (RoleTarget) -> Unit,
     val onCancelPick: () -> Unit,
-    val onClearRemap: (GamepadRole) -> Unit,
     val onPreset: (Remaps) -> Unit,
     val onResetToDefault: () -> Unit,
     val onClose: () -> Unit,
 )
 
+private sealed interface Step {
+    data object Buttons : Step
+    data object Presets : Step
+    data object TryIt : Step
+    data object ConfirmReset : Step
+    data class ConfirmPreset(val preset: Remaps) : Step
+}
+
 /**
- * One place for everything about the external controller: the pad drawn live (what the console
- * receives lights up), and beside it a panel for whichever control is selected — what it acts as,
- * change that, or map it — plus guided mapping of every control, presets, and a reset to how the console first detected it.
- *
- * Mapping runs on this same screen: the drawn pad points at the control to press, so the user never
- * loses sight of the pad they are setting up.
+ * What each button of the external controller does: the controller drawn in the middle, its buttons on
+ * either side, and from there one whole screen at a time to change one, use a preset, map every button
+ * by pressing it, or watch the controller work.
  */
 @Composable
-fun ControllerSetupScreen(
+internal fun ControllerSetupScreen(
+    family: PadFamily,
     test: TestUiState,
     wizard: WizardUiState,
     remap: RemapUiState,
-    profileStatus: String?,
+    /** Something the user should know about this pad's mapping, or null. */
+    note: String?,
+    /** The user made changes of their own, which a reset would lose. */
+    customized: Boolean,
     actions: ControllerSetupActions,
 ) {
-    var panel by remember { mutableStateOf(Panel.CONTROLS) }
+    var step by remember { mutableStateOf<Step>(Step.Buttons) }
     var selected by remember { mutableStateOf(SlotIcon.A) }
-    var testing by remember { mutableStateOf(false) }
-    val panelFocus = remember { FocusRequester() }
-
-    if (testing) {
-        PadTestView(test, onLeave = { testing = false })
-        return
-    }
-
-    val mapping = wizard.open
     val picking = remap.picking
-    BackHandler {
-        when {
-            mapping -> actions.onCancelMapping()
-            picking != null -> actions.onCancelPick()
-            panel == Panel.ACTIONS -> panel = Panel.CONTROLS
-            panel != Panel.CONTROLS -> panel = Panel.CONTROLS
-            // Nothing else: while the pad is live its own B arrives here as Back, and testing B must
-            // not close the screen. Close is one press up.
-        }
-    }
-
-    // Every mode of the panel puts the D-pad on its first entry; the list comes back to the control
-    // that was open, so backing out of its actions does not lose the user's place.
-    val panelMode = when {
-        mapping -> "map:${wizard.single}:${wizard.blocker != null}"
-        picking != null -> "pick:$picking"
-        else -> panel.name
-    }
-    AnchorFocus(panelFocus, Triple(panelMode, test.slots.size, testing), enabled = test.slots.isNotEmpty() || mapping)
-
-    val step = wizard.current
-    // While the last press settles the next control is not listened for yet, so it is not offered.
-    val promptIcons: Set<SlotIcon> = if (mapping && step != null && !wizard.settling) {
-        test.slots.filter { it.role == step.role }.map { it.icon }.toSet()
-    } else {
-        emptySet()
-    }
-    val capturedIcons: Set<SlotIcon> = if (mapping) {
-        test.slots.filter { it.role in wizard.wizard.captured }.map { it.icon }.toSet()
-    } else {
-        emptySet()
-    }
-    val remappedIcons = test.slots.filter { remap.remaps.targetOf(it.role) != RoleTarget(it.role) }.map { it.icon }.toSet()
-
-    Box(modifier = Modifier.fillMaxSize().background(Palette.screen)) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 28.dp, vertical = 18.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        test.controllerName,
-                        color = Palette.textPrimary,
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (profileStatus != null) {
-                        Text(profileStatus, color = Palette.textMuted, fontSize = 13.sp, maxLines = 2)
-                    }
+    val toButtons = { step = Step.Buttons }
+    val now = step
+    when {
+        wizard.open -> MapAllScreen(family, wizard, actions.onCancelMapping)
+        picking != null -> PickScreen(family, picking, test.slots, remap, actions)
+        now is Step.TryIt -> TryItScreen(family, test, toButtons)
+        now is Step.Presets -> PresetsScreen(
+            family = family,
+            slots = test.slots,
+            onUse = { preset ->
+                if (remap.remaps.isEmpty || remap.remaps == preset) {
+                    actions.onPreset(preset)
+                    toButtons()
+                } else {
+                    step = Step.ConfirmPreset(preset)
                 }
-                if (!mapping) ProfileButton("Close", Palette.surface, actions.onClose)
-            }
-            Spacer(Modifier.height(12.dp))
-
-            Row(modifier = Modifier.fillMaxWidth().weight(1f)) {
-                Box(
-                    modifier = Modifier.weight(0.58f).fillMaxHeight(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    if (test.slots.isEmpty()) {
-                        Text(test.blocker ?: "Reading the controller…", color = Palette.textSecondary, fontSize = 15.sp)
-                    } else {
-                        PadDiagram(
-                            icons = test.slots.map { it.icon },
-                            stateOf = { icon ->
-                                when {
-                                    icon in promptIcons -> SpotState.PROMPT
-                                    mapping -> SpotState.DIMMED
-                                    else -> SpotState.IDLE
-                                }
-                            },
-                            marked = if (mapping) capturedIcons else remappedIcons,
-                            selected = if (mapping || panel == Panel.PRESETS) null else selected,
-                        )
-                    }
-                }
-                Spacer(Modifier.width(24.dp))
-                // Scrolls rather than cuts: the handheld's screen is short, and a button pushed below
-                // the edge is a button the user never finds. The card hugs its content instead of
-                // stretching to full height and leaving empty space under short panels; it still
-                // scrolls when taller.
-                Box(
-                    modifier = Modifier.weight(0.42f).fillMaxHeight(),
-                    contentAlignment = Alignment.TopStart,
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .wrapContentHeight()
-                            .clip(RoundedCornerShape(18.dp))
-                            .background(Palette.surface)
-                            .verticalScroll(rememberScrollState())
-                            .padding(20.dp),
-                    ) {
-                        when {
-                            mapping -> MappingPanel(wizard, test.slots, actions, panelFocus)
-                            picking != null -> ChoicePanel(picking, remap, test.slots, actions, panelFocus)
-                            panel == Panel.PRESETS -> PresetsPanel(actions, panelFocus) { panel = Panel.CONTROLS }
-                            panel == Panel.ACTIONS -> ActionsPanel(test, remap, selected, actions, panelFocus) { panel = Panel.CONTROLS }
-                            else -> ControlList(test, remap, selected, panelFocus, onSelect = { selected = it }) {
-                                selected = it
-                                panel = Panel.ACTIONS
-                            }
-                        }
-                    }
-                }
-            }
-
-            if (!mapping) {
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    ProfileButton("Map all buttons", Palette.surface, actions.onMapAll)
-                    ProfileButton("Test", Palette.surface, { testing = true })
-                    ProfileButton("Presets", Palette.surface, { panel = Panel.PRESETS })
-                    ProfileButton("Reset to default", Palette.dangerSoft, actions.onResetToDefault)
-                }
-            }
-        }
-    }
-}
-
-/**
- * Every control, as a list the D-pad walks top to bottom. The drawn pad rings whichever row has
- * focus, so moving through the list shows where each control is.
- */
-@Composable
-private fun ControlList(
-    test: TestUiState,
-    remap: RemapUiState,
-    selected: SlotIcon,
-    focus: FocusRequester,
-    onSelect: (SlotIcon) -> Unit,
-    onOpen: (SlotIcon) -> Unit,
-) {
-    if (test.slots.isEmpty()) {
-        PanelNote(test.blocker ?: "Reading the controller…")
-        return
-    }
-    PanelNote(
-        test.blocker ?: test.message
-            ?: "Pick a control to change it. Use Test to try the controller.",
-    )
-    Spacer(Modifier.height(12.dp))
-    val anchor = if (test.slots.any { it.icon == selected }) selected else test.slots.first().icon
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        test.slots.forEach { slot ->
-            val target = remap.remaps.targetOf(slot.role)
-            val remapped = target != RoleTarget(slot.role)
-            ControlRow(
-                slot = slot,
-                detail = if (remapped) "Acts as ${describeChoice(target)}" else null,
-                onFocus = { onSelect(slot.icon) },
-                onClick = { onOpen(slot.icon) },
-                modifier = if (slot.icon == anchor) Modifier.anchoredBy(focus) else Modifier,
-            )
-        }
-    }
-}
-
-@Composable
-private fun ControlRow(
-    slot: MappingSlot,
-    detail: String?,
-    onFocus: () -> Unit,
-    onClick: () -> Unit,
-    modifier: Modifier,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    LaunchedEffect(focused) { if (focused) onFocus() }
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (focused) Palette.focusBg else Color.Transparent)
-            .border(
-                width = if (focused) 2.dp else 0.dp,
-                color = if (focused) Palette.focus else Color.Transparent,
-                shape = RoundedCornerShape(10.dp),
-            )
-            .clickable(interactionSource = interaction, indication = null) { onClick() }
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ControlGlyph(slot.icon, size = 30.dp, fontSize = 24.sp)
-        Spacer(Modifier.width(12.dp))
-        Text(slot.label, color = Palette.textPrimary, fontSize = 15.sp, modifier = Modifier.weight(1f))
-        if (detail != null) {
-            Text(detail, color = Palette.custom, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-        }
-    }
-}
-
-/** A button for [ButtonGrid]. */
-private class GridButton(val text: String, val fill: Color, val onClick: () -> Unit)
-
-/**
- * Panel actions two to a row. Stacked one per line they ran off the bottom of the handheld's short
- * screen; side by side every panel fits without scrolling.
- */
-@Composable
-private fun ButtonGrid(buttons: List<GridButton>, focus: FocusRequester) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        buttons.chunked(2).forEachIndexed { row, pair ->
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                pair.forEachIndexed { column, button ->
-                    val first = row == 0 && column == 0
-                    ProfileButton(
-                        button.text,
-                        button.fill,
-                        button.onClick,
-                        (if (first) Modifier.anchoredBy(focus) else Modifier).weight(1f),
-                    )
-                }
-                if (pair.size == 1) Spacer(Modifier.weight(1f))
-            }
-        }
-    }
-}
-
-@Composable
-private fun PanelTitle(text: String) {
-    Text(text, color = Palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-}
-
-/** One control, opened: what it acts as, and the ways to change it. */
-@Composable
-private fun ActionsPanel(
-    test: TestUiState,
-    remap: RemapUiState,
-    selected: SlotIcon,
-    actions: ControllerSetupActions,
-    focus: FocusRequester,
-    onDone: () -> Unit,
-) {
-    val slot = test.slots.firstOrNull { it.icon == selected } ?: return
-    val role = slot.role
-    val target = remap.remaps.targetOf(role)
-    val remapped = target != RoleTarget(role)
-
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        ControlGlyph(slot.icon, size = 48.dp, fontSize = 40.sp)
-        Spacer(Modifier.width(12.dp))
-        Column {
-            PanelTitle(slot.label)
-            Text(
-                if (remapped) "Acts as ${describeChoice(target)}" else "Acts as itself",
-                color = if (remapped) Palette.custom else Palette.textMuted,
-                fontSize = 14.sp,
-            )
-        }
-    }
-    Spacer(Modifier.height(16.dp))
-    ButtonGrid(
-        buttons = buildList {
-            if (!role.isStick && remap.rows.contains(role)) add(GridButton("Change", Palette.screen) { actions.onPickRow(role) })
-            if (remapped) add(GridButton("Reset", Palette.screen) { actions.onClearRemap(role) })
-            add(GridButton("Back", Palette.screen, onDone))
-        },
-        focus = focus,
-    )
-    if (role.isStick) {
-        Spacer(Modifier.height(10.dp))
-        PanelNote("Sticks swap with a preset.")
-    }
-    test.message?.let {
-        Spacer(Modifier.height(10.dp))
-        PanelNote(it)
-    }
-}
-
-/** Mapping in progress: the control to press, and how to move through the list. */
-@Composable
-private fun MappingPanel(
-    wizard: WizardUiState,
-    slots: List<MappingSlot>,
-    actions: ControllerSetupActions,
-    focus: FocusRequester,
-) {
-    val blocker = wizard.blocker
-    val step = wizard.current
-    if (blocker != null) {
-        PanelNote(blocker)
-        Spacer(Modifier.height(16.dp))
-        ButtonGrid(listOf(GridButton("Close", Palette.screen, actions.onCancelMapping)), focus)
-        return
-    }
-    if (step == null) {
-        PanelNote("Saving…")
-        return
-    }
-    val label = slots.firstOrNull { it.icon == step.icon }?.label ?: roleLabel(step.role)
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) { PanelTitle(if (wizard.single) "Map $label" else "Map all buttons") }
-        if (!wizard.single) {
-            Text("${wizard.wizard.index + 1} / ${wizard.steps.size}", color = Palette.textMuted, fontSize = 13.sp)
-        }
-    }
-    if (!wizard.single) {
-        Spacer(Modifier.height(8.dp))
-        // A plain bar: Material's version draws a stop dot at the far end that read as a second marker.
-        val progress = (wizard.wizard.index.toFloat() / wizard.steps.size.coerceAtLeast(1)).coerceIn(0f, 1f)
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .height(4.dp)
-                .clip(RoundedCornerShape(2.dp))
-                .background(Palette.screen),
-        ) {
-            Box(Modifier.fillMaxWidth(progress).fillMaxHeight().background(Palette.accent))
-        }
-    }
-    Spacer(Modifier.height(16.dp))
-    // While the last press settles, the whole row says so and nothing of the next control shows:
-    // showing it read as "let go of THAT one", the control not yet mapped.
-    if (wizard.settling) {
-        Row(modifier = Modifier.height(56.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                modifier = Modifier.size(56.dp).clip(RoundedCornerShape(50)).background(Palette.customSoft),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text("✓", color = Palette.custom, fontSize = 30.sp, fontWeight = FontWeight.Bold)
-            }
-            Spacer(Modifier.width(14.dp))
-            Text(
-                if (wizard.settlingSkip) "Skipped. Let go…" else "Got it. Let go…",
-                color = Palette.custom,
-                fontSize = 17.sp,
-                fontWeight = FontWeight.SemiBold,
-            )
-        }
-    } else {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            ControlGlyph(step.icon, size = 56.dp, fontSize = 46.sp)
-            Spacer(Modifier.width(14.dp))
-            Column {
-                Text(step.prompt, color = Palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
-                Text(
-                    when {
-                        step.role in wizard.wizard.captured -> "Set. Next in ${wizard.secondsLeft} s"
-                        wizard.single -> "Stops in ${wizard.secondsLeft} s"
-                        else -> "Skips in ${wizard.secondsLeft} s"
-                    },
-                    color = Palette.textMuted,
-                    fontSize = 13.sp,
-                )
-            }
-        }
-    }
-    wizard.wizard.notice?.let {
-        Spacer(Modifier.height(8.dp))
-        Text(it, color = Palette.danger, fontSize = 13.sp, maxLines = 2)
-    }
-    Spacer(Modifier.height(16.dp))
-    if (wizard.single) {
-        ButtonGrid(listOf(GridButton("Cancel", Palette.dangerSoft, actions.onCancelMapping)), focus)
-    } else {
-        // No buttons here: while mapping, every press on the controller is an answer, so it could
-        // never reach one. The controller drives it instead, and it saves on its own at the end.
-        Text(
-            "To skip, press a button you already set, or wait. Saves by itself after the last one.",
-            color = Palette.textMuted,
-            fontSize = 13.sp,
-            lineHeight = 17.sp,
+            },
+            onClose = toButtons,
+        )
+        now is Step.ConfirmPreset -> ConfirmScreen(
+            family = family,
+            title = "Replace your changes?",
+            detail = "The preset takes the place of the buttons you changed.",
+            confirm = "Use preset",
+            onConfirm = {
+                actions.onPreset(now.preset)
+                toButtons()
+            },
+            onCancel = { step = Step.Presets },
+        )
+        now is Step.ConfirmReset -> ConfirmScreen(
+            family = family,
+            title = "Reset every button?",
+            detail = "Your changes to this controller are lost.",
+            confirm = "Reset",
+            onConfirm = {
+                actions.onResetToDefault()
+                toButtons()
+            },
+            onCancel = toButtons,
+        )
+        else -> ButtonsScreen(
+            family = family,
+            test = test,
+            remap = remap,
+            note = note,
+            selected = selected,
+            onSelect = { selected = it },
+            onOpen = { step = it },
+            onReset = { if (customized) step = Step.ConfirmReset else actions.onResetToDefault() },
+            actions = actions,
         )
     }
 }
 
-/**
- * What a control can act as, drawn as the controls themselves: as words, twenty-odd choices took
- * several screens; as glyphs they fit in a few rows.
- */
+// The order the buttons sit in on the pad, top to bottom, on the side they are on. The sticks'
+// directions are not here: a stick cannot be made to act as something else on its own.
+private val LEFT_SIDE = listOf(
+    SlotIcon.LEFT_TRIGGER, SlotIcon.LEFT_BUMPER, SlotIcon.LEFT_STICK_CLICK, SlotIcon.VIEW,
+    SlotIcon.DPAD_UP, SlotIcon.DPAD_DOWN, SlotIcon.DPAD_LEFT, SlotIcon.DPAD_RIGHT,
+)
+private val RIGHT_SIDE = listOf(
+    SlotIcon.RIGHT_TRIGGER, SlotIcon.RIGHT_BUMPER, SlotIcon.Y, SlotIcon.X, SlotIcon.B, SlotIcon.A,
+    SlotIcon.MENU, SlotIcon.RIGHT_STICK_CLICK,
+)
+
+private val CHOICE_ORDER = listOf(
+    SlotIcon.A, SlotIcon.B, SlotIcon.X, SlotIcon.Y,
+    SlotIcon.LEFT_BUMPER, SlotIcon.RIGHT_BUMPER, SlotIcon.LEFT_TRIGGER, SlotIcon.RIGHT_TRIGGER,
+    SlotIcon.LEFT_STICK_CLICK, SlotIcon.RIGHT_STICK_CLICK, SlotIcon.VIEW, SlotIcon.MENU,
+    SlotIcon.DPAD_UP, SlotIcon.DPAD_DOWN, SlotIcon.DPAD_LEFT, SlotIcon.DPAD_RIGHT,
+    SlotIcon.LEFT_STICK_UP, SlotIcon.LEFT_STICK_DOWN, SlotIcon.LEFT_STICK_LEFT, SlotIcon.LEFT_STICK_RIGHT,
+    SlotIcon.RIGHT_STICK_UP, SlotIcon.RIGHT_STICK_DOWN, SlotIcon.RIGHT_STICK_LEFT, SlotIcon.RIGHT_STICK_RIGHT,
+)
+
+private fun List<MappingSlot>.iconFor(target: RoleTarget): SlotIcon? =
+    firstOrNull { it.role == target.role && (target.direction == 0 || it.roleDirection == target.direction) }?.icon
+
 @Composable
-private fun ChoicePanel(
-    role: GamepadRole,
+private fun ButtonsScreen(
+    family: PadFamily,
+    test: TestUiState,
     remap: RemapUiState,
-    slots: List<MappingSlot>,
+    note: String?,
+    selected: SlotIcon,
+    onSelect: (SlotIcon) -> Unit,
+    onOpen: (Step) -> Unit,
+    onReset: () -> Unit,
     actions: ControllerSetupActions,
-    focus: FocusRequester,
 ) {
-    val current = remap.remaps.targetOf(role)
-    // Cancel sits beside the title: below the grid it fell off the bottom of the screen.
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) {
-            PanelTitle("${roleLabel(role)} acts as")
-            Text(describeChoice(current), color = Palette.custom, fontSize = 13.sp, maxLines = 1)
+    BackHandler(onBack = actions.onClose)
+    val rowFocus = remember { FocusRequester() }
+    val rows = remember(test.slots, remap.rows) {
+        test.slots.filter { it.role in remap.rows }.map { it.icon }.toSet()
+    }
+    val anchored = if (selected in rows) selected else rows.firstOrNull()
+    val changed = rows.filter { remap.remaps.targetOf(it.role) != RoleTarget(it.role) }.toSet()
+
+    FocusScreen(key = rows.isEmpty(), anchor = { rowFocus.requestFocus() }) {
+        ScreenTitle("Mapping") {
+            AppButton("Map all buttons", actions.onMapAll)
+            AppButton("Presets", { onOpen(Step.Presets) })
+            AppButton("Try it", { onOpen(Step.TryIt) })
+            AppButton("Reset", onReset, quiet = true)
         }
-        ProfileButton("Cancel", Palette.screen, actions.onCancelPick)
-    }
-    Spacer(Modifier.height(10.dp))
-    val choices = remap.choices.mapNotNull { choice ->
-        val icon = slots.firstOrNull {
-            it.role == choice.role && (choice.direction == 0 || it.roleDirection == choice.direction)
-        }?.icon
-        icon?.let { choice to it }
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        choices.chunked(6).forEachIndexed { row, line ->
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                line.forEachIndexed { column, (choice, icon) ->
-                    ChoiceChip(
-                        icon = icon,
-                        chosen = choice == current,
-                        onClick = { actions.onPick(choice) },
-                        modifier = (if (row == 0 && column == 0) Modifier.anchoredBy(focus) else Modifier).weight(1f),
-                    )
+        Row(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(28.dp),
+        ) {
+            if (rows.isEmpty()) {
+                Text(
+                    remap.blocker ?: test.blocker ?: "Reading the controller…",
+                    modifier = Modifier.weight(1f),
+                    color = Palette.textSecondary,
+                    fontSize = 22.sp,
+                    textAlign = TextAlign.Center,
+                )
+            } else {
+                val side: @Composable (List<SlotIcon>) -> Unit = { icons ->
+                    Column(Modifier.width(264.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        icons.filter { it in rows }.forEach { icon ->
+                            ButtonRow(
+                                icon = icon,
+                                becomes = if (icon in changed) {
+                                    test.slots.iconFor(remap.remaps.targetOf(icon.role))
+                                } else {
+                                    null
+                                },
+                                family = family,
+                                modifier = if (icon == anchored) Modifier.focusRequester(rowFocus) else Modifier,
+                                onFocus = { onSelect(icon) },
+                                onClick = { actions.onPickRow(icon.role) },
+                            )
+                        }
+                    }
                 }
-                repeat(6 - line.size) { Spacer(Modifier.weight(1f)) }
+                side(LEFT_SIDE)
+                Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    ControllerDrawing(family, setOfNotNull(anchored), Modifier.width(590.dp), marked = changed)
+                }
+                side(RIGHT_SIDE)
+            }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
+            Hints(family.confirmKey to "Change what it does", family.backKey to "Back")
+            Text(
+                test.message ?: note.orEmpty(),
+                modifier = Modifier.weight(1f),
+                color = Palette.textSecondary,
+                fontSize = 18.sp,
+                textAlign = TextAlign.End,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ButtonRow(
+    icon: SlotIcon,
+    becomes: SlotIcon?,
+    family: PadFamily,
+    modifier: Modifier,
+    onFocus: () -> Unit,
+    onClick: () -> Unit,
+) {
+    val name = padName(icon, family)
+    FocusBox(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .height(54.dp)
+            .semantics { contentDescription = if (becomes == null) name else "$name to ${padName(becomes, family)}" },
+        background = Palette.surface,
+        edge = if (becomes != null) BorderStroke(3.dp, Palette.custom) else BorderStroke(0.dp, Palette.surface),
+        contentAlignment = Alignment.CenterStart,
+        onFocus = onFocus,
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            ControlGlyph(icon, 40.dp, family)
+            if (becomes == null) {
+                Text(name, fontSize = 19.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+            } else {
+                Text("to", color = Palette.custom, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                ControlGlyph(becomes, 40.dp, family)
             }
         }
     }
 }
 
+/** What one button should do, drawn as the buttons themselves. */
 @Composable
-private fun ChoiceChip(icon: SlotIcon, chosen: Boolean, onClick: () -> Unit, modifier: Modifier) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    Box(
-        modifier = modifier
-            .height(40.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(
-                when {
-                    focused -> Palette.focusBg
-                    chosen -> Palette.customSoft
-                    else -> Palette.screen
-                },
+private fun PickScreen(
+    family: PadFamily,
+    role: GamepadRole,
+    slots: List<MappingSlot>,
+    remap: RemapUiState,
+    actions: ControllerSetupActions,
+) {
+    BackHandler(onBack = actions.onCancelPick)
+    val source = slots.firstOrNull { it.role == role }?.icon ?: return
+    val current = remap.remaps.targetOf(role)
+    val choices = remember(slots, remap.choices) {
+        remap.choices
+            .mapNotNull { choice -> slots.iconFor(choice)?.let { it to choice } }
+            .sortedBy { (icon, _) -> CHOICE_ORDER.indexOf(icon) }
+    }
+    val anchored = choices.firstOrNull { it.second == current } ?: choices.firstOrNull()
+    var looking by remember { mutableStateOf(anchored?.first ?: source) }
+    val focus = remember { FocusRequester() }
+    val scroll = rememberScrollState()
+
+    FocusScreen(key = role, anchor = { focus.requestFocus() }, scroll = { scroll.dispatchRawDelta(it) }) {
+        ScreenTitle("What should ${padName(source, family)} do?") {
+            AppButton("Cancel", actions.onCancelPick, quiet = true)
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 24.dp, bottom = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(52.dp),
+        ) {
+            Column(
+                Modifier.width(500.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(22.dp),
+            ) {
+                ControllerDrawing(family, setOf(source), Modifier.fillMaxWidth())
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("You press", color = Palette.textSecondary, fontSize = 22.sp)
+                    ControlGlyph(source, 44.dp, family)
+                    Text("and games receive", color = Palette.textSecondary, fontSize = 22.sp)
+                    ControlGlyph(looking, 44.dp, family)
+                }
+            }
+            Column(
+                Modifier.weight(1f).fillMaxHeight().verticalScroll(scroll),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                choices.chunked(4).forEach { line ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        line.forEach { (icon, choice) ->
+                            FocusBox(
+                                onClick = { actions.onPick(choice) },
+                                shape = CardShape,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(112.dp)
+                                    .then(if (icon == anchored?.first) Modifier.focusRequester(focus) else Modifier),
+                                background = Palette.surface,
+                                edge = if (choice == current && choice != RoleTarget(role)) {
+                                    BorderStroke(3.dp, Palette.custom)
+                                } else {
+                                    BorderStroke(0.dp, Palette.surface)
+                                },
+                                onFocus = { looking = icon },
+                            ) {
+                                Column(
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                                ) {
+                                    ControlGlyph(icon, 50.dp, family)
+                                    Text(
+                                        if (choice == RoleTarget(role)) "Normal" else padName(icon, family),
+                                        fontSize = 17.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                        repeat(4 - line.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+        }
+        Hints(family.confirmKey to "Choose", family.backKey to "Back")
+    }
+}
+
+/** Only the controller, with the buttons each preset changes lit, and the presets' names. */
+@Composable
+private fun PresetsScreen(
+    family: PadFamily,
+    slots: List<MappingSlot>,
+    onUse: (Remaps) -> Unit,
+    onClose: () -> Unit,
+) {
+    BackHandler(onBack = onClose)
+    val presets = remember(family) {
+        val swap = if (family == PadFamily.PLAYSTATION) "Swap Cross/Circle and Square/Triangle" else "Swap A/B and X/Y"
+        listOf(swap to Remaps.swapFaceButtons(), "D-pad as left stick" to Remaps.dpadAsLeftStick())
+    }
+    var looking by remember { mutableStateOf(presets.first().second) }
+    val focus = remember { FocusRequester() }
+    FocusScreen(key = Unit, anchor = { focus.requestFocus() }) {
+        ScreenTitle("Presets")
+        Row(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(72.dp),
+        ) {
+            ControllerDrawing(
+                family,
+                lit = slots.filter { it.role in looking.map }.map { it.icon }.toSet(),
+                modifier = Modifier.width(640.dp),
             )
-            .border(
-                width = if (focused || chosen) 2.dp else 1.dp,
-                color = when {
-                    focused -> Palette.focus
-                    chosen -> Palette.custom
-                    else -> Palette.border
-                },
-                shape = RoundedCornerShape(10.dp),
-            )
-            .clickable(interactionSource = interaction, indication = null) { onClick() },
-        contentAlignment = Alignment.Center,
-    ) {
-        ControlGlyph(icon, size = 32.dp, fontSize = 26.sp)
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                presets.forEachIndexed { index, (name, preset) ->
+                    FocusBox(
+                        onClick = { onUse(preset) },
+                        shape = CardShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(84.dp)
+                            .then(if (index == 0) Modifier.focusRequester(focus) else Modifier),
+                        background = Palette.surface,
+                        contentAlignment = Alignment.CenterStart,
+                        onFocus = { looking = preset },
+                    ) {
+                        Text(
+                            name,
+                            modifier = Modifier.padding(horizontal = 28.dp),
+                            fontSize = if (name.length > 24) 22.sp else 26.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 2,
+                        )
+                    }
+                }
+            }
+        }
+        Hints(family.confirmKey to "Use it", family.backKey to "Back")
     }
 }
 
 @Composable
-private fun PresetsPanel(actions: ControllerSetupActions, focus: FocusRequester, onDone: () -> Unit) {
-    PanelTitle("Presets")
-    Spacer(Modifier.height(4.dp))
-    PanelNote("Each one replaces your remaps.")
-    Spacer(Modifier.height(14.dp))
-    ButtonGrid(
-        buttons = listOf(
-            GridButton("Swap A/B, X/Y", Palette.screen) { actions.onPreset(Remaps.swapFaceButtons()); onDone() },
-            GridButton("D-pad as stick", Palette.screen) { actions.onPreset(Remaps.dpadAsLeftStick()); onDone() },
-            GridButton("Back", Palette.screen, onDone),
-        ),
-        focus = focus,
-    )
+private fun ConfirmScreen(
+    family: PadFamily,
+    title: String,
+    detail: String,
+    confirm: String,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+) {
+    BackHandler(onBack = onCancel)
+    val focus = remember { FocusRequester() }
+    FocusScreen(key = title, anchor = { focus.requestFocus() }) {
+        ScreenTitle("Mapping")
+        Message(title, detail) {
+            AppButton(confirm, onConfirm)
+            // The safe answer holds the focus: this is one press away from losing the user's work.
+            AppButton("Cancel", onCancel, Modifier.focusRequester(focus), quiet = true)
+        }
+        Hints(family.confirmKey to "Select", family.backKey to "Back")
+    }
 }
 
 @Composable
-private fun PanelNote(text: String) {
-    Text(text, color = Palette.textSecondary, fontSize = 13.sp, lineHeight = 17.sp, maxLines = 3)
+private fun ColumnScope.Message(title: String, detail: String, buttons: @Composable () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth().weight(1f),
+        verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(title, fontSize = 52.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+        Text(
+            detail,
+            modifier = Modifier.widthIn(max = 900.dp),
+            color = Palette.textSecondary,
+            fontSize = 22.sp,
+            lineHeight = 31.sp,
+            textAlign = TextAlign.Center,
+        )
+        Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) { buttons() }
+    }
 }
-
 
 /**
- * The controller and nothing else, lit as the console receives each press. Every key is swallowed
- * here, so testing B or the D-pad cannot leave or move anything; the way out is a chord nobody
- * presses by accident while trying buttons: both stick clicks at once.
+ * Every button in turn, set by pressing it. The controller is being read rather than driving the app,
+ * so it cannot reach Cancel: that is for touch and the console's own buttons, and every step ends alone.
  */
 @Composable
-private fun PadTestView(test: TestUiState, onLeave: () -> Unit) {
+private fun MapAllScreen(family: PadFamily, wizard: WizardUiState, onCancel: () -> Unit) {
+    BackHandler(onBack = onCancel)
     val focus = remember { FocusRequester() }
-    AnchorFocus(focus, Unit)
-    BackHandler { /* B from the pad under test arrives as Back: it is a test press, not a request to leave. */ }
+    val step = wizard.current
+    val blocker = wizard.blocker
+    FocusScreen(key = Unit, anchor = { focus.requestFocus() }) {
+        ScreenTitle("Map all buttons") {
+            if (step != null && blocker == null) {
+                Text(
+                    "${wizard.wizard.index + 1} of ${wizard.steps.size}",
+                    color = Palette.textSecondary,
+                    fontSize = 24.sp,
+                )
+            }
+        }
+        if (blocker != null) {
+            Message("The controller can't be read", blocker) {
+                AppButton("Close", onCancel, Modifier.focusRequester(focus))
+            }
+            return@FocusScreen
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().weight(1f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(56.dp),
+        ) {
+            // While the last press settles the next button is not listened for yet, so it is not lit.
+            ControllerDrawing(
+                family,
+                lit = setOfNotNull(step?.icon.takeIf { !wizard.settling }),
+                modifier = Modifier.width(551.dp),
+                pulsing = true,
+            )
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                val stick = step?.role?.isStick == true
+                Row(
+                    modifier = Modifier.height(76.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(20.dp),
+                ) {
+                    Text(
+                        when {
+                            step == null -> "Saving"
+                            wizard.settling && wizard.settlingSkip -> "Skipped"
+                            wizard.settling -> "Got it"
+                            stick -> "Push"
+                            else -> "Press"
+                        },
+                        color = if (wizard.settling) Palette.custom else Palette.textPrimary,
+                        fontSize = 52.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    if (step != null && !wizard.settling) ControlGlyph(step.icon, 76.dp, family)
+                }
+                Text(
+                    when {
+                        step == null -> "One moment."
+                        wizard.settling -> "Let go of it."
+                        stick -> "On your controller, push the stick ${step.stickWay()}. Skips in ${wizard.secondsLeft} s."
+                        else -> "On your controller, press the button lit in orange. Skips in ${wizard.secondsLeft} s."
+                    },
+                    color = Palette.textSecondary,
+                    fontSize = 22.sp,
+                    lineHeight = 31.sp,
+                    minLines = 2,
+                )
+                Box(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape).background(Palette.surface)) {
+                    val left = if (wizard.settling || step == null) 0f else (wizard.secondsLeft / 8f).coerceIn(0f, 1f)
+                    Box(Modifier.fillMaxWidth(left).height(10.dp).clip(CircleShape).background(Palette.focus))
+                }
+                Text(
+                    wizard.wizard.notice
+                        ?: "No such button? Wait, or press one you already set. It saves by itself after the last one.",
+                    color = if (wizard.wizard.notice != null) Palette.danger else Palette.textSecondary,
+                    fontSize = 18.sp,
+                    lineHeight = 25.sp,
+                    minLines = 2,
+                )
+                AppButton("Cancel", onCancel, Modifier.padding(top = 8.dp).focusRequester(focus), quiet = true)
+            }
+        }
+        FootNote("Games don't receive anything while this screen listens.")
+    }
+}
+
+private fun WizardStep.stickWay(): String =
+    if (role == GamepadRole.LEFTX || role == GamepadRole.RIGHTX) "right" else "down"
+
+/**
+ * The controller and nothing else, lit as the console receives each press. Every key is swallowed, so
+ * testing B or the D-pad cannot leave or move anything; the way out is a chord nobody presses by
+ * accident while trying buttons.
+ */
+@Composable
+private fun TryItScreen(family: PadFamily, test: TestUiState, onLeave: () -> Unit) {
+    val blocker = test.blocker
+    // B from the pad under test arrives as Back: it is a test press, unless there is nothing to test.
+    BackHandler { if (blocker != null) onLeave() }
     LaunchedEffect(test.lit) {
         if (SlotIcon.LEFT_STICK_CLICK in test.lit && SlotIcon.RIGHT_STICK_CLICK in test.lit) onLeave()
     }
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Palette.screen)
-            .focusRequester(focus)
-            .onPreviewKeyEvent { true }
-            .focusable(),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .padding(horizontal = 28.dp, vertical = 18.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            Text(
-                "Press L3 and R3 together to leave",
-                color = Palette.textSecondary,
-                fontSize = 15.sp,
-            )
-            Spacer(Modifier.height(12.dp))
-            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.Center) {
-                val blocker = test.blocker
-                if (blocker != null || test.slots.isEmpty()) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        PanelNote(blocker ?: "Reading the controller…")
-                        Spacer(Modifier.height(12.dp))
-                        // Nothing lights without the mirror, so the chord can't be seen either.
-                        ProfileButton("Close", Palette.surface, onLeave)
-                    }
-                } else {
-                    PadDiagram(
-                        icons = test.slots.map { it.icon },
-                        stateOf = { icon -> if (icon in test.lit) SpotState.LIT else SpotState.IDLE },
-                        marked = emptySet(),
-                        selected = null,
-                    )
-                }
+    val focus = remember { FocusRequester() }
+    FocusScreen(key = blocker != null, anchor = { focus.requestFocus() }) {
+        ScreenTitle("Try it")
+        if (blocker != null) {
+            Message("The controller can't be read", blocker) {
+                AppButton("Close", onLeave, Modifier.focusRequester(focus))
             }
+        } else {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f)
+                    .focusRequester(focus)
+                    .onPreviewKeyEvent { true }
+                    .focusable(),
+                contentAlignment = Alignment.Center,
+            ) {
+                ControllerDrawing(family, test.lit, Modifier.width(690.dp), light = Palette.accent)
+            }
+            FootNote("Press both sticks in together to leave.")
         }
     }
 }

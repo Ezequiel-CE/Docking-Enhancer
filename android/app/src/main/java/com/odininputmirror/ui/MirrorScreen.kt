@@ -1,30 +1,22 @@
 package com.odininputmirror.ui
 
-import com.odininputmirror.ui.profile.ControllerSetupActions
-import com.odininputmirror.ui.profile.ControllerSetupScreen
-import com.odininputmirror.domain.model.describe
-import com.odininputmirror.domain.profile.ProfileSource
-import com.odininputmirror.domain.profile.describeProfileSource
 import android.content.Context
 import android.content.ContextWrapper
-import androidx.compose.foundation.background
+import android.os.Build
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -36,15 +28,16 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.focus.FocusDirection
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -53,8 +46,13 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.odininputmirror.MainActivity
+import com.odininputmirror.domain.model.ButtonNames
+import com.odininputmirror.domain.model.ComboTrigger
+import com.odininputmirror.domain.model.PadFamily
+import com.odininputmirror.domain.profile.ProfileSource
+import com.odininputmirror.ui.profile.ControllerSetupActions
+import com.odininputmirror.ui.profile.ControllerSetupScreen
 import com.odininputmirror.ui.theme.Palette
-import kotlinx.coroutines.delay
 
 internal fun Context.findMainActivity(): MainActivity? {
     var current: Context? = this
@@ -65,399 +63,532 @@ internal fun Context.findMainActivity(): MainActivity? {
     return null
 }
 
-@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+private enum class Page { MAIN, SETTINGS, CHOOSE_PAD, CHOOSE_CONSOLE }
+
+/** What on the main screen opened another one, and gets the focus back when that one closes. */
+private enum class Door { GEAR, MAPPING, PAD, CONSOLE }
+
+/** The app: the main screen, or whichever whole screen was opened from it. */
 @Composable
 fun MirrorScreen(viewModel: MirrorViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val wizardState by viewModel.mappingWizard.state.collectAsStateWithLifecycle()
     val testState by viewModel.controllerTest.state.collectAsStateWithLifecycle()
     val remapState by viewModel.remapEditor.state.collectAsStateWithLifecycle()
-    // Above the early returns: it has to survive the main screen leaving composition while Settings
-    // is up, and so does the note to give the gear its focus back on the way out.
-    var settingsOpen by rememberSaveable { mutableStateOf(false) }
-    var focusGearOnReturn by remember { mutableStateOf(false) }
-    val settingsFocus = remember { FocusRequester() }
-
-    if (settingsOpen) {
-        val settingsViewModel: SettingsViewModel =
-            viewModel(factory = SettingsViewModel.factory(LocalContext.current))
-        SettingsScreen(
-            viewModel = settingsViewModel,
-            onClose = {
-                focusGearOnReturn = true
-                settingsOpen = false
-            },
-        )
-        return
-    }
-
-    // A whole screen rather than an overlay: the pad, its mapping and its remaps are the only thing
-    // happening while it is open, and the controller is answering it rather than driving the UI behind.
-    if (testState.open) {
-        // A saved mapping goes straight back to the live pad: trying it is the obvious next thing.
-        LaunchedEffect(wizardState.saved) {
-            if (wizardState.saved) viewModel.mappingSaved()
-        }
-        ControllerSetupScreen(
-            test = testState,
-            wizard = wizardState,
-            remap = remapState,
-            profileStatus = listOfNotNull(
-                state.profileSource?.let(::describeProfileSource),
-                if (state.migrationLost > 0) MIGRATION_LOST_NOTE else null,
-            ).joinToString("\n").ifEmpty { null },
-            actions = remember(viewModel) {
-                ControllerSetupActions(
-                    onMapAll = { viewModel.mapControls() },
-                    onSkip = { viewModel.mappingWizard.skip() },
-                    onBack = { viewModel.mappingWizard.back() },
-                    onFinishMapping = { viewModel.mappingWizard.finishLeavingRest() },
-                    onCancelMapping = { viewModel.cancelMapping() },
-                    onPickRow = { viewModel.remapEditor.startPicking(it) },
-                    onPick = { viewModel.remapEditor.pick(it) },
-                    onCancelPick = { viewModel.remapEditor.cancelPicking() },
-                    onClearRemap = { viewModel.remapEditor.clear(it) },
-                    onPreset = { viewModel.remapEditor.applyPreset(it) },
-                    onResetToDefault = { viewModel.resetToDefault() },
-                    onClose = { viewModel.closeControllerSetup() },
-                )
-            },
-        )
-        return
-    }
-    var pickerOpen by remember { mutableStateOf(false) }
-    var externalPickerOpen by remember { mutableStateOf(false) }
-    var screenHasFocus by remember { mutableStateOf(false) }
-    // Initial gamepad focus prefers the first control (the Local Controller card) and falls back to
-    // the always-present primary button for when the card isn't focusable (mirror on / busy).
-    val topFocus = remember { FocusRequester() }
-    val primaryFocus = remember { FocusRequester() }
-    val scrollState = rememberScrollState()
-
-    // Bridge the Activity's analog-stick handler to this screen's scroll state so the right stick
-    // free-scrolls the whole page (header included), independent of which control has focus.
-    val context = LocalContext.current
-    DisposableEffect(context, scrollState) {
-        val activity = context.findMainActivity()
-        activity?.scrollConsumer = { delta -> scrollState.dispatchRawDelta(delta) }
-        onDispose { activity?.scrollConsumer = null }
-    }
-
-    // Anchor gamepad focus on the first control, leaving touch mode first. On a touchscreen handheld
-    // the window starts in Touch input mode, in which requestFocus() is a silent no-op and the D-pad
-    // and stick have no anchor to navigate from until a face button hands focus out.
-    val inputModeManager = LocalInputModeManager.current
-    val focusManager = LocalFocusManager.current
-    // Reports whether a target actually took the focus. The caller needs to know: a request made
-    // before the node is placed fails silently, and there is no other way to tell.
-    //
-    // Back from Settings, the gear is the ONLY anchor until it takes: the user left from there, and any
-    // other anchor (this lambda is also run by the window-focus hook and the state effect below)
-    // would win the race and drop them at the top card instead.
-    val anchorFocus: () -> Boolean = remember(inputModeManager, topFocus, primaryFocus, settingsFocus) {
-        {
-            inputModeManager.requestInputMode(InputMode.Keyboard)
-            if (focusGearOnReturn) {
-                runCatching { settingsFocus.requestFocus() }.isSuccess
-            } else {
-                runCatching { topFocus.requestFocus() }.isSuccess ||
-                    runCatching { primaryFocus.requestFocus() }.isSuccess
-            }
-        }
-    }
-
-    // Re-anchor the instant the window gains focus. The launch-time effect below can lose the race
-    // when the window isn't focused yet (e.g. while controllers are scanned), so without this the
-    // D-pad/stick have no focus to move from until a button press hands it out.
-    DisposableEffect(context, anchorFocus) {
-        val activity = context.findMainActivity()
-        // The Activity hook wants a plain callback; whether the anchor took is only the retry
-        // loop's business.
-        activity?.onWindowFocused = { anchorFocus() }
-        onDispose { activity?.onWindowFocused = null }
-    }
+    var page by rememberSaveable { mutableStateOf(Page.MAIN) }
+    var door by remember { mutableStateOf<Door?>(null) }
 
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                viewModel.onResume()
-            }
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.onResume()
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-
-    // Give the gamepad a focus anchor so the D-pad works immediately, retrying across a few frames
-    // because the focus node is not necessarily placed on the first pass.
-    //
-    // Keyed on the editor: coming back from it this whole screen is composed again, and it must take
-    // the focus back — the editor's rows are gone and nothing else holds it.
-    //
-    // The loop stops on OBSERVED focus, not on what requestFocus() reported. That distinction is the
-    // whole bug: on the return trip the anchor node exists immediately, so the request "succeeds" on
-    // the first frame while the focus goes nowhere, the loop congratulates itself and exits, and the
-    // pad is left with nothing to navigate from.
-    val editorOpen = wizardState.open || remapState.open || testState.open
-    LaunchedEffect(editorOpen, settingsOpen) {
-        if (editorOpen || settingsOpen) return@LaunchedEffect
-        // Let go of the focus before asking for it. Leaving the editor destroys the node that held it,
-        // and Compose is then left pointing at something that no longer exists — in that state a fresh
-        // requestFocus() is refused outright, which is why the retry loop alone was not enough.
-        focusManager.clearFocus(force = true)
-        repeat(24) { attempt ->
-            if (screenHasFocus) {
-                focusGearOnReturn = false
-                return@LaunchedEffect
-            }
-            // Give the gear half the attempts, then fall back to the usual anchors.
-            if (attempt == 12) focusGearOnReturn = false
-            anchorFocus()
-            // Belt and braces: if neither named anchor will take it, ask the focus system for the
-            // first thing it can find. Landing somewhere unexpected still beats landing nowhere, which
-            // costs the user the whole app until they restart it. Not while the gear is still being
-            // given its chance: moving Down from it is exactly the landing at the top card it avoids.
-            if (!screenHasFocus && !focusGearOnReturn) focusManager.moveFocus(FocusDirection.Down)
-            delay(50)
-        }
-        focusGearOnReturn = false
+    // The console's controls are not changed under a running mirror, even one that just started.
+    LaunchedEffect(state.enabled) {
+        if (state.enabled && page == Page.CHOOSE_CONSOLE) page = Page.MAIN
     }
-
-    // When a state change disables whatever had focus — toggling the mirror briefly makes the
-    // button busy, and starting/stopping it locks the cards and rows — Compose clears focus and
-    // the D-pad has nothing to navigate from. Re-anchor to the first available control so gamepad
-    // navigation keeps working after every transition.
-    LaunchedEffect(state.enabled, state.autoMirrorEnabled, state.busy) {
-        anchorFocus()
+    val open: (Page, Door) -> Unit = { to, from ->
+        door = from
+        page = to
     }
+    val toMain = { page = Page.MAIN }
 
-    // Focus moving up only scrolls far enough to show the focused control, which leaves the header —
-    // the app name and the ACTIVE/DOCKED pills — just out of view above the cards. Anything in the top
-    // block taking the focus takes the page back to its very top, so the status is always seen there.
-    var headingFocused by remember { mutableStateOf(false) }
-    var cardsFocused by remember { mutableStateOf(false) }
-    LaunchedEffect(headingFocused || cardsFocused) {
-        if (headingFocused || cardsFocused) scrollState.animateScrollTo(0)
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Palette.screen)
-            // Whether anything at all on this screen holds focus. `hasFocus` covers the whole subtree,
-            // so one modifier on the root answers a question no FocusRequester can: requestFocus()
-            // reports success as soon as its node exists, which is not the same as the node having
-            // taken focus.
-            .onFocusChanged { screenHasFocus = it.hasFocus },
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .verticalScroll(scrollState)
-                .padding(horizontal = 20.dp, vertical = 24.dp),
-        ) {
-            Header(enabled = state.enabled, docked = state.docked, loading = state.loading)
-
-            Spacer(Modifier.height(24.dp))
-            // The gear sits at the right end of the section heading rather than among the status
-            // pills: it is a control, and here Up from the external card lands straight on it.
-            Row(
-                modifier = Modifier.fillMaxWidth().onFocusChanged { headingFocused = it.hasFocus },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("Automatic Dock Mirror", color = Palette.textPrimary, fontSize = 17.sp, fontWeight = FontWeight.Bold)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Controllers are selected automatically while dock mode is active.",
-                        color = Palette.textSecondary,
-                        fontSize = 14.sp,
-                    )
+    DesignCanvas {
+        when {
+            state.unsupported -> UnsupportedScreen(state.serviceUnresponsive)
+            // A whole screen, not an overlay: the controller answers it rather than driving what is behind.
+            testState.open -> {
+                // A saved mapping goes straight back to the pad: trying it is the obvious next thing.
+                LaunchedEffect(wizardState.saved) {
+                    if (wizardState.saved) viewModel.mappingSaved()
                 }
-                Spacer(Modifier.width(16.dp))
-                SettingsGear(onClick = { settingsOpen = true }, focusRequester = settingsFocus)
-            }
-
-            Spacer(Modifier.height(16.dp))
-            // Equal heights: the row takes the tallest card's intrinsic height and both fill it. The
-            // external card carries a mapping line and a button the local one does not, and without
-            // this it simply grows past its neighbour.
-            Row(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(IntrinsicSize.Min)
-                    .onFocusChanged { cardsFocused = it.hasFocus },
-            ) {
-                DeviceCard(
-                    modifier = Modifier.weight(1f).fillMaxHeight().focusRequester(topFocus),
-                    title = "Local Controller",
-                    device = state.localDevice,
-                    hint = when {
-                        state.autoMirrorEnabled -> "Locked while mirror is on"
-                        state.hasKnownInternalProfile -> "Auto-detected · tap to change"
-                        else -> "Tap to select internal"
-                    },
-                    enabled = !state.autoMirrorEnabled,
-                    onClick = if (state.busy || state.autoMirrorEnabled) null else ({ pickerOpen = true }),
-                )
-                DeviceCard(
-                    modifier = Modifier.weight(1f).fillMaxHeight(),
-                    title = "External Controller",
-                    device = state.externalDevice,
-                    hint = when {
-                        state.hasFavoriteExternal && state.externalDevice?.path.isNullOrEmpty() ->
-                            "Favorite · waiting for it"
-                        state.hasFavoriteExternal -> "Favorite · unpin to change"
-                        state.manualExternalGuid == null -> "First connected · tap to change"
-                        else -> "Selected manually · tap to change"
-                    },
-                    enabled = true,
-                    // A favourite locks the source: the picker would only offer a way around it.
-                    // Unpinning is the one way to change pads, so the lock is never a surprise.
-                    //
-                    // Gated inside the click, never by passing null: that makes the card unfocusable,
-                    // and flipping that while focus sits on a button INSIDE the card (pinning does
-                    // exactly that) crashes Compose with "ActiveParent must have a focusedChild".
-                    onClick = {
-                        if (!state.busy && !state.hasFavoriteExternal) externalPickerOpen = true
-                    },
-                    hasCustomMapping = state.hasCustomizations,
-                    hasSeededMapping = state.profileSource is ProfileSource.Database,
-                    profileStatus = listOfNotNull(
-                        state.profileSource?.let(::describeProfileSource),
-                        if (state.migrationLost > 0) MIGRATION_LOST_NOTE else null,
-                        state.rumbleHint,
-                    ).joinToString("\n").ifEmpty { null },
-                    // Only offered once the controller has an identity to save a profile against.
-                    onEditMapping = if (state.externalDevice?.mappingKey != null) {
-                        { viewModel.openControllerSetup() }
-                    } else {
-                        null
-                    },
-                    favorite = state.hasFavoriteExternal,
-                    // Unpinning is always offered; pinning only a pad that is here and identifiable.
-                    onToggleFavorite = if (
-                        state.hasFavoriteExternal ||
-                        (state.externalDevice?.stableId != null && state.externalDevice?.path?.isNotEmpty() == true)
-                    ) {
-                        { viewModel.toggleFavoriteExternal() }
-                    } else {
-                        null
+                ControllerSetupScreen(
+                    family = state.externalDevice?.family ?: PadFamily.XBOX,
+                    test = testState,
+                    wizard = wizardState,
+                    remap = remapState,
+                    note = mappingNote(state.profileSource, state.migrationLost),
+                    customized = state.hasCustomizations,
+                    actions = remember(viewModel) {
+                        ControllerSetupActions(
+                            onMapAll = { viewModel.mapControls() },
+                            onCancelMapping = { viewModel.cancelMapping() },
+                            onPickRow = { viewModel.remapEditor.startPicking(it) },
+                            onPick = { viewModel.remapEditor.pick(it) },
+                            onCancelPick = { viewModel.remapEditor.cancelPicking() },
+                            onPreset = { viewModel.remapEditor.applyPreset(it) },
+                            onResetToDefault = { viewModel.resetToDefault() },
+                            onClose = { viewModel.closeControllerSetup() },
+                        )
                     },
                 )
             }
-
-            Spacer(Modifier.height(20.dp))
-            SettingRow(
-                title = "Back",
-                description = "Tap ${state.comboTriggers.back.describe()} on the external controller to go back",
-                checked = state.homeAsBack,
-                enabled = !state.busy,
-                onCheckedChange = { viewModel.toggleHomeAsBack(it) },
+            page == Page.SETTINGS -> SettingsScreen(
+                viewModel = viewModel<SettingsViewModel>(factory = SettingsViewModel.factory(LocalContext.current)),
+                family = state.externalDevice?.family ?: PadFamily.XBOX,
+                onClose = toMain,
             )
-            Spacer(Modifier.height(12.dp))
-            SettingRow(
-                title = "Close app",
-                description = "Hold ${state.comboTriggers.killApp.describe()} for 3 seconds to close the current app",
-                checked = state.comboHoldKillApp,
-                enabled = !state.busy,
-                onCheckedChange = { viewModel.toggleComboHoldKillApp(it) },
-            )
-
-            Spacer(Modifier.height(12.dp))
-            SettingRow(
-                title = "Controller rumble",
-                description = "Game vibration goes to the external controller instead of the handheld.",
-                checked = state.rumble,
-                enabled = !state.busy,
-                onCheckedChange = { viewModel.toggleRumble(it) },
-            )
-
-            Spacer(Modifier.height(12.dp))
-            SettingRow(
-                title = "Virtual mouse",
-                description = "Turn the external controller into a mouse. Hold ${state.comboTriggers.mouse.describe()} to switch in or out. " +
-                    "Left stick moves the pointer, right stick scrolls, A left-clicks, B right-clicks, " +
-                    "R1 opens/closes the notification shade.",
-                checked = state.virtualMouse,
-                enabled = !state.busy,
-                onCheckedChange = { viewModel.toggleVirtualMouse(it) },
-            )
-
-            Spacer(Modifier.height(16.dp))
-            Text(
-                if (state.loading) "Scanning controllers..."
-                else if (state.restartWaiting) "Waiting for automatic mirror start..."
-                else state.message,
-                color = Palette.textSecondary,
-                fontSize = 14.sp,
-            )
-            if (!state.loading && !state.enabled && state.autoMirrorEnabled) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    "The mirror starts automatically when the internal controller and an external controller are available.",
-                    color = Palette.textMuted,
-                    fontSize = 12.sp,
-                )
-            }
-
-            Spacer(Modifier.height(20.dp))
-            PrimaryButton(
-                text = when {
-                    state.busy -> "Processing..."
-                    state.autoMirrorEnabled -> "Turn Off Automatic Mirror"
-                    else -> "Turn On Automatic Mirror"
+            page == Page.CHOOSE_PAD -> ChoosePadScreen(
+                state,
+                onChoose = {
+                    toMain()
+                    viewModel.selectExternalController(it)
                 },
-                stop = state.autoMirrorEnabled,
-                focusRequester = primaryFocus,
-                // The ViewModel ignores presses while busy, so the button can stay focusable
-                // (a disabled control would drop D-pad focus mid-toggle).
-                onClick = { viewModel.toggleAutoMirrorEnabled(!state.autoMirrorEnabled) },
+                onClose = toMain,
+            )
+            page == Page.CHOOSE_CONSOLE -> ChooseConsoleScreen(
+                state,
+                onChoose = {
+                    toMain()
+                    viewModel.selectInternalController(it?.guid)
+                },
+                onClose = toMain,
+            )
+            else -> HomeScreen(
+                state = state,
+                viewModel = viewModel,
+                cameFrom = door,
+                onReturned = { door = null },
+                onSettings = { open(Page.SETTINGS, Door.GEAR) },
+                onMapping = {
+                    door = Door.MAPPING
+                    viewModel.openControllerSetup()
+                },
+                onChoosePad = { open(Page.CHOOSE_PAD, Door.PAD) },
+                onChooseConsole = { open(Page.CHOOSE_CONSOLE, Door.CONSOLE) },
             )
         }
-    }
-
-    if (pickerOpen) {
-        ControllerPicker(
-            title = "Select internal controller",
-            emptyMessage = "No controllers detected. Connect the built-in controller and try again.",
-            // Drop whatever is currently acting as the external pad: this list answers "which one is
-            // built into the handheld?", and the mirror source is never that. Matching on path keeps
-            // a placeholder external (resolved from saved identity, absent from the list) from
-            // filtering anything out. "Automatic (detect)" stays available to undo a wrong pick.
-            devices = state.devices.filter { it.path != state.externalDevice?.path },
-            selectedGuid = state.manualInternalGuid,
-            onSelect = { device ->
-                pickerOpen = false
-                viewModel.selectInternalController(device?.guid)
-            },
-            onClose = { pickerOpen = false },
-        )
-    }
-
-    if (externalPickerOpen) {
-        ControllerPicker(
-            title = "Select external controller",
-            emptyMessage = "No other controllers detected. Connect your controller and try again.",
-            // Everything but the built-in pad. A pad that is hidden while mirrored still appears: the
-            // device list re-materialises it, so the current source stays pickable.
-            devices = state.devices.filter { !it.isInternal && it.path != state.localDevice?.path },
-            selectedGuid = state.manualExternalGuid,
-            selectedName = state.manualExternalName,
-            selectedId = state.manualExternalId,
-            onSelect = { device ->
-                externalPickerOpen = false
-                viewModel.selectExternalController(device)
-            },
-            onClose = { externalPickerOpen = false },
-        )
-    }
-
-    if (state.unsupported) {
-        UnsupportedDeviceDialog(serviceUnresponsive = state.serviceUnresponsive)
     }
 }
 
-private const val MIGRATION_LOST_NOTE = "Part of your old mapping couldn't be carried over. Map again to fix it."
+@Composable
+private fun HomeScreen(
+    state: MirrorUiState,
+    viewModel: MirrorViewModel,
+    cameFrom: Door?,
+    onReturned: () -> Unit,
+    onSettings: () -> Unit,
+    onMapping: () -> Unit,
+    onChoosePad: () -> Unit,
+    onChooseConsole: () -> Unit,
+) {
+    val console = remember { ConsoleName.of(Build.MODEL) }
+    val doors = remember { Door.entries.associateWith { FocusRequester() } }
+    val tiles = remember { FocusRequester() }
+    var hint by remember { mutableStateOf(Hint.SWITCH) }
+    // Kept until the focus has landed: every retry must aim at the same place.
+    var returning by remember { mutableStateOf(cameFrom) }
+
+    FocusScreen(
+        key = Unit,
+        anchor = { attempt ->
+            // What the user most likely wants: back where they came from, else the one thing asked of
+            // them, else the options.
+            val wanted = listOfNotNull(
+                returning.takeIf { attempt < 10 },
+                Door.CONSOLE.takeIf { !state.loading && !state.consoleFound },
+                Door.PAD.takeIf { !state.padConnected && !state.hasFavoriteExternal },
+            ).map(doors::getValue) + tiles
+            wanted.any { runCatching { it.requestFocus() }.isSuccess }
+        },
+    ) {
+        val landed: (Hint) -> Unit = {
+            hint = it
+            returning = null
+            onReturned()
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().height(52.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            Text("Docking Enhancer", modifier = Modifier.weight(1f), fontSize = 24.sp, fontWeight = FontWeight.SemiBold)
+            FocusBox(
+                // The ViewModel ignores presses while busy; disabling it would drop the focus.
+                onClick = { viewModel.toggleAutoMirrorEnabled(!state.autoMirrorEnabled) },
+                shape = CircleShape,
+                modifier = Modifier.height(52.dp).switchState(state.autoMirrorEnabled),
+                edge = BorderStroke(2.dp, Palette.border),
+                role = Role.Switch,
+                onFocus = { landed(Hint.SWITCH) },
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 22.dp, end = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                ) {
+                    Text("Automatic mirror", fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                    SwitchMark(state.autoMirrorEnabled)
+                }
+            }
+            GearButton(
+                onSettings,
+                Modifier.focusRequester(doors.getValue(Door.GEAR)),
+                onFocus = { landed(Hint.SELECT) },
+            )
+        }
+
+        Column(verticalArrangement = Arrangement.spacedBy(22.dp)) {
+            val headline = headline(state, console)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(headline.title, fontSize = 52.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    state.error ?: headline.detail,
+                    color = if (state.error != null) Palette.danger else Palette.textSecondary,
+                    fontSize = 22.sp,
+                    lineHeight = 29.sp,
+                    // The advice for a controller that cannot rumble takes two.
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().height(134.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(28.dp),
+            ) {
+                PadSide(state, viewModel, doors, landed, onMapping, onChoosePad)
+                Link(state.enabled, Modifier.weight(1f))
+                Side(
+                    icon = { ConsoleIcon(if (state.consoleFound) Palette.accent else Palette.borderStrong) },
+                    name = { SideName(if (state.consoleFound || state.loading) console.full else "Controls not found") },
+                    detail = { SideDetail(if (state.consoleFound || state.loading) "Built-in controls" else console.full) },
+                ) {
+                    // Never while a mirror runs on them.
+                    if (!state.enabled && !state.loading) {
+                        AppButton(
+                            if (state.consoleFound) "Change" else "Choose controls",
+                            onChooseConsole,
+                            Modifier.focusRequester(doors.getValue(Door.CONSOLE)),
+                            quiet = state.consoleFound,
+                            onFocus = { landed(Hint.SELECT) },
+                        )
+                    }
+                }
+            }
+        }
+
+        Options(state, viewModel, console, tiles) { landed(Hint.SWITCH) }
+
+        val family = state.externalDevice?.family ?: PadFamily.XBOX
+        Hints(
+            family.confirmKey to when (hint) {
+                Hint.SWITCH -> "Turn on or off"
+                Hint.SELECT -> "Select"
+                Hint.FAVORITE -> if (state.hasFavoriteExternal) "Remove favorite" else "Make favorite"
+            },
+            family.backKey to "Exit",
+        )
+    }
+}
+
+/** Only what calls for the user to do something; a mapping that simply works says nothing. */
+private fun mappingNote(source: ProfileSource?, migrationLost: Int): String? = when {
+    migrationLost > 0 -> "Part of your old mapping couldn't be kept. Map all buttons to fix it."
+    source == ProfileSource.StaleUser -> "This controller changed mode. Map all buttons again."
+    source == ProfileSource.UnrecognisedLayout || source == ProfileSource.Unknown ->
+        "This controller isn't known yet. If a button is wrong, map all buttons."
+    else -> null
+}
+
+/** What the confirm button does on the focused control. */
+private enum class Hint { SWITCH, SELECT, FAVORITE }
+
+private class Headline(val title: String, val detail: String)
+
+/** The one thing worth knowing now: it works, or what is missing for it to. */
+private fun headline(state: MirrorUiState, console: ConsoleName): Headline = when {
+    state.enabled -> Headline(
+        "Your controller is playing as ${console.inSentence}",
+        state.rumbleHint
+            ?: if (state.hasFavoriteExternal) {
+                "Docked. Only your favorite is used, even if other controllers connect."
+            } else {
+                "Docked. Games see one controller, player 1."
+            },
+    )
+    state.loading -> Headline("Looking for controllers", "This takes a moment.")
+    !state.autoMirrorEnabled -> Headline(
+        "Automatic mirror is off",
+        "Turn it on and your controller plays as ${console.inSentence} whenever it is docked.",
+    )
+    !state.consoleFound -> Headline(
+        "Choose the console's controls",
+        "They were not found automatically. The mirror needs them to start.",
+    )
+    !state.padConnected && state.hasFavoriteExternal -> Headline(
+        "Turn on your favorite controller",
+        "Other controllers are ignored until you remove the favorite.",
+    )
+    !state.padConnected -> Headline(
+        "Turn on your controller",
+        if (state.docked) {
+            "Docked and ready. The mirror starts by itself when a controller connects."
+        } else {
+            "Then dock the console. The mirror starts by itself."
+        },
+    )
+    !state.docked -> Headline("Dock the console to play", "Your controller is ready. The mirror starts by itself.")
+    else -> Headline("Starting the mirror", "Your controller is connected. This takes a moment.")
+}
+
+@Composable
+private fun PadSide(
+    state: MirrorUiState,
+    viewModel: MirrorViewModel,
+    doors: Map<Door, FocusRequester>,
+    landed: (Hint) -> Unit,
+    onMapping: () -> Unit,
+    onChoosePad: () -> Unit,
+) {
+    val device = state.externalDevice?.takeIf { state.padConnected || state.hasFavoriteExternal }
+    Side(
+        icon = {
+            ControllerIcon(
+                device?.family ?: PadFamily.XBOX,
+                if (state.padConnected) Palette.accent else Palette.borderStrong,
+            )
+        },
+        name = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.height(44.dp),
+            ) {
+                SideName(device?.name ?: "No controller yet")
+                // Letting go is always offered; making a favorite needs a pad that can be told apart.
+                if (state.hasFavoriteExternal || (state.padConnected && device?.stableId != null)) {
+                    FavoriteStar(
+                        on = state.hasFavoriteExternal,
+                        onClick = { viewModel.toggleFavoriteExternal() },
+                        onFocus = { landed(Hint.FAVORITE) },
+                    )
+                }
+            }
+        },
+        detail = {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(14.dp),
+                modifier = Modifier.height(32.dp),
+            ) {
+                SideDetail(
+                    when {
+                        device == null -> "Bluetooth or USB"
+                        !state.padConnected -> "Not connected"
+                        else -> device.connectionName
+                    },
+                )
+                if (device != null && state.hasCustomizations) CustomMappingTag()
+            }
+        },
+    ) {
+        if (state.padConnected && device?.mappingKey != null) {
+            AppButton(
+                "Mapping",
+                onMapping,
+                Modifier.focusRequester(doors.getValue(Door.MAPPING)),
+                onFocus = { landed(Hint.SELECT) },
+            )
+        }
+        // A favorite is a lock: the way to another controller is to remove it first.
+        if (!state.hasFavoriteExternal && !state.loading) {
+            AppButton(
+                if (state.padConnected) "Change" else "Choose controller",
+                onChoosePad,
+                Modifier.focusRequester(doors.getValue(Door.PAD)),
+                quiet = state.padConnected,
+                onFocus = { landed(Hint.SELECT) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun Side(
+    icon: @Composable () -> Unit,
+    name: @Composable () -> Unit,
+    detail: @Composable () -> Unit,
+    buttons: @Composable () -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+        icon()
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            name()
+            detail()
+            Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { buttons() }
+        }
+    }
+}
+
+@Composable
+private fun SideName(text: String) {
+    Text(
+        text,
+        modifier = Modifier.widthIn(max = 300.dp),
+        fontSize = 24.sp,
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        overflow = TextOverflow.Ellipsis,
+    )
+}
+
+@Composable
+private fun SideDetail(text: String) {
+    Text(text, color = Palette.textSecondary, fontSize = 18.sp, maxLines = 1)
+}
+
+/** The line between the controller and the console: solid while one plays as the other. */
+@Composable
+private fun Link(on: Boolean, modifier: Modifier) {
+    Canvas(modifier.height(40.dp)) {
+        val inset = 4.dp.toPx()
+        drawLine(
+            color = if (on) Palette.accent else Palette.borderStrong,
+            start = Offset(inset, center.y),
+            end = Offset(size.width - inset, center.y),
+            strokeWidth = (if (on) 8.dp else 4.dp).toPx(),
+            cap = StrokeCap.Round,
+            pathEffect = if (on) null else PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 18.dp.toPx())),
+        )
+    }
+}
+
+@Composable
+private fun Options(
+    state: MirrorUiState,
+    viewModel: MirrorViewModel,
+    console: ConsoleName,
+    firstFocus: FocusRequester,
+    onFocus: () -> Unit,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+        Group("While mirroring", Modifier.weight(1f)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                val dim = !state.enabled
+                val tile = Modifier.weight(1f)
+                Tile("Back", "Tap to go back", state.homeAsBack, dim, tile.focusRequester(firstFocus), state.comboTriggers.back, onFocus) {
+                    viewModel.toggleHomeAsBack(!state.homeAsBack)
+                }
+                Tile("Close app", "Hold for 3 seconds", state.comboHoldKillApp, dim, tile, state.comboTriggers.killApp, onFocus) {
+                    viewModel.toggleComboHoldKillApp(!state.comboHoldKillApp)
+                }
+                Tile("Mouse mode", "Hold for half a second", state.virtualMouse, dim, tile, state.comboTriggers.mouse, onFocus) {
+                    viewModel.toggleVirtualMouse(!state.virtualMouse)
+                }
+                Tile("Rumble", "Games shake this controller", state.rumble, dim, tile, null, onFocus) {
+                    viewModel.toggleRumble(!state.rumble)
+                }
+            }
+        }
+        if (!state.console.isEmpty) {
+            Group("When docked", Modifier.width(300.dp)) {
+                state.console.screenOff?.let { on ->
+                    val name = console.inSentence.removePrefix("the ").replaceFirstChar(Char::uppercase)
+                    DockRow("Screen off", "$name screen goes dark", on, onFocus) { viewModel.toggleScreenOff(!on) }
+                }
+                state.console.chargingSeparation?.let { on ->
+                    DockRow("Charging separation", "Skips the battery", on, onFocus) {
+                        viewModel.toggleChargingSeparation(!on)
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun Group(title: String, modifier: Modifier, content: @Composable ColumnScope.() -> Unit) {
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(title, color = Palette.textSecondary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        content()
+    }
+}
+
+/** One of the mirror's options. [dim] while no mirror runs: it can still be set, for when one does. */
+@Composable
+private fun Tile(
+    name: String,
+    does: String,
+    on: Boolean,
+    dim: Boolean,
+    modifier: Modifier,
+    trigger: ComboTrigger?,
+    onFocus: () -> Unit,
+    onToggle: () -> Unit,
+) {
+    val ink = if (dim) Palette.textDim else Palette.textPrimary
+    FocusBox(
+        onClick = onToggle,
+        shape = CardShape,
+        modifier = modifier.height(164.dp).switchState(on),
+        background = if (dim) Color.Transparent else Palette.surface,
+        edge = BorderStroke(if (dim) 4.dp else 0.dp, Palette.surface),
+        role = Role.Switch,
+        onFocus = onFocus,
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(name, Modifier.weight(1f), color = ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                SwitchMark(on, dim)
+            }
+            Text(does, color = if (dim) Palette.textDim else Palette.textSecondary, fontSize = 18.sp, lineHeight = 22.sp, maxLines = 2)
+            Box(Modifier.height(36.dp)) {
+                if (trigger != null) KeyCaps(trigger.codes.map(ButtonNames::label), dim)
+            }
+        }
+    }
+}
+
+/** One of the console's own options: they work with or without a mirror, so they are never dimmed. */
+@Composable
+private fun DockRow(name: String, does: String, on: Boolean, onFocus: () -> Unit, onToggle: () -> Unit) {
+    FocusBox(
+        onClick = onToggle,
+        shape = CardShape,
+        modifier = Modifier.fillMaxWidth().height(76.dp).switchState(on),
+        background = Palette.surface,
+        role = Role.Switch,
+        onFocus = onFocus,
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(name, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(does, color = Palette.textSecondary, fontSize = 17.sp, maxLines = 1)
+            }
+            SwitchMark(on)
+        }
+    }
+}
+
+/** A dead end: nothing in this app can work here, so there is nothing to focus or dismiss. */
+@Composable
+private fun UnsupportedScreen(serviceUnresponsive: Boolean) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(horizontal = 48.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
+    ) {
+        Text("This console isn't supported", fontSize = 52.sp, fontWeight = FontWeight.Bold)
+        Text(
+            if (serviceUnresponsive) {
+                // Some firmware publishes the service while the process behind it is dead. Saying the
+                // console doesn't have it would be plainly wrong on hardware that ships it.
+                "It has the PServer service the mirror needs, but the service isn't responding. " +
+                    "This can happen on some firmware versions."
+            } else {
+                "The mirror needs the PServer service that ships on handhelds like the AYN Odin 2 family, " +
+                    "and this console doesn't have it."
+            },
+            modifier = Modifier.widthIn(max = 900.dp),
+            color = Palette.textSecondary,
+            fontSize = 22.sp,
+            lineHeight = 31.sp,
+        )
+    }
+}

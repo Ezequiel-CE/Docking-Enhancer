@@ -14,34 +14,32 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,10 +47,18 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -63,31 +69,84 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.odininputmirror.BuildConfig
 import com.odininputmirror.InputMirrorSupervisorService
+import com.odininputmirror.domain.model.ButtonNames
 import com.odininputmirror.domain.model.ComboAction
+import com.odininputmirror.domain.model.PadFamily
 import com.odininputmirror.ui.theme.Palette
-import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
 
-/**
- * Settings: whether the app may post its status notification, the shortcut buttons, and the diagnostics
- * export.
- *
- * A whole screen, like the mapping editor, so the controller drives one thing at a time. Back (the
- * pad's B) leaves. Every control is a focusable row or button the D-pad reaches, and nothing on it is
- * ever disabled: a control that turns disabled under the focus drops it, and the pad is then left with
- * nothing to navigate from.
- */
-@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
+// The order they are shown in on the main screen.
+private val COMBOS = listOf(ComboAction.BACK, ComboAction.KILL_APP, ComboAction.MOUSE)
+
+/** What is set once and left alone: the shortcuts' buttons, how hard rumble is, notifications, reports. */
 @Composable
-fun SettingsScreen(viewModel: SettingsViewModel, onClose: () -> Unit) {
+internal fun SettingsScreen(viewModel: SettingsViewModel, family: PadFamily, onClose: () -> Unit) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val capture by viewModel.combos.state.collectAsStateWithLifecycle()
     val triggers by viewModel.combos.triggers.collectAsStateWithLifecycle()
     val capturing = capture !is ComboCaptureState.Idle
     BackHandler { if (capturing) viewModel.combos.cancel() else onClose() }
-    val context = LocalContext.current
+    // The shortcut being changed: its button gets the focus back afterwards.
+    var changing by remember { mutableStateOf(COMBOS.first()) }
 
-    // Re-read on every resume: the answer changes behind our back whenever the user comes back from
-    // the system's notification settings, which is where most of them will have just been.
+    if (capturing) {
+        ChangeButtonsScreen(
+            state = capture,
+            triggers = triggers,
+            onSave = viewModel.combos::save,
+            onRetry = viewModel.combos::retry,
+            onCancel = viewModel.combos::cancel,
+        )
+        return
+    }
+
+    val scroll = rememberScrollState()
+    val focus = remember { FocusRequester() }
+    FocusScreen(key = Unit, anchor = { focus.requestFocus() }, scroll = { scroll.dispatchRawDelta(it) }) {
+        ScreenTitle("Settings")
+        Row(
+            modifier = Modifier.weight(1f).padding(top = 24.dp, bottom = 20.dp).verticalScroll(scroll),
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                Section("Combos") {
+                    COMBOS.forEach { action ->
+                        SettingLine(action.title, action.gesture) {
+                            KeyCaps(triggers.of(action).codes.map(ButtonNames::label))
+                            AppButton(
+                                "Change",
+                                {
+                                    changing = action
+                                    viewModel.combos.start(action)
+                                },
+                                if (action == changing) Modifier.focusRequester(focus) else Modifier,
+                            )
+                        }
+                    }
+                    AppButton("Restore defaults", viewModel.combos::restoreDefaults, Modifier.padding(top = 10.dp), quiet = true)
+                }
+                StrengthSlider(state.rumbleStrength, viewModel::setRumbleStrength)
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+                Notifications()
+                Report(viewModel, state)
+                Text(
+                    "Docking Enhancer ${BuildConfig.VERSION_NAME}",
+                    modifier = Modifier.padding(horizontal = 24.dp),
+                    color = Palette.textDim,
+                    fontSize = 16.sp,
+                )
+            }
+        }
+        Hints(family.confirmKey to "Select", family.backKey to "Back")
+    }
+}
+
+@Composable
+private fun Notifications() {
+    val context = LocalContext.current
+    // Re-read on every resume: it changes behind our back whenever the user comes back from Android's
+    // own notification settings, which is where most of them will have just been.
     var notifications by remember { mutableStateOf(readNotificationState(context)) }
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
@@ -97,185 +156,161 @@ fun SettingsScreen(viewModel: SettingsViewModel, onClose: () -> Unit) {
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
-    var askedThisVisit by remember { mutableStateOf(false) }
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
-        askedThisVisit = true
+    // Android stops asking after a refusal or two, so after one the button leads to its settings.
+    var asked by remember { mutableStateOf(false) }
+    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {
+        asked = true
         notifications = readNotificationState(context)
     }
-
-    // Same two halves as the other screens: the right stick scrolls this page, and the D-pad gets an
-    // anchor as soon as the screen (or the window) can take one.
-    val scrollState = rememberScrollState()
-    val firstFocus = remember { FocusRequester() }
-    val comboFocus = remember { ComboAction.entries.associateWith { FocusRequester() } }
-    // The shortcut being changed: its button gets the focus back once the capture panel is gone.
-    var changing by remember { mutableStateOf<ComboAction?>(null) }
-    val inputModeManager = LocalInputModeManager.current
-    var screenHasFocus by remember { mutableStateOf(false) }
-    val anchor: () -> Unit = remember(inputModeManager, firstFocus) {
-        {
-            inputModeManager.requestInputMode(InputMode.Keyboard)
-            runCatching { (changing?.let(comboFocus::getValue) ?: firstFocus).requestFocus() }
-        }
-    }
-    DisposableEffect(context, scrollState, anchor) {
-        val activity = context.findMainActivity()
-        activity?.scrollConsumer = { delta -> scrollState.dispatchRawDelta(delta) }
-        activity?.onWindowFocused = { anchor() }
-        onDispose {
-            activity?.scrollConsumer = null
-            activity?.onWindowFocused = null
-        }
-    }
-    // The result line sits under the buttons, below the fold on a handheld's screen. Bring it up, or
-    // pressing Save looks like it did nothing.
-    LaunchedEffect(state.result) {
-        if (state.result != null) scrollState.animateScrollTo(scrollState.maxValue)
-    }
-
-    // On open, and again whenever the notification state changes: granting the permission swaps
-    // "Allow notifications" for "Notification settings", and the button that held the focus goes
-    // with it. Stops on OBSERVED focus — a request "succeeds" as soon as the node exists, which is
-    // not the same as the focus having landed on it.
-    LaunchedEffect(notifications, capturing) {
-        // The capture panel anchors itself.
-        if (capturing) return@LaunchedEffect
-        // Coming back from the panel, a focus seen on the first pass may still be the panel's own.
-        val returning = changing != null
-        repeat(24) { attempt ->
-            if (screenHasFocus && !(returning && attempt == 0)) {
-                changing = null
-                return@LaunchedEffect
-            }
-            anchor()
-            delay(50)
-        }
-    }
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Palette.screen)
-            .onFocusChanged { screenHasFocus = it.hasFocus },
-    ) {
-        if (capturing) {
-            ComboCapturePanel(
-                state = capture,
-                onSave = viewModel.combos::save,
-                onRetry = viewModel.combos::retry,
-                onCancel = viewModel.combos::cancel,
-            )
-            return@Box
-        }
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing)
-                .verticalScroll(scrollState)
-                .padding(horizontal = 28.dp, vertical = 20.dp),
+    val canAsk = notifications == NotificationState.NotGranted && !asked &&
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+    Section("Notifications") {
+        SettingLine(
+            "Status notification",
+            when (notifications) {
+                NotificationState.Allowed -> "Allowed"
+                NotificationState.NotGranted -> "Not allowed"
+                NotificationState.TurnedOff -> "Turned off in Android"
+            },
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-                SettingsButton("← Back", Palette.surface, onClose)
-                Text("Settings", color = Palette.textPrimary, fontSize = 22.sp, fontWeight = FontWeight.Bold)
-            }
-
-            Spacer(Modifier.height(20.dp))
-            SettingsSection(
-                title = "Notifications",
-                description = "The status notification says what the mirror is doing: waiting for the dock, " +
-                    "active, or failed to start. The \"activated\" and \"deactivated\" messages are shown " +
-                    "either way; without this permission only the status notification is hidden.",
-            ) {
-                StatusLine(
-                    label = when (notifications) {
-                        NotificationState.Allowed -> "Allowed"
-                        NotificationState.NotGranted -> "Not allowed"
-                        NotificationState.TurnedOff -> "Turned off in system settings"
-                    },
-                    ok = notifications == NotificationState.Allowed,
-                )
-                if (notifications == NotificationState.NotGranted && askedThisVisit) {
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        "Android stops asking after a refusal or two. If nothing appeared, use Notification settings.",
-                        color = Palette.textMuted,
-                        fontSize = 12.sp,
-                    )
+            // One button whatever it says: swapping it for another would drop the focus.
+            AppButton(if (canAsk) "Allow" else "Open Android settings", {
+                if (canAsk && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    openNotificationSettings(context)
                 }
-                Spacer(Modifier.height(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (notifications == NotificationState.NotGranted) {
-                        SettingsButton(
-                            "Allow notifications",
-                            Palette.accentSoft,
-                            onClick = {
-                                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                                    permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                }
-                            },
-                            modifier = Modifier.focusRequester(firstFocus),
-                        )
-                        SettingsButton("Notification settings", Palette.surface, { openNotificationSettings(context) })
-                    } else {
-                        SettingsButton(
-                            "Notification settings",
-                            if (notifications == NotificationState.Allowed) Palette.surface else Palette.accentSoft,
-                            onClick = { openNotificationSettings(context) },
-                            modifier = Modifier.focusRequester(firstFocus),
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            ComboSettingsSection(
-                triggers = triggers,
-                focusFor = comboFocus,
-                onChange = { action ->
-                    changing = action
-                    viewModel.combos.start(action)
-                },
-                onRestoreDefaults = viewModel.combos::restoreDefaults,
-            )
-
-            Spacer(Modifier.height(16.dp))
-            SettingsSection(
-                title = "Diagnostics",
-                description = "A text report for troubleshooting: this device, every input device Android " +
-                    "and the kernel see, which controllers the app picked, the mirror's own output, and " +
-                    "the app's recent history. Attach it to a GitHub issue. Bluetooth addresses are masked.",
-            ) {
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    SettingsButton("Share report", Palette.accentSoft, {
-                        viewModel.prepareShare { uri -> shareReport(context, uri) }
-                    })
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                        SettingsButton("Save to Downloads", Palette.surface, { viewModel.saveToDownloads() })
-                    }
-                    SettingsButton("Clear logs", Palette.dangerSoft, { viewModel.clearLogs() })
-                    if (state.working) {
-                        CircularProgressIndicator(modifier = Modifier.size(18.dp), color = Palette.accent, strokeWidth = 2.dp)
-                    }
-                }
-                state.result?.let { result ->
-                    Spacer(Modifier.height(10.dp))
-                    Text(
-                        result,
-                        color = if (state.resultIsError) Palette.danger else Palette.textSecondary,
-                        fontSize = 13.sp,
-                    )
-                }
-            }
-
-            Spacer(Modifier.height(20.dp))
-            Text(
-                "Docking Enhancer ${BuildConfig.VERSION_NAME} (${BuildConfig.VERSION_CODE})",
-                color = Palette.textMuted,
-                fontSize = 12.sp,
-            )
+            })
         }
     }
 }
+
+@Composable
+private fun Report(viewModel: SettingsViewModel, state: SettingsUiState) {
+    val context = LocalContext.current
+    Section("Report a problem") {
+        // The result takes the place of the explanation, so nothing moves and nothing is out of sight.
+        Text(
+            when {
+                state.working -> "Working on it…"
+                else -> state.result
+                    ?: "A text file with your controllers and what the mirror did. Bluetooth addresses are hidden."
+            },
+            color = if (state.resultIsError && !state.working) Palette.danger else Palette.textSecondary,
+            fontSize = 18.sp,
+            lineHeight = 25.sp,
+            minLines = 2,
+        )
+        Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            AppButton("Share", { viewModel.prepareShare { uri -> shareReport(context, uri) } })
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                AppButton("Save to Downloads", viewModel::saveToDownloads)
+            }
+            AppButton("Clear logs", viewModel::clearLogs, quiet = true)
+        }
+    }
+}
+
+@Composable
+private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxWidth().clip(CardShape).background(Palette.surface).padding(horizontal = 24.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(title, modifier = Modifier.padding(bottom = 4.dp), fontSize = 26.sp, fontWeight = FontWeight.Bold)
+        content()
+    }
+}
+
+@Composable
+private fun SettingLine(name: String, detail: String, trailing: @Composable RowScope.() -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().heightIn(min = 68.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(name, fontSize = 22.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(detail, color = Palette.textSecondary, fontSize = 18.sp, maxLines = 1)
+        }
+        trailing()
+    }
+}
+
+private const val STRENGTH_STEP = 10
+
+/**
+ * How hard games shake the controller, dragged by finger or stepped with left and right. [onChange]'s
+ * second argument is false while a finger is still moving it.
+ */
+@Composable
+private fun StrengthSlider(percent: Int, onChange: (percent: Int, done: Boolean) -> Unit) {
+    val current by rememberUpdatedState(percent)
+    val change by rememberUpdatedState(onChange)
+    var focused by remember { mutableStateOf(false) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(CardShape)
+            .background(if (focused) Palette.focusBg else Palette.surface)
+            .border(if (focused) 4.dp else 0.dp, if (focused) Palette.focus else Palette.surface, CardShape)
+            .semantics {
+                contentDescription = "Rumble strength"
+                progressBarRangeInfo = ProgressBarRangeInfo(percent.toFloat(), 0f..100f)
+                setProgress { value ->
+                    change(value.roundToInt().coerceIn(0, 100), true)
+                    true
+                }
+            }
+            .onKeyEvent { event ->
+                val step = when (event.key) {
+                    Key.DirectionLeft -> -STRENGTH_STEP
+                    Key.DirectionRight -> STRENGTH_STEP
+                    else -> return@onKeyEvent false
+                }
+                if (event.type == KeyEventType.KeyDown) {
+                    change(((current + step) / STRENGTH_STEP * STRENGTH_STEP).coerceIn(0, 100), true)
+                }
+                // Also at the ends, or one press too many would throw the focus across the screen.
+                true
+            }
+            .onFocusChanged { focused = it.isFocused }
+            .focusable()
+            .padding(horizontal = 24.dp, vertical = 18.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Rumble strength", Modifier.weight(1f), fontSize = 26.sp, fontWeight = FontWeight.Bold)
+            Text("$percent%", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
+        }
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(32.dp)
+                .pointerInput(Unit) {
+                    detectTapGestures { change(percentAt(it.x, size.width, 16.dp.toPx()), true) }
+                }
+                .pointerInput(Unit) {
+                    detectHorizontalDragGestures(
+                        onDragEnd = { change(current, true) },
+                        onDragCancel = { change(current, true) },
+                    ) { pointer, _ ->
+                        pointer.consume()
+                        change(percentAt(pointer.position.x, size.width, 16.dp.toPx()), false)
+                    }
+                },
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            val at = (maxWidth - 32.dp) * (percent / 100f)
+            Box(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape).background(Palette.screen))
+            Box(Modifier.size(width = at + 16.dp, height = 10.dp).clip(CircleShape).background(Palette.switchOn))
+            Box(Modifier.offset(x = at).size(32.dp).clip(CircleShape).background(Palette.textPrimary))
+        }
+    }
+}
+
+private fun percentAt(x: Float, width: Int, knob: Float): Int =
+    ((x - knob) / (width - 2 * knob) * 100).roundToInt().coerceIn(0, 100)
 
 private enum class NotificationState { Allowed, NotGranted, TurnedOff }
 
@@ -312,65 +347,4 @@ private fun shareReport(context: Context, uri: Uri) {
         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
     }
     runCatching { context.startActivity(Intent.createChooser(send, "Share diagnostics")) }
-}
-
-@Composable
-internal fun SettingsSection(title: String, description: String, content: @Composable () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Palette.surface)
-            .border(1.dp, Palette.border, shape)
-            .padding(horizontal = 18.dp, vertical = 16.dp),
-    ) {
-        Text(title, color = Palette.textPrimary, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
-        Spacer(Modifier.height(4.dp))
-        Text(description, color = Palette.textSecondary, fontSize = 13.sp)
-        Spacer(Modifier.height(12.dp))
-        content()
-    }
-}
-
-@Composable
-private fun StatusLine(label: String, ok: Boolean) {
-    Text(
-        text = label,
-        color = if (ok) Palette.custom else Palette.danger,
-        fontSize = 12.sp,
-        fontWeight = FontWeight.ExtraBold,
-        modifier = Modifier
-            .clip(RoundedCornerShape(999.dp))
-            .background(if (ok) Palette.customSoft else Palette.dangerSoft)
-            .padding(horizontal = 14.dp, vertical = 7.dp),
-    )
-}
-
-@Composable
-internal fun SettingsButton(
-    text: String,
-    background: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    val shape = RoundedCornerShape(10.dp)
-    Box(
-        modifier = modifier
-            .heightIn(min = 44.dp)
-            .clip(shape)
-            .background(if (focused) Palette.focusBg else background)
-            .border(
-                width = if (focused) 2.dp else 1.dp,
-                color = if (focused) Palette.focus else Palette.border,
-                shape = shape,
-            )
-            .clickable(interactionSource = interaction, indication = null) { onClick() }
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text, color = Palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
-    }
 }
