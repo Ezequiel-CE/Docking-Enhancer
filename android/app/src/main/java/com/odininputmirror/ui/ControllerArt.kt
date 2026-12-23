@@ -48,11 +48,6 @@ private const val ART_WIDTH = 640f
 private const val ART_HEIGHT = 500f
 private const val ART_TOP = 35f
 
-// A stick that follows the real one: its well, its cap, and how far the cap goes from the middle.
-private const val LIVE_WELL = 50f
-private const val LIVE_CAP = 21f
-private const val LIVE_TRAVEL = LIVE_WELL - LIVE_CAP
-
 /** Where the parts of one family's controller sit. */
 private class PadShape(
     body: String,
@@ -130,8 +125,9 @@ private val RIGHT_STICK_WAYS = mapOf(
 
 /**
  * The connected controller, drawn the way its [family] looks. Only a picture: the controls in [lit]
- * light up in [light] and a lit stick leans that way, or follows [sticks] when it says where they are. Nothing here takes focus, because a D-pad moving
- * across a drawing goes wherever geometry says rather than where the user meant.
+ * light up in [light] and a lit stick leans that way, or follows [sticks] when it says where
+ * they are. Nothing here takes focus, because a D-pad moving across a drawing goes wherever geometry
+ * says rather than where the user meant.
  */
 @Composable
 internal fun ControllerDrawing(
@@ -290,26 +286,14 @@ private class PadPainter(
     }
 
     private fun stick(at: Offset, click: SlotIcon, ways: Map<SlotIcon, Offset>, position: Offset?) {
-        if (position != null) return liveStick(at, click, position)
-        var lean = Offset.Zero
-        ways.forEach { (icon, way) -> if (icon in lit) lean += way * 12f }
-        val leaning = lean != Offset.Zero
-        val cap = at + lean
+        val leaning = ways.keys.any { it in lit }
+        val lean = position ?: ways.filterKeys { it in lit }.values.fold(Offset.Zero, Offset::plus)
+        // Both axes can be at their end at once; the cap stays in its round well.
+        val cap = at + lean * (12f / maxOf(lean.getDistance(), 1f))
         scope.drawCircle(Palette.screen, 45f, at)
         scope.drawCircle(if (leaning) light else Palette.partEdge, 45f, at, style = Stroke(4f))
         circle(click, cap, 33f)
         scope.drawCircle(if (click in lit) Palette.screen else Palette.borderStrong, 20f, cap, style = Stroke(2f))
-    }
-
-    /** A wider well and a smaller cap than the still picture, so the whole travel can be seen. */
-    private fun liveStick(at: Offset, click: SlotIcon, position: Offset) {
-        // Both axes can be at their end at once; the cap stays in its round well.
-        val reach = position.getDistance()
-        val cap = at + position * (LIVE_TRAVEL / maxOf(reach, 1f))
-        scope.drawCircle(Palette.screen, LIVE_WELL, at)
-        scope.drawCircle(lerp(Palette.partEdge, light, reach.coerceAtMost(1f)), LIVE_WELL, at, style = Stroke(4f))
-        circle(click, cap, LIVE_CAP)
-        scope.drawCircle(if (click in lit) Palette.screen else Palette.borderStrong, 12f, cap, style = Stroke(2f))
     }
 
     private fun dpad() = with(scope) {
