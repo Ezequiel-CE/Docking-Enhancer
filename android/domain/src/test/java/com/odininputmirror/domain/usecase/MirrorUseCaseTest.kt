@@ -4,6 +4,9 @@ import com.odininputmirror.domain.model.CaptureKind
 import com.odininputmirror.domain.model.CaptureRead
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.ControllerMapping
+import com.odininputmirror.domain.model.ComboAction
+import com.odininputmirror.domain.model.ComboTrigger
+import com.odininputmirror.domain.model.ComboTriggers
 import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
 import com.odininputmirror.domain.model.findSavedControllerDevice
@@ -214,6 +217,54 @@ class MirrorUseCaseTest {
                     virtualMouse = true,
                 )
             ),
+            decision,
+        )
+    }
+
+    /**
+     * With no pick, a pad that arrives while another is mirrored must not take the mirror over: it
+     * did whenever it sorted first, and every tick that reordered the list swapped pads again.
+     * Measured on the Odin with two virtual pads (app.sh, scenario B).
+     */
+    @Test
+    fun autoMirrorKeepsTheMirroredPadWhenAnotherArrives() {
+        val mirrored = externalController(path = "/dev/input/event12", guid = "gamesir")
+        val newcomer = externalController(path = "/dev/input/event15", guid = "generic")
+        val local = localController(path = "/dev/input/event2", guid = "odin-internal")
+        val settings = MirrorSettings(
+            source = "/dev/input/event12",
+            sourceGuid = "gamesir",
+            target = "/dev/input/event2",
+            targetGuid = "odin-internal",
+            expectedRunning = true,
+        )
+
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(local, newcomer, mirrored),
+            settings = settings,
+            mirrorRunning = true,
+        )
+
+        assertEquals(AutoMirrorDecision.Running, decision)
+    }
+
+    /** The mirrored pad gone, the one left is taken: keeping the old source is no reason to wait. */
+    @Test
+    fun autoMirrorMovesToThePadLeftWhenTheMirroredOneGoes() {
+        val left = externalController(path = "/dev/input/event15", guid = "generic")
+        val local = localController()
+        val settings = MirrorSettings(source = "/dev/input/event12", sourceGuid = "gamesir", target = local.path, targetGuid = local.guid)
+
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(local, left),
+            settings = settings,
+            mirrorRunning = false,
+        )
+
+        assertEquals(
+            AutoMirrorDecision.Start(mirrorRequest(source = "/dev/input/event15", sourceGuid = "generic")),
             decision,
         )
     }
@@ -900,6 +951,49 @@ class MirrorUseCaseTest {
         assertEquals(AutoMirrorDecision.Running, decision)
     }
 
+    // A USB XInput pad read over usbfs: no /dev/input node, and nothing to hide.
+    private fun usbPad() = ControllerDevice(
+        name = "Controller",
+        path = "usb:001:007:0",
+        guid = "usb-pad",
+        controllerNumber = 0,
+        stableId = "2dc8:310a/usb/1-1",
+    )
+
+    @Test
+    fun startRequestCarriesUsbSource() {
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(localController(), usbPad()),
+            settings = MirrorSettings(),
+            mirrorRunning = false,
+        )
+
+        val request = (decision as AutoMirrorDecision.Start).request
+        assertEquals("usb:001:007:0", request.source)
+        assertTrue(request.hideNodes.isEmpty())
+    }
+
+    // The daemon detaching xpad from the pad changes nothing the decision looks at: the pad keeps
+    // its usbfs path and identity, so the running mirror is left alone.
+    @Test
+    fun detachKeepsTheSameController() {
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(localController(), usbPad()),
+            settings = MirrorSettings(
+                source = "usb:001:007:0",
+                target = "/dev/input/event2",
+                sourceGuid = "usb-pad",
+                targetGuid = "local-guid",
+                favoriteExternalId = "2dc8:310a/usb/1-1",
+            ),
+            mirrorRunning = true,
+        )
+
+        assertEquals(AutoMirrorDecision.Running, decision)
+    }
+
     private fun restartableSettings() = MirrorSettings(
         source = "/dev/input/event9",
         target = "/dev/input/event2",
@@ -1059,8 +1153,27 @@ private class FakeMirrorSettingsRepository(
         state = state.copy(virtualMouse = enabled)
     }
 
+    override fun setRumbleStrength(percent: Int) {
+        state = state.copy(rumbleStrength = percent)
+    }
+
+    override fun setRumbleEnabled(enabled: Boolean) {
+        state = state.copy(rumble = enabled)
+    }
+
     override fun bumpConfigGeneration() {
         state = state.copy(configGeneration = state.configGeneration + 1)
+    }
+
+    override fun setComboTrigger(action: ComboAction, trigger: ComboTrigger) {
+        state = state.copy(
+            comboTriggers = state.comboTriggers.with(action, trigger),
+            configGeneration = state.configGeneration + 1,
+        )
+    }
+
+    override fun resetComboTriggers() {
+        state = state.copy(comboTriggers = ComboTriggers.DEFAULT, configGeneration = state.configGeneration + 1)
     }
 
     override fun setAutoMirrorEnabled(enabled: Boolean) {

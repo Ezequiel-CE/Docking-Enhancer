@@ -12,6 +12,80 @@ class MirrorStartGateTest {
         maxQuickRetries = 2,
     )
 
+    // Two pads both matching the pick swapped the mirror every throttle window (11 s apart, each
+    // start buzzing the pad), under the overall breaker's 8 a minute. Replacing a RUNNING mirror is
+    // bounded on its own: a few swaps, then the running one stays.
+    @Test
+    fun `a running mirror is swapped only a few times in a row`() {
+        val gate = gate()
+        var now = 0L
+        repeat(3) {
+            assertTrue(gate.isLaunchAllowed(now, mirrorRunning = true))
+            gate.onLaunch(now, delivered = true, replacedRunning = true)
+            now += THROTTLE_MS
+        }
+
+        assertFalse(gate.isLaunchAllowed(now, mirrorRunning = true))
+        // A dead mirror is still started: the cap is on churn, not on recovery.
+        assertTrue(gate.isLaunchAllowed(now, mirrorRunning = false))
+        assertTrue(gate.isLaunchAllowed(now + 300_000L, mirrorRunning = true))
+    }
+
+    @Test
+    fun `a user's own pick swaps the mirror whatever came before`() {
+        val gate = gate()
+        repeat(3) { gate.onLaunch(it * THROTTLE_MS, delivered = true, replacedRunning = true) }
+
+        gate.reset()
+
+        assertTrue(gate.isLaunchAllowed(3 * THROTTLE_MS, mirrorRunning = true))
+    }
+
+    // A pad SDL refuses to open (a GameSir in X-input mode was) killed every daemon on arrival, and
+    // the supervisor relaunched it every throttle window for as long as the pad stayed plugged in.
+    // Launches that never come up wait longer each time, up to five minutes.
+    @Test
+    fun `a daemon that never comes up is retried less and less often`() {
+        val gate = gate()
+        var now = 0L
+        // The quick retries go first, as before.
+        repeat(3) {
+            assertTrue(gate.isLaunchAllowed(now, mirrorRunning = false))
+            gate.onLaunch(now, delivered = true)
+            now += 1_000L
+        }
+        val waits = mutableListOf<Long>()
+        repeat(6) {
+            val from = now
+            while (!gate.isLaunchAllowed(now, mirrorRunning = false)) now += 1_000L
+            waits += now - from
+            gate.onLaunch(now, delivered = true)
+        }
+
+        assertTrue(waits.toString(), waits.zipWithNext().all { (a, b) -> b >= a })
+        assertTrue(waits.toString(), waits.last() >= 160_000L && waits.last() <= 300_000L)
+    }
+
+    @Test
+    fun `a mirror that came up clears the back-off`() {
+        val gate = gate()
+        repeat(6) { gate.onLaunch(it * 400_000L, delivered = true) }
+        gate.observe(2_400_000L, mirrorRunning = true)
+        gate.onLaunch(2_401_000L, delivered = true)
+
+        assertTrue(gate.isLaunchAllowed(2_401_000L + THROTTLE_MS, mirrorRunning = false))
+    }
+
+    @Test
+    fun `a different set of pads clears the back-off`() {
+        val gate = gate()
+        repeat(6) { gate.onLaunch(it * 400_000L, delivered = true) }
+
+        gate.onPadsChanged()
+
+        assertTrue(gate.isLaunchAllowed(2_000_000L + 1_000L, mirrorRunning = false))
+    }
+
     @Test
     fun `the first launch is allowed at once`() {
         assertTrue(gate().isLaunchAllowed(now = 0L, mirrorRunning = false))

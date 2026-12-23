@@ -14,6 +14,8 @@ gradlew text eol=lf
 # Git runs hooks through sh, which chokes on a CRLF shebang with "bad interpreter". They carry no
 # extension, so they need naming outright.
 scripts/hooks/* text eol=lf
+# Controller profiles are pushed to the handheld and read by its shell, like the scripts.
+*.hid  text eol=lf
 
 # These are read by Windows tooling, which expects CRLF.
 *.ps1 text eol=crlf
@@ -34,3 +36,7 @@ android/app/src/main/assets/input_mirror/input_mirror binary
 *.aab     binary
 *.jks     binary
 *.keystore binary
+
+# Patches to third-party sources are applied with `git apply`, which wants the line endings they were
+# made with.
+*.patch text eol=lf

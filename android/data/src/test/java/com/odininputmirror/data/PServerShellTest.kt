@@ -51,6 +51,48 @@ class PServerShellTest {
     }
 
     @Test
+    fun readScriptHandsTheServiceOnlyAShortCommand() {
+        val fake = FakeTransactor { inner -> "ran:$inner" }
+        val shell = PServerShell(temp.root, fake)
+        val script = "for i in a b; do echo \"\$i|x\"; done"
+
+        val out = shell.readScript("scan.sh", script)
+
+        val file = File(temp.root, "scan.sh")
+        assertEquals("ran:$script", out)
+        assertEquals(script + "\n", file.readText())
+        assertTrue(fake.commands.single().startsWith("timeout -s KILL 15 sh '${file.absolutePath}' > "))
+    }
+
+    // One command that never ends (a toybox tr spinning on a dead process's /proc entry did) held
+    // the service, and every command queued behind it, forever: the UI sat on "Processing..." and the
+    // supervisor stopped ticking. Every command the service runs to completion is now bounded.
+    @Test
+    fun everyCommandTheServiceWaitsOnIsBounded() {
+        val fake = FakeTransactor { "x" }
+        val shell = PServerShell(temp.root, fake)
+
+        shell.read("cat /proc/1/cmdline | tr x y")
+        shell.exec("kill -TERM 1")
+
+        assertEquals(2, fake.commands.size)
+        fake.commands.forEach { assertTrue(it, it.startsWith("timeout -s KILL 15 sh '")) }
+        // The command itself is staged in a script, never spliced into the line: quoting stays intact.
+        fake.commands.forEach { assertTrue(it, !it.contains("cat /proc") && !it.contains("kill -TERM")) }
+    }
+
+    @Test
+    fun execDeletesItsStagedScript() {
+        val shell = PServerShell(temp.root, FakeTransactor { "x" })
+
+        shell.exec("true")
+        shell.read("true")
+
+        val leftovers = temp.root.listFiles { f -> f.name.startsWith("pserver_cmd_") } ?: emptyArray()
+        assertTrue("staged scripts should be cleaned up, found ${leftovers.map { it.name }}", leftovers.isEmpty())
+    }
+
+    @Test
     fun readDeletesItsStagingFile() {
         val shell = PServerShell(temp.root, FakeTransactor { "data" })
 
@@ -62,24 +104,27 @@ class PServerShellTest {
 }
 
 /**
- * Simulates PServerBinder: on success, parses the `> '<path>'` redirect out of the wrapped command
- * and writes the (simulated) command output there, exactly as the real service's shell would.
+ * Simulates PServerBinder: runs nothing, but finds the script the command hands to `sh` and the
+ * `> '<path>'` redirect, and writes the (simulated) output of that script there, as the real
+ * service's shell would.
  */
 private class FakeTransactor(
     var succeed: Boolean = true,
     private val output: (innerCommand: String) -> String,
 ) : PServerTransactor {
     val writtenPaths = mutableListOf<String>()
+    val commands = mutableListOf<String>()
 
     override val isAvailable: Boolean = true
 
     override fun executeAsRoot(command: String): Result<String?> {
+        commands += command
         if (!succeed) return Result.failure(IllegalStateException("transact failed"))
-        val path = Regex("> '([^']*)'").find(command)?.groupValues?.get(1)
-        val inner = Regex("^\\((.*)\\) > '").find(command)?.groupValues?.get(1)
-        if (path != null && inner != null) {
+        val script = Regex(" sh '([^']*)' ").find(command)?.groupValues?.get(1)
+        val path = Regex(" > '([^']*)'").find(command)?.groupValues?.get(1)
+        if (path != null && script != null) {
             writtenPaths += path
-            File(path).writeText(output(inner))
+            File(path).writeText(output(File(script).readText().trimEnd('\n')))
         }
         return Result.success(null)
     }

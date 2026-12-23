@@ -76,6 +76,13 @@ void mouse_init(struct mouse_state *m);
 void mouse_bind_source_axes(struct mouse_state *m, int source_fd);
 
 /**
+ * The same, from known ranges, for a source with no evdev node to ask (a pad read over usbfs).
+ * `ranges` is indexed by ABS_* code, like the mirror's axis tables.
+ */
+struct axis_range;
+void mouse_bind_axis_ranges(struct mouse_state *m, const struct axis_range *ranges);
+
+/**
  * Create the touch helper that hides the cursor on the way out.
  *
  * Created on every mirror start regardless of the setting, since mouse mode can be switched on live,

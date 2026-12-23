@@ -16,7 +16,8 @@ fun promptFontFamily(): FontFamily = remember { FontFamily(Font(R.font.promptfon
 
 /**
  * The glyphs this app uses, taken from the release's `glyphs.json` rather than guessed: they are the
- * entries tagged `xbox` and `analog`, which is what the mirror's target reports itself to be.
+ * entries tagged `xbox` and `analog`, which is what the mirror's target reports itself to be, plus the
+ * PlayStation and Nintendo ones for naming the buttons of the controller in the user's hands.
  *
  * Written as escapes rather than as the characters themselves for two reasons. The codepoints are
  * ordinary BMP characters the font remaps, not private-use ones, so pasted literally every one of
@@ -55,4 +56,24 @@ object PromptGlyph {
 
     const val VIEW = "\u21FA"           // xbox-view
     const val MENU = "\u21FB"           // xbox-menu
+
+    // PlayStation.
+    const val CROSS = "\u21E3"          // sony-cross
+    const val CIRCLE = "\u21E2"         // sony-circle
+    const val SQUARE = "\u21E0"         // sony-square
+    const val TRIANGLE = "\u21E1"       // sony-triangle
+    const val L1 = "\u21B0"             // sony-left-shoulder
+    const val R1 = "\u21B1"             // sony-right-shoulder
+    const val L2 = "\u21B2"             // sony-left-trigger
+    const val R2 = "\u21B3"             // sony-right-trigger
+    const val SHARE = "\u21E6"          // sony-share
+    const val OPTIONS = "\u21E8"        // sony-options
+
+    // Nintendo.
+    const val L = "\u219C"              // nintendo-left-shoulder
+    const val R = "\u219D"              // nintendo-right-shoulder
+    const val ZL = "\u219A"             // nintendo-left-trigger
+    const val ZR = "\u219B"             // nintendo-right-trigger
+    const val MINUS = "\u21FD"          // nintendo-minus
+    const val PLUS = "\u21FE"           // nintendo-plus
 }

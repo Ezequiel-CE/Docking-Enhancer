@@ -1,0 +1,125 @@
+diff --git a/cmake/sdlchecks.cmake b/cmake/sdlchecks.cmake
+index b60a871..97601e6 100644
+--- a/cmake/sdlchecks.cmake
++++ b/cmake/sdlchecks.cmake
+@@ -1270,7 +1270,9 @@ macro(CheckHIDAPI)
+         cmake_pop_check_state()
+         if(HAVE_LIBUSB_H)
+           set(HAVE_LIBUSB TRUE)
+-          target_get_dynamic_library(dynamic_libusb LibUSB::LibUSB)
++          if(SDL_HIDAPI_LIBUSB_SHARED)
++            target_get_dynamic_library(dynamic_libusb LibUSB::LibUSB)
++          endif()
+           if(SDL_HIDAPI_LIBUSB_SHARED AND dynamic_libusb)
+             set(HAVE_HIDAPI_LIBUSB_SHARED ON)
+             set(SDL_LIBUSB_DYNAMIC "\"${dynamic_libusb}\"")
+diff --git a/include/SDL3/SDL_platform_defines.h b/include/SDL3/SDL_platform_defines.h
+index 7de110e..489959c 100644
+--- a/include/SDL3/SDL_platform_defines.h
++++ b/include/SDL3/SDL_platform_defines.h
+@@ -101,7 +101,7 @@
+ #define SDL_PLATFORM_LINUX 1
+ #endif
+ 
+-#if defined(ANDROID) || defined(__ANDROID__)
++#if (defined(ANDROID) || defined(__ANDROID__)) && !defined(SDL_ANDROID_AS_LINUX)
+ 
+ /**
+  * A preprocessor macro that is only defined if compiling for Android.
+diff --git a/src/dynapi/SDL_dynapi.h b/src/dynapi/SDL_dynapi.h
+index 6d783ac..36dae97 100644
+--- a/src/dynapi/SDL_dynapi.h
++++ b/src/dynapi/SDL_dynapi.h
+@@ -43,7 +43,9 @@
+ #include "TargetConditionals.h"
+ #endif
+ 
+-#if defined(SDL_PLATFORM_PRIVATE) // probably not useful on private platforms.
++#if defined(SDL_ANDROID_AS_LINUX) // a static root daemon: no jump table, no library named by the environment
++#define SDL_DYNAMIC_API 0
++#elif defined(SDL_PLATFORM_PRIVATE) // probably not useful on private platforms.
+ #define SDL_DYNAMIC_API 0
+ #elif defined(TARGET_OS_IPHONE) && TARGET_OS_IPHONE // probably not useful on iOS.
+ #define SDL_DYNAMIC_API 0
+diff --git a/src/hidapi/SDL_hidapi.c b/src/hidapi/SDL_hidapi.c
+index f39e070..8482df1 100644
+--- a/src/hidapi/SDL_hidapi.c
++++ b/src/hidapi/SDL_hidapi.c
+@@ -1378,6 +1378,31 @@ struct SDL_hid_device_info *SDL_hid_enumerate(unsigned short vendor_id, unsigned
+     PLATFORM_hid_free_enumeration(raw_devs);
+ #endif
+ 
++    // Docking Enhancer: SDL_HIDAPI_ONLY_PATH names the one device this process may open. Opening a
++    // pad through libusb takes it from its kernel driver, so every other pad stays untouched.
++    {
++        const char *only = SDL_GetHint("SDL_HIDAPI_ONLY_PATH");
++        if (only && *only) {
++            struct SDL_hid_device_info *kept = NULL, *kept_last = NULL;
++            while (devs) {
++                struct SDL_hid_device_info *next = devs->next;
++                devs->next = NULL;
++                if (devs->path && SDL_strcmp(devs->path, only) == 0) {
++                    if (kept_last) {
++                        kept_last->next = devs;
++                    } else {
++                        kept = devs;
++                    }
++                    kept_last = devs;
++                } else {
++                    SDL_hid_free_enumeration(devs);
++                }
++                devs = next;
++            }
++            devs = kept;
++        }
++    }
++
+     return devs;
+ }
+ 
+diff --git a/src/hidapi/SDL_hidapi.c b/src/hidapi/SDL_hidapi.c
+index 8482df1..a597325 100644
+--- a/src/hidapi/SDL_hidapi.c
++++ b/src/hidapi/SDL_hidapi.c
+@@ -1402,6 +1402,24 @@ struct SDL_hid_device_info *SDL_hid_enumerate(unsigned short vendor_id, unsigned
+             devs = kept;
+         }
+     }
++    // Docking Enhancer: SDL_HIDAPI_SKIP_PATH names a device another process (the running mirror)
++    // already reads: a scan must not open it a second time and send it its init again.
++    {
++        const char *skip = SDL_GetHint("SDL_HIDAPI_SKIP_PATH");
++        if (skip && *skip) {
++            struct SDL_hid_device_info **link = &devs;
++            while (*link) {
++                struct SDL_hid_device_info *dev_info = *link;
++                if (dev_info->path && SDL_strcmp(dev_info->path, skip) == 0) {
++                    *link = dev_info->next;
++                    dev_info->next = NULL;
++                    SDL_hid_free_enumeration(dev_info);
++                } else {
++                    link = &dev_info->next;
++                }
++            }
++        }
++    }
+ 
+     return devs;
+ }
+diff --git a/src/hidapi/libusb/hid.c b/src/hidapi/libusb/hid.c
+index f8d6dc9..6a371bf 100644
+--- a/src/hidapi/libusb/hid.c
++++ b/src/hidapi/libusb/hid.c
+@@ -1350,6 +1350,12 @@ static int hidapi_initialize_device(hid_device *dev, const struct libusb_interfa
+ 	/* Detach the kernel driver, but only if the
+ 	   device is managed by the kernel */
+ 	dev->is_driver_detached = 0;
++	/* Docking Enhancer: with SDL_HIDAPI_LIBUSB_KEEP_DRIVERS set (a scan), a device a kernel driver
++	   holds is left to it: detaching, even briefly, makes Android see the pad unplugged. */
++	if (SDL_GetHintBoolean("SDL_HIDAPI_LIBUSB_KEEP_DRIVERS", false) &&
++	    libusb_kernel_driver_active(dev->device_handle, intf_desc->bInterfaceNumber) == 1) {
++		return 0;
++	}
+ 	if (libusb_kernel_driver_active(dev->device_handle, intf_desc->bInterfaceNumber) == 1) {
+ 		res = libusb_detach_kernel_driver(dev->device_handle, intf_desc->bInterfaceNumber);
+ 		if (res < 0) {

@@ -14,6 +14,8 @@
 #ifndef CONFIG_H
 #define CONFIG_H
 
+#include "combos.h"
+
 // Custom mapping capacity. A controller has far fewer controls than this; the limit exists so a
 // malformed config can never walk us off the end of the table.
 #define MAX_BINDINGS 64
@@ -47,6 +49,16 @@ struct config {
     int home_as_back;
     int combo_hold_kill_app;
     int virtual_mouse;
+    // A short rumble on the external pad when the mirror takes it, so the user feels which one it is.
+    int activation_buzz;
+    // Game vibration goes to the external pad (through the rumble sink) instead of the handheld.
+    int rumble;
+    // How hard it plays there, 0 to 100 percent of what the game asked for.
+    int rumble_strength;
+    // What fires each shortcut. Always usable: a list that makes no sense reads as the default.
+    struct trigger kill_app_trigger;
+    struct trigger mouse_trigger;
+    struct trigger back_trigger;
     long long generation;
 
     struct binding bindings[MAX_BINDINGS];

@@ -1,140 +1,164 @@
 package com.odininputmirror.ui.profile
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.platform.LocalInputModeManager
-import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
+import com.odininputmirror.domain.model.PadFamily
 import com.odininputmirror.domain.model.SlotIcon
 import com.odininputmirror.ui.PromptGlyph
 import com.odininputmirror.ui.promptFontFamily
 import com.odininputmirror.ui.theme.Palette
-import kotlinx.coroutines.delay
-
-/** The PromptFont glyph for a control, as it is marked on the pad. */
-internal fun glyphFor(icon: SlotIcon): String = when (icon) {
-    SlotIcon.A -> PromptGlyph.A
-    SlotIcon.B -> PromptGlyph.B
-    SlotIcon.X -> PromptGlyph.X
-    SlotIcon.Y -> PromptGlyph.Y
-    SlotIcon.LEFT_BUMPER -> PromptGlyph.LEFT_BUMPER
-    SlotIcon.RIGHT_BUMPER -> PromptGlyph.RIGHT_BUMPER
-    SlotIcon.LEFT_TRIGGER -> PromptGlyph.LEFT_TRIGGER
-    SlotIcon.RIGHT_TRIGGER -> PromptGlyph.RIGHT_TRIGGER
-    SlotIcon.DPAD_UP -> PromptGlyph.DPAD_UP
-    SlotIcon.DPAD_DOWN -> PromptGlyph.DPAD_DOWN
-    SlotIcon.DPAD_LEFT -> PromptGlyph.DPAD_LEFT
-    SlotIcon.DPAD_RIGHT -> PromptGlyph.DPAD_RIGHT
-    SlotIcon.LEFT_STICK_UP -> PromptGlyph.LEFT_STICK_UP
-    SlotIcon.LEFT_STICK_DOWN -> PromptGlyph.LEFT_STICK_DOWN
-    SlotIcon.LEFT_STICK_LEFT -> PromptGlyph.LEFT_STICK_LEFT
-    SlotIcon.LEFT_STICK_RIGHT -> PromptGlyph.LEFT_STICK_RIGHT
-    SlotIcon.LEFT_STICK_CLICK -> PromptGlyph.LEFT_STICK_CLICK
-    SlotIcon.RIGHT_STICK_UP -> PromptGlyph.RIGHT_STICK_UP
-    SlotIcon.RIGHT_STICK_DOWN -> PromptGlyph.RIGHT_STICK_DOWN
-    SlotIcon.RIGHT_STICK_LEFT -> PromptGlyph.RIGHT_STICK_LEFT
-    SlotIcon.RIGHT_STICK_RIGHT -> PromptGlyph.RIGHT_STICK_RIGHT
-    SlotIcon.RIGHT_STICK_CLICK -> PromptGlyph.RIGHT_STICK_CLICK
-    SlotIcon.VIEW -> PromptGlyph.VIEW
-    SlotIcon.MENU -> PromptGlyph.MENU
-}
 
 /**
- * A control drawn as it is marked on the pad. The face buttons keep the colours they are printed in;
- * everything else is one ink, or the accent when [lit].
+ * The PromptFont glyph for a control, as it is printed on a [family] pad.
+ *
+ * A [SlotIcon] is a place on the pad (A is the bottom button), so on a Nintendo pad the bottom one is
+ * drawn as the B it says.
  */
-@Composable
-internal fun ControlGlyph(icon: SlotIcon, size: Dp = 30.dp, fontSize: TextUnit = 26.sp, lit: Boolean = false) {
-    val colour = if (lit) Palette.accent else printedColour(icon)
-    Box(
-        modifier = Modifier
-            .size(size)
-            .clip(RoundedCornerShape(8.dp))
-            .background(if (lit) Palette.accentSoft else Color.Transparent),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(glyphFor(icon), color = colour, fontFamily = promptFontFamily(), fontSize = fontSize)
-    }
+internal fun glyphFor(icon: SlotIcon, family: PadFamily = PadFamily.XBOX): String =
+    when (family) {
+        PadFamily.XBOX -> null
+        PadFamily.PLAYSTATION -> PLAYSTATION_GLYPHS[icon]
+        PadFamily.NINTENDO -> NINTENDO_GLYPHS[icon]
+    } ?: XBOX_GLYPHS.getValue(icon)
+
+private val XBOX_GLYPHS: Map<SlotIcon, String> = mapOf(
+    SlotIcon.A to PromptGlyph.A,
+    SlotIcon.B to PromptGlyph.B,
+    SlotIcon.X to PromptGlyph.X,
+    SlotIcon.Y to PromptGlyph.Y,
+    SlotIcon.LEFT_BUMPER to PromptGlyph.LEFT_BUMPER,
+    SlotIcon.RIGHT_BUMPER to PromptGlyph.RIGHT_BUMPER,
+    SlotIcon.LEFT_TRIGGER to PromptGlyph.LEFT_TRIGGER,
+    SlotIcon.RIGHT_TRIGGER to PromptGlyph.RIGHT_TRIGGER,
+    SlotIcon.DPAD_UP to PromptGlyph.DPAD_UP,
+    SlotIcon.DPAD_DOWN to PromptGlyph.DPAD_DOWN,
+    SlotIcon.DPAD_LEFT to PromptGlyph.DPAD_LEFT,
+    SlotIcon.DPAD_RIGHT to PromptGlyph.DPAD_RIGHT,
+    SlotIcon.LEFT_STICK_UP to PromptGlyph.LEFT_STICK_UP,
+    SlotIcon.LEFT_STICK_DOWN to PromptGlyph.LEFT_STICK_DOWN,
+    SlotIcon.LEFT_STICK_LEFT to PromptGlyph.LEFT_STICK_LEFT,
+    SlotIcon.LEFT_STICK_RIGHT to PromptGlyph.LEFT_STICK_RIGHT,
+    SlotIcon.LEFT_STICK_CLICK to PromptGlyph.LEFT_STICK_CLICK,
+    SlotIcon.RIGHT_STICK_UP to PromptGlyph.RIGHT_STICK_UP,
+    SlotIcon.RIGHT_STICK_DOWN to PromptGlyph.RIGHT_STICK_DOWN,
+    SlotIcon.RIGHT_STICK_LEFT to PromptGlyph.RIGHT_STICK_LEFT,
+    SlotIcon.RIGHT_STICK_RIGHT to PromptGlyph.RIGHT_STICK_RIGHT,
+    SlotIcon.RIGHT_STICK_CLICK to PromptGlyph.RIGHT_STICK_CLICK,
+    SlotIcon.VIEW to PromptGlyph.VIEW,
+    SlotIcon.MENU to PromptGlyph.MENU,
+)
+
+private val PLAYSTATION_GLYPHS: Map<SlotIcon, String> = mapOf(
+    SlotIcon.A to PromptGlyph.CROSS,
+    SlotIcon.B to PromptGlyph.CIRCLE,
+    SlotIcon.X to PromptGlyph.SQUARE,
+    SlotIcon.Y to PromptGlyph.TRIANGLE,
+    SlotIcon.LEFT_BUMPER to PromptGlyph.L1,
+    SlotIcon.RIGHT_BUMPER to PromptGlyph.R1,
+    SlotIcon.LEFT_TRIGGER to PromptGlyph.L2,
+    SlotIcon.RIGHT_TRIGGER to PromptGlyph.R2,
+    SlotIcon.VIEW to PromptGlyph.SHARE,
+    SlotIcon.MENU to PromptGlyph.OPTIONS,
+)
+
+private val NINTENDO_GLYPHS: Map<SlotIcon, String> = mapOf(
+    SlotIcon.A to PromptGlyph.B,
+    SlotIcon.B to PromptGlyph.A,
+    SlotIcon.X to PromptGlyph.Y,
+    SlotIcon.Y to PromptGlyph.X,
+    SlotIcon.LEFT_BUMPER to PromptGlyph.L,
+    SlotIcon.RIGHT_BUMPER to PromptGlyph.R,
+    SlotIcon.LEFT_TRIGGER to PromptGlyph.ZL,
+    SlotIcon.RIGHT_TRIGGER to PromptGlyph.ZR,
+    SlotIcon.VIEW to PromptGlyph.MINUS,
+    SlotIcon.MENU to PromptGlyph.PLUS,
+)
+
+/** What the control is called on a [family] pad. [short] is what fits printed on the drawing. */
+internal fun padName(icon: SlotIcon, family: PadFamily = PadFamily.XBOX, short: Boolean = false): String = when (icon) {
+    SlotIcon.A -> family.pick("A", "Cross", "B")
+    SlotIcon.B -> family.pick("B", "Circle", "A")
+    SlotIcon.X -> family.pick("X", "Square", "Y")
+    SlotIcon.Y -> family.pick("Y", "Triangle", "X")
+    SlotIcon.LEFT_BUMPER -> family.pick("LB", "L1", "L")
+    SlotIcon.RIGHT_BUMPER -> family.pick("RB", "R1", "R")
+    SlotIcon.LEFT_TRIGGER -> family.pick("LT", "L2", "ZL")
+    SlotIcon.RIGHT_TRIGGER -> family.pick("RT", "R2", "ZR")
+    SlotIcon.VIEW -> family.pick("Select", "Share", "Minus")
+    SlotIcon.MENU -> family.pick("Start", "Options", "Plus")
+    SlotIcon.LEFT_STICK_CLICK -> if (short) "L3" else "Left stick in"
+    SlotIcon.RIGHT_STICK_CLICK -> if (short) "R3" else "Right stick in"
+    SlotIcon.DPAD_UP -> "D-pad up"
+    SlotIcon.DPAD_DOWN -> "D-pad down"
+    SlotIcon.DPAD_LEFT -> "D-pad left"
+    SlotIcon.DPAD_RIGHT -> "D-pad right"
+    SlotIcon.LEFT_STICK_UP -> "Left stick up"
+    SlotIcon.LEFT_STICK_DOWN -> "Left stick down"
+    SlotIcon.LEFT_STICK_LEFT -> "Left stick left"
+    SlotIcon.LEFT_STICK_RIGHT -> "Left stick right"
+    SlotIcon.RIGHT_STICK_UP -> "Right stick up"
+    SlotIcon.RIGHT_STICK_DOWN -> "Right stick down"
+    SlotIcon.RIGHT_STICK_LEFT -> "Right stick left"
+    SlotIcon.RIGHT_STICK_RIGHT -> "Right stick right"
+}
+
+private fun PadFamily.pick(xbox: String, playstation: String, nintendo: String): String = when (this) {
+    PadFamily.XBOX -> xbox
+    PadFamily.PLAYSTATION -> playstation
+    PadFamily.NINTENDO -> nintendo
 }
 
 /** The colour a control is printed in: the face buttons keep theirs, everything else is one ink. */
-internal fun printedColour(icon: SlotIcon): Color = when (icon) {
-    SlotIcon.A -> Color(0xFF6CC24A)
-    SlotIcon.B -> Color(0xFFE5484D)
-    SlotIcon.X -> Color(0xFF3E7BFA)
-    SlotIcon.Y -> Color(0xFFF2C037)
-    else -> Palette.textSecondary
+internal fun printedColour(icon: SlotIcon, family: PadFamily = PadFamily.XBOX): Color = when (family) {
+    PadFamily.XBOX -> when (icon) {
+        SlotIcon.A -> Color(0xFF7ED65B)
+        SlotIcon.B -> Color(0xFFFF7278)
+        SlotIcon.X -> Color(0xFF6FA0FF)
+        SlotIcon.Y -> Color(0xFFFFD04A)
+        else -> Palette.textPrimary
+    }
+    PadFamily.PLAYSTATION -> when (icon) {
+        SlotIcon.A -> Color(0xFF8FB4FF)
+        SlotIcon.B -> Color(0xFFFF7278)
+        SlotIcon.X -> Color(0xFFF29BD4)
+        SlotIcon.Y -> Color(0xFF5FD6B5)
+        else -> Palette.textPrimary
+    }
+    PadFamily.NINTENDO -> Palette.textPrimary
 }
 
-/** A D-pad-reachable button for the profile screens. */
+/** A control drawn as it is printed on the pad. */
 @Composable
-internal fun ProfileButton(
-    text: String,
-    background: Color,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val focused by interaction.collectIsFocusedAsState()
-    Box(
-        modifier = modifier
-            .heightIn(min = 44.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (focused) Palette.focusBg else background)
-            .border(
-                width = if (focused) 2.dp else 1.dp,
-                color = if (focused) Palette.focus else Palette.border,
-                shape = RoundedCornerShape(10.dp),
-            )
-            .clickable(interactionSource = interaction, indication = null) { onClick() }
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        Text(text, color = Palette.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+internal fun ControlGlyph(icon: SlotIcon, size: Dp, family: PadFamily = PadFamily.XBOX, modifier: Modifier = Modifier) {
+    val name = padName(icon, family)
+    Box(modifier.size(size), contentAlignment = Alignment.Center) {
+        Text(
+            glyphFor(icon, family),
+            // The font's line is taller than the box, and it centres every glyph 0.04 em below its middle.
+            modifier = Modifier
+                .wrapContentSize(unbounded = true)
+                .offset(y = -size * 0.04f)
+                .clearAndSetSemantics { contentDescription = name },
+            color = printedColour(icon, family),
+            fontFamily = promptFontFamily(),
+            fontSize = size.value.sp,
+            lineHeight = 1.2.em,
+            maxLines = 1,
+            softWrap = false,
+            overflow = androidx.compose.ui.text.style.TextOverflow.Visible,
+        )
     }
 }
-
-/**
- * Put the D-pad's focus on [requester] when a screen opens.
- *
- * The handheld opens windows in Touch input mode, where requestFocus() is a silent no-op, so the mode
- * is left first and the request retried across a few frames until the node is placed.
- */
-@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
-@Composable
-internal fun AnchorFocus(requester: FocusRequester, key: Any?, enabled: Boolean = true) {
-    val inputModeManager = LocalInputModeManager.current
-    LaunchedEffect(key, enabled) {
-        if (!enabled) return@LaunchedEffect
-        repeat(12) {
-            inputModeManager.requestInputMode(InputMode.Keyboard)
-            if (runCatching { requester.requestFocus() }.isSuccess) return@LaunchedEffect
-            delay(40)
-        }
-    }
-}
-
-internal fun Modifier.anchoredBy(requester: FocusRequester): Modifier = focusRequester(requester)

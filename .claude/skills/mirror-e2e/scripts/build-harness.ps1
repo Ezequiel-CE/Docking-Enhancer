@@ -37,6 +37,16 @@ New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
 if ($LASTEXITCODE -ne 0) {
     throw "vgamepad build failed with exit code $LASTEXITCODE"
 }
+# vhid plugs a virtual HID pad in through uhid; hidrec records a real one into the profile vhid reads.
+$Scripts = Join-Path $SkillRoot "scripts"
+& $Clang -O2 -Wall -Wextra -std=c11 -D_GNU_SOURCE (Join-Path $Scripts "vhid.c") -o (Join-Path $OutDir "vhid")
+if ($LASTEXITCODE -ne 0) {
+    throw "vhid build failed with exit code $LASTEXITCODE"
+}
+& $Clang -O2 -Wall -Wextra -std=c11 -D_GNU_SOURCE (Join-Path $Scripts "hidrec.c") (Join-Path $Scripts "hidrec_parse.c") -o (Join-Path $OutDir "hidrec")
+if ($LASTEXITCODE -ne 0) {
+    throw "hidrec build failed with exit code $LASTEXITCODE"
+}
 
 # adb reports progress on stderr even when it succeeds. With $ErrorActionPreference = "Stop",
 # Windows PowerShell 5.1 turns that stderr into a terminating error whenever it is captured (any
@@ -60,6 +70,13 @@ function Invoke-Adb {
 Invoke-Adb push $Output /data/local/tmp/vgamepad
 Invoke-Adb push $Runner /data/local/tmp/e2e.sh
 Invoke-Adb push $Latency /data/local/tmp/latency.sh
-Invoke-Adb shell chmod 755 /data/local/tmp/vgamepad /data/local/tmp/e2e.sh /data/local/tmp/latency.sh
+Invoke-Adb push (Join-Path $OutDir "vhid") /data/local/tmp/vhid
+Invoke-Adb push (Join-Path $OutDir "hidrec") /data/local/tmp/hidrec
+Invoke-Adb push (Join-Path $SkillRoot "scripts/pads.sh") /data/local/tmp/pads.sh
+Invoke-Adb push (Join-Path $SkillRoot "scripts/app.sh") /data/local/tmp/app.sh
+Invoke-Adb push (Join-Path $SkillRoot "scripts/vhid-lib.sh") /data/local/tmp/vhid-lib.sh
+Invoke-Adb shell rm -rf /data/local/tmp/e2e-profiles
+Invoke-Adb push (Join-Path $SkillRoot "profiles") /data/local/tmp/e2e-profiles
+Invoke-Adb shell chmod 755 /data/local/tmp/vgamepad /data/local/tmp/vhid /data/local/tmp/hidrec /data/local/tmp/pads.sh /data/local/tmp/app.sh /data/local/tmp/e2e.sh /data/local/tmp/latency.sh
 
-Write-Host "Harness ready on device: /data/local/tmp/{vgamepad,e2e.sh,latency.sh}"
+Write-Host "Harness ready on device: /data/local/tmp/{vgamepad,vhid,hidrec,pads.sh,app.sh,e2e.sh,latency.sh,e2e-profiles}"

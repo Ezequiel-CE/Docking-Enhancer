@@ -4,8 +4,12 @@ import com.odininputmirror.domain.model.Binding
 import com.odininputmirror.domain.model.CaptureResult
 import com.odininputmirror.domain.model.ControlRef
 import com.odininputmirror.domain.model.ControllerMapping
+import com.odininputmirror.domain.model.ComboAction
+import com.odininputmirror.domain.model.ComboTrigger
+import com.odininputmirror.domain.model.ComboTriggers
 import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
+import com.odininputmirror.domain.model.RumbleState
 import com.odininputmirror.domain.repository.MirrorSettingsRepository
 import java.io.ByteArrayInputStream
 import java.io.File
@@ -172,6 +176,10 @@ class RootMirrorProcessRepositoryTest {
         assertTrue(command.contains("--hidden-state-file '${files.hiddenStateFile.absolutePath}'"))
         assertTrue(command.contains("--config-file '${files.configFile.absolutePath}'"))
         assertTrue(command.contains("--control-fifo '${files.controlFifo.absolutePath}'"))
+        // A daemon's argv is read through cat, never redirected into tr: toybox tr spins forever
+        // on a /proc file whose process exits after the open, and that held every root command.
+        assertFalse(command.contains("< /proc/"))
+        assertTrue(command.contains("cat /proc/\$p/cmdline"))
     }
 
     @Test
@@ -183,6 +191,7 @@ class RootMirrorProcessRepositoryTest {
                 homeAsBack = true,
                 comboHoldKillApp = false,
                 virtualMouse = true,
+                comboTriggers = ComboTriggers.DEFAULT.with(ComboAction.BACK, ComboTrigger(listOf(314, 304))),
                 configGeneration = 3L,
             )
         )
@@ -192,6 +201,9 @@ class RootMirrorProcessRepositoryTest {
         assertTrue(config.contains("\"home_as_back\": true"))
         assertTrue(config.contains("\"combo_hold_kill_app\": false"))
         assertTrue(config.contains("\"virtual_mouse\": true"))
+        assertTrue(config.contains("\"kill_app\": [314, 315]"))
+        assertTrue(config.contains("\"mouse\": [314, 318]"))
+        assertTrue(config.contains("\"back\": [314, 304]"))
     }
 
     /**
@@ -262,7 +274,12 @@ class RootMirrorProcessRepositoryTest {
         )
 
         val delivered = reloading.applyLiveSettings(
-            MirrorSettings(configGeneration = 9L, homeAsBack = true, virtualMouse = false),
+            MirrorSettings(
+                configGeneration = 9L,
+                homeAsBack = true,
+                virtualMouse = false,
+                comboTriggers = ComboTriggers.DEFAULT.with(ComboAction.MOUSE, ComboTrigger(listOf(310, 311))),
+            ),
             ControllerMapping(listOf(Binding(ControlRef.button(304), ControlRef.button(307)))),
         )
 
@@ -272,6 +289,7 @@ class RootMirrorProcessRepositoryTest {
         assertTrue(config.contains("\"generation\": 9"))
         assertTrue(config.contains("\"home_as_back\": true"))
         assertTrue(config.contains("\"virtual_mouse\": false"))
+        assertTrue(config.contains("\"mouse\": [310, 311]"))
         assertTrue(config.contains("\"bindings\": [[0, 304, 0, 0, 307, 0]]"))
         // The reload must never travel through PServer: that queue is serialized process-wide, and
         // keeping a toggle off it is the whole reason the fifo exists.
@@ -293,6 +311,135 @@ class RootMirrorProcessRepositoryTest {
         files.heartbeatFile.setLastModified(now)
 
         assertNull(repository.appliedConfigGeneration())
+    }
+
+    @Test
+    fun heartbeatParsesRumble() {
+        files.heartbeatFile.writeText("$now\ngeneration 12\nrumble no_ff\n")
+        files.heartbeatFile.setLastModified(now)
+
+        val beat = repository.readHeartbeat()
+        assertEquals(12L, beat?.generation)
+        assertEquals(RumbleState.NO_FF, beat?.rumble)
+        assertEquals(RumbleState.OK, parseHeartbeat(listOf("1", "rumble ok")).rumble)
+        assertEquals(RumbleState.OFF, parseHeartbeat(listOf("1", "rumble off")).rumble)
+        // A daemon predating rumble, or a word this build doesn't know: nothing to report.
+        assertNull(parseHeartbeat(listOf("1", "generation 3")).rumble)
+        assertNull(parseHeartbeat(listOf("1", "rumble maybe")).rumble)
+    }
+
+    @Test
+    fun heartbeatReadsTheInputDriver() {
+        assertEquals("sdl ps4", parseHeartbeat(listOf("1", "generation 3", "input sdl ps4")).inputDriver)
+        assertEquals("kernel", parseHeartbeat(listOf("1", "input kernel")).inputDriver)
+        // A daemon predating the SDL driver says nothing about it.
+        assertNull(parseHeartbeat(listOf("1", "generation 3", "rumble ok")).inputDriver)
+    }
+
+    @Test
+    fun heartbeatCarriesTheOpenPad() {
+        val beat = parseHeartbeat(
+            listOf(
+                "1",
+                "input sdl xbox360",
+                "pad\tsdl:1-1.2.1:1.0#0\t045e:028e\t030000005e0400008e02000014010000\t\txbox360\t1\t/sys/devices/usb1/1-1/1-1.2/1-1.2.1\tXbox 360 Controller",
+            ),
+        )
+        val pad = beat.openPad
+        assertEquals("sdl:1-1.2.1:1.0#0", pad?.source)
+        assertEquals("045e:028e", pad?.vendorProduct)
+        assertEquals("030000005e0400008e02000014010000", pad?.guid)
+        assertEquals("", pad?.serial)
+        assertEquals("xbox360", pad?.driver)
+        assertEquals(true, pad?.canRumble)
+        assertEquals("/sys/devices/usb1/1-1/1-1.2/1-1.2.1", pad?.syspath)
+        assertEquals("Xbox 360 Controller", pad?.name)
+        // The kernel path reports no pad, and a short line is not a pad.
+        assertNull(parseHeartbeat(listOf("1", "input kernel")).openPad)
+        assertNull(parseHeartbeat(listOf("1", "pad\tsdl:x#0\t045e:028e")).openPad)
+    }
+
+    @Test
+    fun configJsonCarriesRumble() {
+        repository.start(
+            MirrorStartRequest(
+                source = "/dev/input/event20",
+                target = "/dev/input/event5",
+                homeAsBack = false,
+                comboHoldKillApp = false,
+                rumble = false,
+                rumbleStrength = 40,
+            ),
+        )
+        assertTrue(files.configFile.readText().contains("\"rumble\": false"))
+        assertTrue(files.configFile.readText().contains("\"rumble_strength\": 40"))
+        assertTrue(shell.launchedDaemons.single().contains("--rumble-state-file '${files.rumbleStateFile.absolutePath}'"))
+
+        val live = RootMirrorProcessRepository(
+            mirrorSettingsRepository = settings,
+            files = files,
+            shell = shell,
+            nowMillis = { now },
+            procRoot = procRoot,
+            sendCommand = { _, _ -> true },
+        )
+        live.applyLiveSettings(MirrorSettings(configGeneration = 4L, rumble = true, rumbleStrength = 70), ControllerMapping())
+        assertTrue(files.configFile.readText().contains("\"rumble\": true"))
+        assertTrue(files.configFile.readText().contains("\"rumble_strength\": 70"))
+    }
+
+    @Test
+    fun healRunsWithOnlyRumbleState() {
+        // The daemon died with vibrate_input_devices at 1 and nothing hidden: the heal still runs.
+        files.rumbleStateFile.writeText("null\n")
+
+        repository.healOrphanedHideNodes()
+
+        val command = shell.executed.single()
+        assertTrue(command.contains(" --heal "))
+        assertTrue(command.contains("--rumble-state-file '${files.rumbleStateFile.absolutePath}'"))
+    }
+
+    // A heartbeat from before the launch is the previous daemon's, not an answer from this one.
+    @Test
+    fun answeredSinceLaunchWantsAHeartbeatFromAfterTheLaunch() {
+        files.heartbeatFile.writeText("${now - 500}\n")
+        files.heartbeatFile.setLastModified(now - 500)
+
+        repository.start(MirrorStartRequest(source = "/dev/input/event20", target = "/dev/input/event5", homeAsBack = false, comboHoldKillApp = false))
+        assertFalse(repository.answeredSinceLaunch())
+
+        files.heartbeatFile.writeText("$now\n")
+        files.heartbeatFile.setLastModified(now)
+        assertTrue(repository.answeredSinceLaunch())
+    }
+
+    @Test
+    fun healRunsWithOnlyUsbState() {
+        // The daemon died holding a USB pad it took from xpad: the heal hands it back.
+        files.usbStateFile.writeText("1 7 0\n")
+
+        repository.healOrphanedHideNodes()
+
+        val command = shell.executed.single()
+        assertTrue(command.contains(" --heal "))
+        assertTrue(command.contains("--usb-state-file '${files.usbStateFile.absolutePath}'"))
+    }
+
+    @Test
+    fun startPassesTheUsbStateFile() {
+        repository.start(
+            MirrorStartRequest(
+                source = "usb:001:007:0",
+                target = "/dev/input/event5",
+                homeAsBack = false,
+                comboHoldKillApp = false,
+            ),
+        )
+
+        val command = shell.launchedDaemons.single()
+        assertTrue(command.contains("'usb:001:007:0' '/dev/input/event5'"))
+        assertTrue(command.contains("--usb-state-file '${files.usbStateFile.absolutePath}'"))
     }
 
     @Test
@@ -417,6 +564,16 @@ class RootMirrorProcessRepositoryTest {
         assertEquals(CaptureResult.Forwarded(1, 305, 1), parseCaptureLine("out 1 305 1"))
         assertEquals(CaptureResult.Forwarded(3, 0, -42), parseCaptureLine("out 3 0 -42"))
         assertEquals(null, parseCaptureLine("out 3 x 1"))
+        assertEquals(CaptureResult.AxisRange(0, -32768, 32767, 0), parseCaptureLine("range 0 -32768 32767 0"))
+        assertEquals(null, parseCaptureLine("range 0 x 32767 0"))
+    }
+
+    @Test
+    fun parsesWhatAChordStepReports() {
+        assertEquals(CaptureResult.Chord(listOf(314, 305)), parseCaptureLine("chord 314 305"))
+        assertEquals(CaptureResult.Chord(listOf(316)), parseCaptureLine("chord 316"))
+        assertEquals(CaptureResult.ChordAxis, parseCaptureLine("chord_axis"))
+        assertEquals(null, parseCaptureLine("chord x"))
     }
 
     private companion object {
@@ -458,6 +615,25 @@ private class FakeSettingsRepository(
 
     override fun setVirtualMouseEnabled(enabled: Boolean) {
         state = state.copy(virtualMouse = enabled)
+    }
+
+    override fun setRumbleStrength(percent: Int) {
+        state = state.copy(rumbleStrength = percent)
+    }
+
+    override fun setRumbleEnabled(enabled: Boolean) {
+        state = state.copy(rumble = enabled)
+    }
+
+    override fun setComboTrigger(action: ComboAction, trigger: ComboTrigger) {
+        state = state.copy(
+            comboTriggers = state.comboTriggers.with(action, trigger),
+            configGeneration = state.configGeneration + 1,
+        )
+    }
+
+    override fun resetComboTriggers() {
+        state = state.copy(comboTriggers = ComboTriggers.DEFAULT, configGeneration = state.configGeneration + 1)
     }
 
     override fun setAutoMirrorEnabled(enabled: Boolean) {

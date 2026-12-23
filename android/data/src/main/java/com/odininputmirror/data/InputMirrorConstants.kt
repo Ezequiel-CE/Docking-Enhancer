@@ -46,6 +46,13 @@ internal const val KEY_TARGET_GUID = "target_guid"
 internal const val KEY_HOME_AS_BACK = "home_as_back"
 internal const val KEY_COMBO_HOLD_KILL_APP = "combo_hold_kill_app"
 internal const val KEY_VIRTUAL_MOUSE = "virtual_mouse"
+internal const val KEY_RUMBLE = "rumble"
+internal const val KEY_RUMBLE_STRENGTH = "rumble_strength"
+internal const val KEY_SEPARATE_CHARGING_IN_DOCK = "separate_charging_in_dock"
+internal const val KEY_SEPARATE_CHARGING_RESTORE_OFF = "separate_charging_restore_off"
+internal const val KEY_TRIGGER_KILL_APP = "trigger_kill_app"
+internal const val KEY_TRIGGER_MOUSE = "trigger_mouse"
+internal const val KEY_TRIGGER_BACK = "trigger_back"
 internal const val KEY_AUTO_MIRROR_ENABLED = "auto_mirror_enabled"
 // Generation of the live options (see MirrorSettings.configGeneration docs).
 internal const val KEY_CONFIG_GENERATION = "config_generation"
@@ -70,6 +77,8 @@ internal const val HEARTBEAT_STALE_MS = 5000L
 // Line prefix the daemon uses to acknowledge the config it is actually running. Line 1 of the
 // heartbeat stays the timestamp the liveness check reads; everything after is "key value" pairs.
 internal const val GENERATION_PREFIX = "generation "
+internal const val RUMBLE_PREFIX = "rumble "
+internal const val INPUT_PREFIX = "input "
 // Commands the control fifo carries. It is a channel rather than a signal precisely so that the
 // mapping wizard's capture steps could join it without any new machinery.
 internal const val RELOAD_COMMAND = "reload\n"
@@ -78,11 +87,17 @@ internal const val RELOAD_COMMAND = "reload\n"
 // crashed cannot leave the controller mute.
 internal const val CAPTURE_BUTTON_COMMAND = "capture button\n"
 internal const val CAPTURE_STICK_COMMAND = "capture stick\n"
+internal const val CAPTURE_CHORD_COMMAND = "capture chord\n"
 internal const val CAPTURE_OFF_COMMAND = "capture off\n"
 internal const val MONITOR_ON_COMMAND = "monitor on\n"
 internal const val MONITOR_OFF_COMMAND = "monitor off\n"
-// Give the daemon time to run its cleanup (restore hidden nodes, destroy uinput devices) on SIGTERM
-// before escalating to SIGKILL. 0.5s comfortably covers the restore (a handful of syscalls) even
-// under load, so a stop never orphans a hidden node.
+internal const val RUMBLE_TEST_COMMAND = "rumble test\n"
+// Give the daemon time to run its cleanup on SIGTERM before escalating to SIGKILL: restore hidden
+// nodes, destroy its uinput devices, hand a claimed USB pad back to its driver, and put the
+// vibration setting back. That last step runs `settings`, which starts a JVM (a few hundred ms), so
+// the wait is up to 1.5 s, polled every 0.1 s: a daemon that is done early is not waited on.
 internal const val STOP_MIRROR_COMMAND =
-    "pids=\$(pidof input_mirror 2>/dev/null); [ -z \"\$pids\" ] && exit 0; kill -TERM \$pids 2>/dev/null; sleep 0.5; for pid in \$pids; do [ -d /proc/\$pid ] && kill -KILL \$pid 2>/dev/null; done; exit 0"
+    "pids=\$(pidof input_mirror 2>/dev/null); [ -z \"\$pids\" ] && exit 0; kill -TERM \$pids 2>/dev/null; " +
+        "i=0; while [ \$i -lt 15 ]; do alive=; for pid in \$pids; do [ -d /proc/\$pid ] && alive=1; done; " +
+        "[ -z \"\$alive\" ] && exit 0; sleep 0.1; i=\$((i+1)); done; " +
+        "for pid in \$pids; do [ -d /proc/\$pid ] && kill -KILL \$pid 2>/dev/null; done; exit 0"

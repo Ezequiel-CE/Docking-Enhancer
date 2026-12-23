@@ -42,6 +42,11 @@ fun List<ControllerDevice>.selectExternalController(
     // away nothing is mirrored, even with another pad connected — that is the point of having one.
     favoriteId: String? = null,
     manualId: String? = null,
+    // The pad the mirror last started on (path and guid together: a path alone may have been reused
+    // by another device). With no pick it stays the choice while it is connected, so a pad arriving
+    // that happens to sort first does not take the mirror over.
+    currentPath: String? = null,
+    currentGuid: String? = null,
 ): ControllerDevice? {
     val candidates = filter { device ->
         !device.isInternal &&
@@ -49,10 +54,10 @@ fun List<ControllerDevice>.selectExternalController(
             !(local != null && device.isSamePhysicalControllerAs(local))
     }
     if (!favoriteId.isNullOrBlank()) {
-        return candidates.firstOrNull { it.isFavorite(favoriteId) }
+        return candidates.firstOrNull { it.isFavorite(favoriteId) } ?: candidates.movedFavorite(favoriteId)
     }
     if (manualGuid.isNullOrBlank()) {
-        return candidates.firstOrNull()
+        return candidates.firstOrNull { it.path == currentPath && it.guid == currentGuid } ?: candidates.firstOrNull()
     }
     if (!manualId.isNullOrBlank()) {
         candidates.firstOrNull { it.isFavorite(manualId) }?.let { return it }
@@ -63,20 +68,70 @@ fun List<ControllerDevice>.selectExternalController(
 /**
  * Whether this is the favourite saved as [favoriteId].
  *
- * A MAC or serial is compared on its own, ignoring any model in front of it: favourites saved before
- * the model was dropped from those ids read "vendor:product/uniq/…", and the model is exactly what a
- * pad's mode switch changes.
+ * A MAC or serial is compared on its own, ignoring any model in front of it and how it is written:
+ * favourites saved before the model was dropped from those ids read "vendor:product/uniq/…", the
+ * model is exactly what a pad's mode switch changes, and the kernel writes a MAC "8c:41:…" where SDL
+ * reports "8C-41-…". Without one, the model and USB port are compared: the kernel's list saved
+ * "vendor:product/usb/<port>", SDL's saves "vendor:product/port/<port>:<interface>[#slot]".
  */
 fun ControllerDevice.isFavorite(favoriteId: String?): Boolean {
     val id = stableId
     if (favoriteId.isNullOrBlank() || id.isNullOrBlank()) {
         return false
     }
-    return id == favoriteId || (serialOf(id) != null && serialOf(id) == serialOf(favoriteId))
+    if (id == favoriteId) {
+        return true
+    }
+    val serial = serialOf(id)
+    if (serial != null || serialOf(favoriteId) != null) {
+        return serial != null && serial == serialOf(favoriteId)
+    }
+    val port = portOf(id)
+    return port != null && id.substringBefore('/') == favoriteId.substringBefore('/') && port == portOf(favoriteId)
 }
 
-private fun serialOf(id: String): String? =
-    id.substringAfter("uniq/", missingDelimiterValue = "").takeIf { it.isNotEmpty() }
+/**
+ * A favourite known only by its USB port, moved to another port: the one connected pad of its model
+ * (vendor:product) that reports no serial either. Two such pads and neither on the saved port: no guess.
+ */
+private fun List<ControllerDevice>.movedFavorite(favoriteId: String): ControllerDevice? {
+    if (serialOf(favoriteId) != null || portOf(favoriteId) == null) {
+        return null
+    }
+    val model = favoriteId.substringBefore('/')
+    if (!Regex("[0-9a-f]{4}:[0-9a-f]{4}").matches(model)) {
+        return null
+    }
+    return filter { device ->
+        val id = device.stableId
+        id != null && id.substringBefore('/') == model && serialOf(id) == null && portOf(id) != null
+    }.singleOrNull()
+}
+
+private fun serialOf(id: String): String? {
+    val raw = when {
+        id.contains("uniq/") -> id.substringAfter("uniq/")
+        id.contains("/sn/") -> id.substringAfter("/sn/")
+        else -> return null
+    }
+    return raw.lowercase().filter { it.isLetterOrDigit() }.takeIf { it.isNotEmpty() }
+}
+
+// "1-1.2.1" from ".../usb/1-1.2.1" and ".../port/1-1.2.1:1.0"; a GameCube slot keeps its "#n".
+private fun portOf(id: String): String? {
+    val raw = when {
+        id.contains("/usb/") -> id.substringAfter("/usb/")
+        id.contains("/port/") -> id.substringAfter("/port/")
+        else -> return null
+    }
+    val slot = raw.substringAfter('#', "")
+    val port = raw.substringBefore('#').substringBefore(':')
+    return when {
+        port.isEmpty() -> null
+        slot.isEmpty() || slot == "0" -> port
+        else -> "$port#$slot"
+    }
+}
 
 /** Whether this is the controller a manual pick of [guid] and [name] refers to. */
 fun ControllerDevice.matchesManualPick(guid: String?, name: String?): Boolean {

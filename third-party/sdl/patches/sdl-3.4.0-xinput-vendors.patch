@@ -1,0 +1,46 @@
+diff --git a/src/hidapi/libusb/hid.c b/src/hidapi/libusb/hid.c
+index 6a371bf..26d8011 100644
+--- a/src/hidapi/libusb/hid.c
++++ b/src/hidapi/libusb/hid.c
+@@ -866,6 +866,9 @@ static int is_xbox360(unsigned short vendor_id, const struct libusb_interface_de
+ 				return 1;
+ 			}
+ 		}
++		/* Docking Enhancer: the interface descriptor is the protocol, whatever the vendor. A clone
++		 * from a brand missing above (a GameSir in X-input mode) speaks it all the same. */
++		return 1;
+ 	}
+ 	return 0;
+ }
+@@ -905,6 +908,9 @@ static int is_xboxone(unsigned short vendor_id, const struct libusb_interface_de
+ 				return 1;
+ 			}
+ 		}
++		/* Docking Enhancer: the interface descriptor is the protocol, whatever the vendor. A clone
++		 * from a brand missing above (a GameSir in X-input mode) speaks it all the same. */
++		return 1;
+ 	}
+ 	return 0;
+ }
+diff --git a/src/joystick/hidapi/SDL_hidapijoystick.c b/src/joystick/hidapi/SDL_hidapijoystick.c
+index 5cccbef..eb377b6 100644
+--- a/src/joystick/hidapi/SDL_hidapijoystick.c
++++ b/src/joystick/hidapi/SDL_hidapijoystick.c
+@@ -293,6 +293,8 @@ static SDL_GamepadType SDL_GetJoystickGameControllerProtocol(const char *name, U
+                 break;
+             }
+         }
++        // Docking Enhancer: the interface is the protocol, whatever the vendor (see libusb/hid.c).
++        type = SDL_GAMEPAD_TYPE_XBOX360;
+     }
+ 
+     if (interface_number == 0 &&
+@@ -328,6 +330,8 @@ static SDL_GamepadType SDL_GetJoystickGameControllerProtocol(const char *name, U
+                 break;
+             }
+         }
++        // Docking Enhancer: the interface is the protocol, whatever the vendor (see libusb/hid.c).
++        type = SDL_GAMEPAD_TYPE_XBOXONE;
+     }
+ 
+     if (type == SDL_GAMEPAD_TYPE_STANDARD) {

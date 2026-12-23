@@ -3,11 +3,16 @@ package com.odininputmirror.data
 import android.view.InputDevice
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.MappingKey
+import com.odininputmirror.domain.model.PadConnection
+import com.odininputmirror.domain.model.PadFamily
+import com.odininputmirror.domain.model.SdlPad
 import com.odininputmirror.domain.model.TargetTraits
 import com.odininputmirror.domain.profile.ControllerIdentity
 import com.odininputmirror.domain.profile.Layout
+import com.odininputmirror.domain.profile.SDL_LAYOUT
 import com.odininputmirror.domain.repository.InputDeviceRepository
 import java.io.File
+import java.util.Locale
 
 internal class AndroidInputDeviceRepository(
     private val shell: MirrorShell = UnavailableShell,
@@ -28,6 +33,10 @@ internal class AndroidInputDeviceRepository(
     // recognised with no external pad connected. Written back whenever a read changes it.
     private val learnedVendorProvider: () -> Int? = { null },
     private val onLearnedVendorChanged: (Int?) -> Unit = {},
+    // `input_mirror --scan`'s output: the pads SDL can drive. "" when it cannot run (see sdlPadsFrom).
+    private val sdlScan: () -> String = { "" },
+    // The pad the running mirror holds through SDL, from its heartbeat: the scan leaves it unopened.
+    private val openPadProvider: () -> SdlPad? = { null },
 ) : InputDeviceRepository {
     private fun handheldSnapshot(entries: List<ProcInputEntry>): HandheldSnapshot =
         HandheldSnapshot(entries, pathExists, hiddenNodesProvider(), learnedVendorProvider())
@@ -83,6 +92,8 @@ internal class AndroidInputDeviceRepository(
 
     // What the daemon actually reads: the twin when the firmware republished the pad, else the pad.
     override fun readNodeLayout(path: String): Layout? {
+        // The daemon writes an SDL pad in SDL's fixed layout, whatever the pad.
+        if (path.startsWith("sdl:")) return SDL_LAYOUT
         val entry = readProcEntries().firstOrNull { it.path == path } ?: return null
         if (entry.keyBits.isEmpty() && entry.absBits.isEmpty()) return null
         return Layout(keys = entry.keyBits, axes = entry.absBits)
@@ -109,13 +120,23 @@ internal class AndroidInputDeviceRepository(
         return TargetTraits(keys = twin.keyBits, axes = twin.absBits)
     }
 
-    private fun readProcEntries(): List<ProcInputEntry> =
-        shell.read("cat /proc/bus/input/devices")
-            .split(Regex("\\n\\s*\\n"))
-            .mapNotNull { parseProcInputBlock(it) }
+    private fun readProcEntries(): List<ProcInputEntry> = parseProcEntries(shell.read("cat /proc/bus/input/devices"))
+
+    // /proc's input devices and the USB XInput interfaces, as one tick sees them.
+    //
+    // Two separate reads, on purpose. Chained onto the /proc read as one command, the scan made
+    // PServer hand back nothing at all (the read ran fine from adb; through the service the whole
+    // output was empty), and with it went every controller. Apart, a scan that fails costs only the
+    // USB pads. The scan also runs from a script file, so what PServer is handed stays a short
+    // command with no quoting of its own.
+    internal fun readDeviceTables(): Pair<List<ProcInputEntry>, List<UsbXInputEntry>> =
+        readProcEntries() to parseUsbXInputScan(shell.readScript(USB_SCAN_SCRIPT, USB_XINPUT_SCAN))
+
+    private fun parseProcEntries(output: String): List<ProcInputEntry> =
+        output.split(Regex("\\n\\s*\\n")).mapNotNull { parseProcInputBlock(it) }
 
     override fun getConnectedControllers(): List<ControllerDevice> {
-        val procEntries = readProcEntries()
+        val (procEntries, usbEntries) = readDeviceTables()
         rememberLearnedVendor(procEntries)
 
         val mirroredNames = computeMirroredNames(procEntries)
@@ -128,11 +149,192 @@ internal class AndroidInputDeviceRepository(
             .toList()
         val framework = resolveControllerDevices(candidates, procEntries, mirroredNames)
 
-        val devices = (framework + hiddenSourceDevice(framework, procEntries))
-            .sortedBy { it.controllerNumber }
+        val kernel = withUsbXInputPads(
+            (framework + hiddenSourceDevice(framework, procEntries)).sortedBy { it.controllerNumber },
+            usbEntries,
+            procEntries,
+        )
+        // A scan that fails costs only the SDL pads: the kernel's list stands.
+        val scan = runCatching { sdlScan() }.getOrDefault("")
+        val openPad = if (mirrorRunningProvider()) openPadProvider() else null
+        val devices = withSdlPads(kernel, sdlPadsFrom(scan, openPad, procEntries), procEntries)
 
         return resolveInternalController(devices, manualInternalGuidProvider())
     }
+
+    /**
+     * The USB pads the daemon reads over usbfs (see xinput_usb.c), added after the framework's.
+     *
+     * A 360 pad the kernel cannot drive (the 8BitDo dongle in X-input) has no evdev node, so this is
+     * the only way it is listed at all. One xpad does drive (a knock-off 360 dongle) is listed by the
+     * framework too, through xpad's node or the firmware's twin of it; that entry is dropped (as is a
+     * dongle's HID side interface the framework mistakes for a pad), since
+     * xpad gives it no rumble on these handhelds and the usbfs entry has it. The usbfs entry's path
+     * and identity do not depend on the driver, so the daemon detaching xpad changes nothing here.
+     */
+    internal fun withUsbXInputPads(
+        devices: List<ControllerDevice>,
+        usb: List<UsbXInputEntry>,
+        procEntries: List<ProcInputEntry>,
+    ): List<ControllerDevice> {
+        if (usb.isEmpty()) {
+            return devices
+        }
+        val handheld = handheldSnapshot(procEntries)
+        // Anything on the same USB device: the XInput interface xpad drives, and the side interfaces
+        // a dongle adds over HID (the 8BitDo's "Keyboard" and "Mouse"), which the framework may take
+        // for a pad of their own. "/<port>:" matches that device's interfaces and no other port's.
+        val driven = procEntries.filter { entry ->
+            usb.any { entry.sysfs.contains("/${it.port}:") }
+        }
+        val kept = devices.filter { device ->
+            if (device.isKnownInternal) {
+                return@filter true
+            }
+            val entry = procEntries.firstOrNull { it.path == device.path } ?: return@filter true
+            val real = if (handheld.isFirmwareVendor(entry.vendorId)) pairedRealEntry(entry, procEntries) else entry
+            real == null || real !in driven
+        }
+        return kept + usb.map { it.toControllerDevice() }
+    }
+
+    /**
+     * The pads in a scan's output, plus the one the running mirror holds (which the scan skips),
+     * once each. Never the handheld's own pad or a firmware twin: those are the kernel's to list, and
+     * the daemon leaves them out already.
+     */
+    internal fun sdlPadsFrom(scan: String, openPad: SdlPad?, procEntries: List<ProcInputEntry>): List<SdlPad> {
+        val handheld = handheldSnapshot(procEntries)
+        return (scan.lineSequence().mapNotNull { parseSdlPadLine(it) }.toList() + listOfNotNull(openPad))
+            .distinctBy { it.source }
+            .filter { pad ->
+                val vendor = pad.vendorProduct.substringBefore(':').toIntOrNull(16) ?: return@filter false
+                vendor != FIRMWARE_PAD_VENDOR && !handheld.isFirmwareVendor(vendor) && !pad.source.contains("/dev/input/")
+            }
+            // One order whichever pad the mirror holds (the scan lists that one last): with no
+            // favourite the mirror takes the first pad, and an order that followed the held pad
+            // switched it between two pads on every tick. USB topology first, then the slot.
+            .sortedWith(compareBy({ it.syspath }, { it.source }))
+    }
+
+    /**
+     * SDL's pads, added after the kernel's. Each replaces whatever the kernel lists for the same
+     * device: entries whose real pad lies under the SDL pad's sysfs node (the framework may list the
+     * firmware's twin of it, or a dongle's side interface) and a usb: entry on its port. The node
+     * the replaced entry would hide is the one the SDL pad hides. A pad SDL has no driver for keeps
+     * its kernel entry.
+     */
+    internal fun withSdlPads(
+        devices: List<ControllerDevice>,
+        pads: List<SdlPad>,
+        procEntries: List<ProcInputEntry>,
+    ): List<ControllerDevice> {
+        if (pads.isEmpty()) {
+            return devices
+        }
+        val handheld = handheldSnapshot(procEntries)
+        fun owner(sysfs: String): SdlPad? = pads.firstOrNull { pad ->
+            val node = pad.syspath.removePrefix("/sys")
+            node.isNotEmpty() && (sysfs == node || sysfs.startsWith("$node/"))
+        }
+        // Per SDL pad, the firmware twin a replaced entry would hide. The pad's own nodes are the
+        // daemon's to hide (it holds them); naming them here, as Android lists them one by one,
+        // changed the hide set on every read and restarted the mirror each time.
+        val hides = mutableMapOf<String, String>()
+        // The firmware's twin, read from /proc: Android lists it seconds later, and a hide node that
+        // shows up after the start restarts the mirror.
+        for (entry in procEntries) {
+            if (!handheld.isFirmwareVendor(entry.vendorId) ||
+                handheld.builtInProfile(entry.vendorId, entry.productId)?.builtInIdIsReserved == true
+            ) {
+                continue
+            }
+            val pad = pairedRealEntry(entry, procEntries)?.let { owner(it.sysfs) } ?: continue
+            hides.putIfAbsent(pad.source, entry.path)
+        }
+        val kept = devices.filter { device ->
+            if (device.isKnownInternal) {
+                return@filter true
+            }
+            val pad = if (device.path.startsWith("usb:")) {
+                val port = device.stableId?.substringAfter("/usb/", "").orEmpty()
+                pads.firstOrNull { port.isNotEmpty() && "${it.syspath}/".contains("/$port/") }
+            } else {
+                val entry = procEntries.firstOrNull { it.path == device.path } ?: return@filter true
+                val real = if (handheld.isFirmwareVendor(entry.vendorId)) pairedRealEntry(entry, procEntries) else entry
+                real?.let { owner(it.sysfs) }
+            } ?: return@filter true
+            device.hideNodePath
+                ?.takeIf { hide -> procEntries.any { it.path == hide && handheld.isFirmwareVendor(it.vendorId) } }
+                ?.let { hides.putIfAbsent(pad.source, it) }
+            false
+        }
+        return kept + pads.map { it.toControllerDevice(hides[it.source]) }
+    }
+
+    private fun SdlPad.toControllerDevice(hideNodePath: String?) = ControllerDevice(
+        name = name,
+        path = source,
+        guid = guid,
+        controllerNumber = 0,
+        hideNodePath = hideNodePath,
+        mappingKey = MappingKey("sdl:" + guidWithoutVersion(guid)),
+        // A serial (a Bluetooth MAC, a USB serial) follows the pad anywhere; without one, the USB port:
+        // a libusb source names it, a hidraw node sits under it (its number changes with every
+        // replug, so it is no identity), and a GameCube adapter adds the slot ("#1").
+        stableId = if (serial.isNotEmpty()) {
+            "$vendorProduct/sn/$serial"
+        } else {
+            val device = source.removePrefix("sdl:")
+            val port = if (device.startsWith("/dev/")) usbInterfaceOf(syspath) else null
+            "$vendorProduct/port/" + (port ?: device.removeSuffix("#0"))
+        },
+        family = PadFamily.of(driver, vendorProduct),
+        // SDL reads a pad over libusb (a source that is no /dev node) or through a HID node.
+        connection = if (!source.startsWith("sdl:/dev/") || usbInterfaceOf(syspath) != null) {
+            PadConnection.USB
+        } else {
+            PadConnection.BLUETOOTH
+        },
+    )
+
+    // "1-1.2.2:1.0" from ".../1-1.2.2/1-1.2.2:1.0/0003:057E:2009.001A": the USB interface a HID node
+    // belongs to. Null for a node with none (Bluetooth).
+    private fun usbInterfaceOf(syspath: String): String? =
+        syspath.split('/').lastOrNull { Regex("""\d+-[\d.]+:\d+\.\d+""").matches(it) }
+
+    // An SDL guid carries the pad's firmware version at hex 24..27; a mapping outlives an update.
+    private fun guidWithoutVersion(guid: String): String =
+        if (guid.length == 32) guid.substring(0, 24) + "0000" + guid.substring(28) else guid
+
+    internal fun parseUsbXInputScan(output: String): List<UsbXInputEntry> =
+        output.lineSequence().mapNotNull { line ->
+            val fields = line.trim().split('|', limit = 8)
+            if (fields.size < 7) {
+                return@mapNotNull null
+            }
+            UsbXInputEntry(
+                interfaceName = fields[0].takeIf { it.contains(':') } ?: return@mapNotNull null,
+                bus = fields[1].toIntOrNull() ?: return@mapNotNull null,
+                dev = fields[2].toIntOrNull() ?: return@mapNotNull null,
+                vendorId = fields[3].toIntOrNull(16) ?: return@mapNotNull null,
+                productId = fields[4].toIntOrNull(16) ?: return@mapNotNull null,
+                iface = fields[5].toIntOrNull(16) ?: return@mapNotNull null,
+                driver = fields[6],
+                product = fields.getOrNull(7).orEmpty(),
+            )
+        }.toList()
+
+    private fun UsbXInputEntry.toControllerDevice() = ControllerDevice(
+        name = usbPadName(product),
+        path = String.format(Locale.US, "usb:%03d:%03d:%d", bus, dev, iface),
+        guid = guidOf(vendorId, productId),
+        controllerNumber = 0,
+        mappingKey = MappingKey.of(vendorId, productId),
+        // The port, not the bus/device number: those change on every replug, the port does not.
+        stableId = String.format(Locale.US, "%04x:%04x/usb/%s", vendorId, productId, port),
+        connection = PadConnection.USB,
+    )
 
     // Once per poll: keep what this read says about an unlisted handheld's vendor. Read before
     // anything is resolved, so this very poll already uses it.
@@ -176,6 +378,8 @@ internal class AndroidInputDeviceRepository(
                 // Same answer the pad got before it was hidden: a favourite being mirrored must still
                 // be recognised as the favourite, or the supervisor would stop it on the next tick.
                 stableId = resolveStableId(entry, procEntries),
+                family = familyOf(entry, procEntries),
+                connection = connectionOf(entry, procEntries),
             ),
         )
     }
@@ -291,6 +495,24 @@ internal class AndroidInputDeviceRepository(
         }
     }
 
+    // The twin's own vendor and bus are the firmware's: both questions are about the pad behind it.
+    private fun realEntryOf(source: ProcInputEntry, entries: List<ProcInputEntry>): ProcInputEntry =
+        if (handheldSnapshot(entries).isFirmwareVendor(source.vendorId)) {
+            pairedRealEntry(source, entries) ?: source
+        } else {
+            source
+        }
+
+    private fun familyOf(source: ProcInputEntry, entries: List<ProcInputEntry>): PadFamily =
+        PadFamily.of(null, String.format(Locale.US, "%04x", realEntryOf(source, entries).vendorId))
+
+    private fun connectionOf(source: ProcInputEntry, entries: List<ProcInputEntry>): PadConnection? =
+        when (realEntryOf(source, entries).bus) {
+            BUS_USB -> PadConnection.USB
+            BUS_BLUETOOTH -> PadConnection.BLUETOOTH
+            else -> null
+        }
+
     /**
      * The real pad behind a firmware twin.
      *
@@ -394,6 +616,8 @@ internal class AndroidInputDeviceRepository(
                     // it has no separate real entry to point at, and it is never the one remapped.
                     mappingKey = if (isInternal) null else resolveMappingKey(entry.name, entries),
                     stableId = if (isInternal) null else resolveStableId(entry, entries),
+                    family = if (isInternal) PadFamily.XBOX else familyOf(entry, entries),
+                    connection = if (isInternal) null else connectionOf(entry, entries),
                 )
             }
     }
@@ -437,6 +661,7 @@ internal class AndroidInputDeviceRepository(
         // next line and read that as the value.
         val phys = Regex("P: Phys=([^\\n]*)").find(block)?.groupValues?.getOrNull(1)?.trim().orEmpty()
         val uniq = Regex("U: Uniq=([^\\n]*)").find(block)?.groupValues?.getOrNull(1)?.trim().orEmpty()
+        val sysfs = Regex("S: Sysfs=(\\S*)").find(block)?.groupValues?.getOrNull(1).orEmpty()
         val inputNumber = Regex("S: Sysfs=\\S*/input(\\d+)\\s*$", RegexOption.MULTILINE).find(block)
             ?.groupValues?.getOrNull(1)?.toIntOrNull()
 
@@ -454,6 +679,7 @@ internal class AndroidInputDeviceRepository(
             phys = phys,
             uniq = uniq,
             inputNumber = inputNumber ?: Int.MAX_VALUE,
+            sysfs = sysfs,
         )
     }
 
@@ -494,11 +720,52 @@ internal class AndroidInputDeviceRepository(
         val uniq: String = "",
         // The N of the kernel's inputN, which only grows: the order the devices were created in.
         val inputNumber: Int = Int.MAX_VALUE,
+        // The device's sysfs path, which for a USB pad runs through its interface ("…/1-1.2:1.0/…").
+        val sysfs: String = "",
     ) {
         val eventNumber: Int
             get() = eventName.removePrefix("event").toIntOrNull() ?: Int.MAX_VALUE
     }
+
+    // One XInput 360 interface (class ff/5d/01) as the sysfs scan reports it.
+    internal data class UsbXInputEntry(
+        val interfaceName: String,  // "1-1.2:1.0"
+        val bus: Int,
+        val dev: Int,
+        val vendorId: Int,
+        val productId: Int,
+        val iface: Int,
+        val driver: String,  // "" when no kernel driver holds it
+        val product: String,
+    ) {
+        val port: String
+            get() = interfaceName.substringBefore(':')
+    }
 }
+
+// The pad's own USB product string, unless it says nothing ("Controller", as a knock-off 360 dongle
+// does): every interface listed here speaks the 360 protocol, so that is what it is called.
+private val GENERIC_USB_NAMES = setOf("", "controller", "gamepad", "game controller", "usb gamepad", "joystick")
+
+internal fun usbPadName(product: String): String =
+    if (product.trim().lowercase() in GENERIC_USB_NAMES) "Xbox 360 Controller" else product.trim()
+
+private const val USB_SCAN_SCRIPT = "usb_xinput_scan.sh"
+
+// The vendor the Odin's firmware gives its own pads; the daemon's scan leaves it out too.
+private const val FIRMWARE_PAD_VENDOR = 0x2020
+
+// Every XInput 360 interface, one line each: interface|busnum|devnum|vendor|product|ifnum|driver|name.
+// The same class match the daemon makes (xinput_iface_matches).
+private const val USB_XINPUT_SCAN =
+    "for i in /sys/bus/usb/devices/*:*; do " +
+        "[ \"\$(cat \$i/bInterfaceClass 2>/dev/null)\" = ff ] && " +
+        "[ \"\$(cat \$i/bInterfaceSubClass 2>/dev/null)\" = 5d ] && " +
+        "[ \"\$(cat \$i/bInterfaceProtocol 2>/dev/null)\" = 01 ] || continue; " +
+        "d=\${i%:*}; drv=; [ -e \$i/driver ] && drv=\$(basename \$(readlink \$i/driver)); " +
+        "echo \"\${i##*/}|\$(cat \$d/busnum)|\$(cat \$d/devnum)|\$(cat \$d/idVendor)|\$(cat \$d/idProduct)|" +
+        "\$(cat \$i/bInterfaceNumber)|\$drv|\$(cat \$d/product 2>/dev/null)\"; " +
+        "done"
 
 internal data class ControllerCandidate(
     val name: String,

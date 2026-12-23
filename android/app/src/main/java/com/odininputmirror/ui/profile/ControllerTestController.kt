@@ -5,6 +5,7 @@ import com.odininputmirror.domain.model.MappingSlot
 import com.odininputmirror.domain.model.SlotIcon
 import com.odininputmirror.domain.model.mappingSlots
 import com.odininputmirror.domain.profile.ForwardedTracker
+import com.odininputmirror.domain.profile.StickPositions
 import com.odininputmirror.domain.repository.InputDeviceRepository
 import com.odininputmirror.domain.repository.MirrorProcessRepository
 import kotlinx.coroutines.CoroutineScope
@@ -42,6 +43,13 @@ class ControllerTestController(
 ) {
     private val _state = MutableStateFlow(TestUiState())
     val state: StateFlow<TestUiState> = _state.asStateFlow()
+
+    /**
+     * Where the sticks are, or null while unknown. Apart from [state] because it changes on every
+     * frame: only the drawing reads it, so nothing else is composed again.
+     */
+    private val _sticks = MutableStateFlow<StickPositions?>(null)
+    val sticks: StateFlow<StickPositions?> = _sticks.asStateFlow()
     private var poller: Job? = null
 
     fun open(controllerName: String) {
@@ -73,6 +81,7 @@ class ControllerTestController(
             process.clearCaptures()
         }
         _state.update { it.copy(lit = emptySet()) }
+        _sticks.value = null
     }
 
     /** Light controls again after [pause]. */
@@ -102,9 +111,16 @@ class ControllerTestController(
             val log = process.readCaptures(offset)
             offset = log.offset
             if (log.results.isNotEmpty()) {
-                log.results.filterIsInstance<CaptureResult.Forwarded>().forEach { tracker.feed(it.type, it.code, it.value) }
+                log.results.forEach {
+                    when (it) {
+                        is CaptureResult.Forwarded -> tracker.feed(it.type, it.code, it.value)
+                        is CaptureResult.AxisRange -> tracker.range(it)
+                        else -> Unit
+                    }
+                }
+                _sticks.value = tracker.sticks()
                 val lit = tracker.lit()
-                withContext(Dispatchers.Main) { _state.update { it.copy(lit = lit) } }
+                if (lit != _state.value.lit) withContext(Dispatchers.Main) { _state.update { it.copy(lit = lit) } }
             }
             delay(POLL_INTERVAL_MS)
         }
@@ -121,10 +137,12 @@ class ControllerTestController(
             process.clearCaptures()
         }
         _state.value = TestUiState()
+        _sticks.value = null
     }
 
     private companion object {
-        const val POLL_INTERVAL_MS = 50L
+        // One frame of a 120 Hz screen: a stick has to move as it is moved.
+        const val POLL_INTERVAL_MS = 8L
         const val KEEP_ALIVE_MS = 10_000L
         const val MIRROR_NOT_RUNNING =
             "The mirror isn't running, so nothing lights up and controls can't be mapped. Dock with the controller connected."

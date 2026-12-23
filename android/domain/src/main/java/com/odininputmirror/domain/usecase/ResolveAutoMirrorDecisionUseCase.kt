@@ -31,6 +31,8 @@ class ResolveAutoMirrorDecisionUseCase {
             settings.manualExternalName,
             settings.favoriteExternalId,
             settings.manualExternalId,
+            currentPath = settings.source,
+            currentGuid = settings.sourceGuid,
         )
             ?: return if (
                 mirrorRunning &&
@@ -56,6 +58,9 @@ class ResolveAutoMirrorDecisionUseCase {
             homeAsBack = settings.homeAsBack,
             comboHoldKillApp = settings.comboHoldKillApp,
             virtualMouse = settings.virtualMouse,
+            rumble = settings.rumble,
+            rumbleStrength = settings.rumbleStrength,
+            comboTriggers = settings.comboTriggers,
             nintendoLayout = local.nintendoLayout,
             hideNodes = listOfNotNull(external.hideNodePath),
             configGeneration = settings.configGeneration,

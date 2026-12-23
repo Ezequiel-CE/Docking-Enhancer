@@ -1,6 +1,7 @@
 package com.odininputmirror.data
 
 import com.odininputmirror.domain.model.Binding
+import com.odininputmirror.domain.model.GamepadRole
 import com.odininputmirror.domain.model.ControlRef
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.ControllerMapping
@@ -11,6 +12,8 @@ import com.odininputmirror.domain.profile.ControllerIdentity
 import com.odininputmirror.domain.profile.Layout
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.domain.profile.Remaps
+import com.odininputmirror.domain.profile.RoleTarget
+import com.odininputmirror.domain.profile.SDL_LAYOUT
 import com.odininputmirror.domain.profile.SdlMapping
 import com.odininputmirror.domain.profile.UserProfile
 import com.odininputmirror.domain.repository.InputDeviceRepository
@@ -176,5 +179,78 @@ class ControllerProfilesTest {
         val byTarget = subject.bindingsFor(key, "/x").bindings.associate { it.target to it.source }
         assertEquals(ControlRef.button(0x133), byTarget[ControlRef.button(0x134)])
         assertEquals(ProfileSource.Unknown, subject.lastSource(key))
+    }
+
+    // --- SDL pads: the daemon reads them in SDL's standard layout (sdl_map.c), so that is their profile.
+
+    private val sdlKey = MappingKey("sdl:03008fe54c050000cc09000079016800")
+
+    private fun countingProfiles(devices: FakeDevices, store: FakeProfiles = FakeProfiles(), lookups: IntArray) =
+        ControllerProfiles({ lookups[0]++; listOf(dbLine).asSequence() }, devices, store, FakeLegacy())
+
+    @Test
+    fun sdlSourceGetsIdentityByDefault() {
+        val lookups = intArrayOf(0)
+        val subject = countingProfiles(FakeDevices(target, read = null, real = real, identity = identity), lookups = lookups)
+        val bindings = subject.bindingsFor(sdlKey, "sdl:/dev/hidraw0#0")
+        // Nothing to bind: the daemon's own SDL translation already lands every control.
+        assertTrue(bindings.isEmpty)
+        assertEquals(ProfileSource.Sdl, subject.lastSource(sdlKey))
+        assertEquals(0, lookups[0])
+    }
+
+    @Test
+    fun kernelSourceStillUsesTheDatabase() {
+        val lookups = intArrayOf(0)
+        val subject = countingProfiles(FakeDevices(target, read = real, real = real, identity = identity), lookups = lookups)
+        subject.bindingsFor(key, "/dev/input/event9")
+        assertEquals(ProfileSource.Database("8BitDo Ultimate"), subject.lastSource(key))
+        assertEquals(1, lookups[0])
+    }
+
+    @Test
+    fun userMappingStillOverridesSdl() {
+        val store = FakeProfiles()
+        // A: the SDL layout's second button (BTN_EAST), so A and B trade places.
+        store.users[sdlKey] = listOf(UserProfile(SdlMapping.parseFields(listOf("a:b1", "b:b0")), SDL_LAYOUT))
+        val subject = profiles(FakeDevices(target, read = null, real = real, identity = identity), store)
+        val bindings = subject.bindingsFor(sdlKey, "sdl:/dev/hidraw0#0").bindings.toSet()
+        assertEquals(ProfileSource.User, subject.lastSource(sdlKey))
+        assertTrue(Binding(ControlRef.button(0x131), ControlRef.button(0x130)) in bindings)
+        assertTrue(Binding(ControlRef.button(0x130), ControlRef.button(0x131)) in bindings)
+    }
+
+    @Test
+    fun aRemapOnAnSdlPadStartsFromSdlCodes() {
+        val store = FakeProfiles()
+        store.remaps[sdlKey] = Remaps(mapOf(GamepadRole.BACK to RoleTarget(GamepadRole.START)))
+        val subject = profiles(FakeDevices(target, read = null, real = real, identity = identity), store)
+        val bindings = subject.bindingsFor(sdlKey, "sdl:/dev/hidraw0#0").bindings.toSet()
+        assertEquals(ProfileSource.Sdl, subject.lastSource(sdlKey))
+        // SDL's Back (BTN_SELECT) now lands on the target's Start.
+        assertTrue(Binding(ControlRef.button(0x13a), ControlRef.button(0x13b)) in bindings)
+    }
+
+    // --- Mappings per driver: an SDL pad is keyed sdl:<guid>, a kernel pad by vid:pid, and neither
+    // ever reads the other's.
+
+    @Test
+    fun legacyMappingIsTheKernelOne() {
+        val legacy = FakeLegacy(ControllerMapping(listOf(Binding(ControlRef.button(0x131), ControlRef.button(0x130)))))
+        val subject = ControllerProfiles({ listOf(dbLine).asSequence() }, FakeDevices(target, null, real, identity), FakeProfiles(), legacy)
+        assertTrue(subject.bindingsFor(sdlKey, "sdl:/dev/hidraw0#0").isEmpty)
+        // Left for the kernel path, which migrates it under its own key.
+        assertFalse(legacy.cleared)
+        assertEquals(1, legacy.mapping.bindings.size)
+    }
+
+    @Test
+    fun sdlPadStartsFromIdentityNotTheOldCapture() {
+        val store = FakeProfiles()
+        // A profile captured on the kernel node (its own layout), stored under the SDL key all the same.
+        store.users[sdlKey] = listOf(UserProfile(SdlMapping.parseFields(listOf("a:b1", "b:b0")), real))
+        val subject = profiles(FakeDevices(target, read = null, real = real, identity = identity), store)
+        assertTrue(subject.bindingsFor(sdlKey, "sdl:/dev/hidraw0#0").isEmpty)
+        assertEquals(ProfileSource.Sdl, subject.lastSource(sdlKey))
     }
 }

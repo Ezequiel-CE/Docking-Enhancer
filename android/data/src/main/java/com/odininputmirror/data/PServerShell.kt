@@ -32,23 +32,35 @@ internal class PServerShell(
 
     override val isRegisteredButUnresponsive: Boolean get() = pserver.isRegisteredButUnresponsive
 
-    override fun exec(command: String): Boolean = transact(command)
+    override fun exec(command: String): Boolean = staged(command) { script ->
+        transact("${bounded(script)} </dev/null >/dev/null 2>&1")
+    }
 
-    override fun read(command: String): String {
-        // A UNIQUE staging file per call. read() runs concurrently with the supervisor's own poll
-        // reads; a single shared file would let one call's output clobber another's in the window
-        // between the (locked) transact and the (unlocked) readText, and would return stale content
-        // from a prior call whenever a transact fails (the command never truncates the file). A
-        // fresh name isolates each caller: on failure or empty output the file simply isn't there,
-        // which reads back as "".
-        val out = File(filesDir, "pserver_read_${readSeq.incrementAndGet()}.out")
+    override fun read(command: String): String = staged(command) { script -> readFrom(script) }
+
+    override fun readScript(name: String, script: String): String {
+        // Same write-then-rename as the launcher: a concurrent reader of the old file keeps its inode.
+        val file = File(filesDir, name)
+        val staging = File(filesDir, "$name.tmp")
+        staging.writeText(script + "\n")
+        staging.setReadable(true, false)
+        if (!staging.renameTo(file)) {
+            staging.delete()
+            return ""
+        }
+        return readFrom(file)
+    }
+
+    // Runs [script] and returns its whole stdout. A UNIQUE output file per call: read() runs
+    // concurrently with the supervisor's own reads, and a shared file would let one call's output
+    // clobber another's between the (locked) transact and the (unlocked) readText, or return a prior
+    // call's content when a transact fails. On failure or empty output the file is simply not there,
+    // which reads back as "". 644: the app only ever READS it back.
+    private fun readFrom(script: File): String {
+        val out = File(filesDir, "pserver_read_${seq.incrementAndGet()}.out")
         val outQ = out.absolutePath.shellQuote()
         return try {
-            // Redirect the real output to a file (dodging the first-line-only reply) and make it
-            // app-readable. The command runs in a subshell so the redirect captures ALL of its
-            // output, not just its last simple command. No exit code is available; an empty file
-            // means the command produced nothing. 644: the app only ever READS this file back.
-            if (!transact("($command) > $outQ 2>/dev/null; chmod 644 $outQ")) {
+            if (!transact("${bounded(script)} > $outQ 2>/dev/null; chmod 644 $outQ")) {
                 ""
             } else {
                 runCatching { out.readText() }.getOrDefault("")
@@ -57,6 +69,26 @@ internal class PServerShell(
             out.delete()
         }
     }
+
+    // The command goes in a script of its own rather than into the transacted line, so it can be run
+    // under `timeout` without a second layer of quoting.
+    private fun <T> staged(command: String, run: (File) -> T): T {
+        val script = File(filesDir, "pserver_cmd_${seq.incrementAndGet()}.sh")
+        script.writeText(command + "\n")
+        script.setReadable(true, false)
+        return try {
+            run(script)
+        } finally {
+            script.delete()
+        }
+    }
+
+    // The service answers only once the command ends, and every other caller waits behind it: one
+    // command that never ends (a toybox tr spinning on a dead process's /proc entry did) froze the
+    // supervisor and the UI for good. KILL, because a command stuck that way ignores nothing else
+    // either. Only `sh` itself is killed; a child it leaves behind no longer holds the service, as
+    // every command's output goes to a file or to /dev/null.
+    private fun bounded(script: File): String = "timeout -s KILL $COMMAND_TIMEOUT_S sh ${script.absolutePath.shellQuote()}"
 
     override fun launchDaemon(command: String): Boolean {
         // Run the daemon in the FOREGROUND inside a script, then background the whole `sh`. A direct
@@ -95,7 +127,10 @@ internal class PServerShell(
         const val DAEMON_SCRIPT = "pserver_daemon.sh"
         // PServerBinder cannot handle concurrent transacts; serialize all callers process-wide.
         val lock = ReentrantLock()
-        // Monotonic suffix for per-call read staging files (unique within the process).
-        val readSeq = AtomicLong(0)
+        // Monotonic suffix for per-call staging files (unique within the process).
+        val seq = AtomicLong(0)
+        // Longest any one command may hold the service. The slowest legitimate one, stopping the
+        // daemon, gives up after 1.5 s; an SDL scan takes a few.
+        const val COMMAND_TIMEOUT_S = 15
     }
 }

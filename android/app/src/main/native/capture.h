@@ -16,13 +16,21 @@ enum capture_want {
     CAPTURE_OFF = 0,
     CAPTURE_BUTTON,
     CAPTURE_STICK,
+    CAPTURE_CHORD,  // one or two buttons held together, reported once everything is let go
 };
+
+// Buttons a chord step follows at once. Two are reported; the rest only delay the report.
+#define CAPTURE_MAX_HELD 8
 
 struct capture {
     enum capture_want want;
     int latched;           // this step already produced a result; ignore input until the next one
     int first_axis;        // stick capture: the axis seen first, waiting for a different second
     int first_axis_sign;
+    unsigned short chord_codes[2];  // chord capture: the first two buttons, in press order
+    int chord_count;
+    unsigned short chord_held[CAPTURE_MAX_HELD];  // pressed during this step and still down
+    int chord_held_count;
     long long last_command_ms;
     const char *log_path;
     // Monitor mode: echo every event forwarded to the target into the same log, for the app's live
@@ -67,6 +75,12 @@ void monitor_end(struct capture *c);
 
 /** Append one forwarded event as `out <type> <code> <value>`; SYN is skipped. No-op when off. */
 void monitor_note(const struct capture *c, const struct input_event *event);
+
+/**
+ * Append each axis of the target as `range <code> <min> <max> <rest>` and where it is now as an `out`
+ * line, so the reader can place a stick exactly. `current` is indexed by axis code. No-op when off.
+ */
+void monitor_ranges(const struct capture *c, const struct axis_range *target, const int *current);
 
 /** True once monitor mode has gone 30 s without a command: its owner is presumably gone. */
 int monitor_expired(const struct capture *c, long long now_ms);

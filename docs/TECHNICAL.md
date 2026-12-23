@@ -118,7 +118,10 @@ the app chooses every path and passes it on the command line, so none of these n
 the daemon.
 
 **Command line.** `input_mirror SOURCE TARGET [options]`, where `SOURCE` and `TARGET` are
-`/dev/input/eventN` paths. Options:
+`/dev/input/eventN` paths. `SOURCE` may instead be `usb:BUS:DEV:IFACE`: an XInput interface
+(class ff/5d/01) that SDL reads through libusb, taking it from xpad if bound. Such a source has no
+kernel path: when SDL does not open it the run ends ("no driver") and the supervisor holds. The app
+lists such pads from `/sys/bus/usb/devices`. Options:
 
 | Option | Meaning |
 |---|---|
@@ -126,13 +129,18 @@ the daemon.
 | `--nintendo-layout` | The built-in pad is in a Nintendo-layout mode: swap A/B and X/Y on unmapped buttons. Fixed for the daemon's lifetime. |
 | `--hide-node PATH` (repeatable) | A node to unlink while running and recreate on exit. |
 | `--hidden-state-file PATH` | Where the daemon records what it hid (`input_mirror.hidden`), so a crash can be healed. |
+| `--rumble-state-file PATH` | Where the daemon records `vibrate_input_devices` before setting it to 1 (`input_mirror.rumble`). Without it the daemon never touches the setting, so it never creates the rumble sink. |
+| `--usb-state-file PATH` | Where the daemon records a claimed USB pad as `bus dev iface` (`input_mirror.usb`), so a crash can hand it back to its kernel driver. SDL's libusb hold on a pad is recorded the same way. |
+| `--input-driver auto\|sdl\|kernel` | Who reads the pad. `auto` (the default): SDL when the source is a pad SDL has a HIDAPI driver for (its hidraw node, or its USB interface through libusb), the kernel otherwise or when SDL does not open it within 3 s. `sdl`: the same for now (it still falls back). `kernel`: never SDL. |
 | `--config-file PATH` | The live config (`input_mirror.config.json`). |
 | `--control-fifo PATH` | The command channel (`input_mirror.ctl`). |
 | `--capture-file PATH` | Where capture results are appended (`input_mirror.capture`). |
 | `--pid-file PATH`, `--heartbeat-file PATH` | Liveness files (`input_mirror.pid`, `input_mirror.heartbeat`). |
 
-`input_mirror --heal --hidden-state-file PATH` is a separate mode: it recreates whatever a dead
-daemon left hidden and exits.
+`input_mirror --heal [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH]`
+is a separate mode: it recreates whatever a dead daemon left hidden, reconnects the kernel driver of a
+USB pad it had claimed, puts `vibrate_input_devices` back to the recorded value (deleting it when the
+record says `null`), and exits.
 
 **Config file.** JSON, written with temp-file-and-rename:
 
@@ -142,6 +150,10 @@ daemon left hidden and exits.
   "home_as_back": true,
   "combo_hold_kill_app": false,
   "virtual_mouse": false,
+  "rumble": true,
+  "rumble_strength": 100,
+  "activation_buzz": true,
+  "triggers": { "kill_app": [314, 315], "mouse": [314, 318], "back": [316] },
   "mapping": {
     "bindings": [[0, 304, 0, 0, 305, 0], [1, 0, 1, 1, 3, 1]]
   }
@@ -155,6 +167,13 @@ button, `1` a whole axis and `2` one half of an axis, codes are evdev `KEY_*`/`A
 is `1` or `-1` (ignored for buttons). A row with an unknown kind or an out-of-range code is dropped
 on its own.
 
+`rumble_strength` is a percentage (clamped to 0-100) applied to every vibration the pad gets, the
+activation buzz included. Changing it on a running daemon plays a short sample at the new strength.
+
+`triggers` names the buttons behind each shortcut, as the pad's own codes (before any remap). `kill_app`
+and `mouse` take exactly two buttons, `back` one or two. A missing block or action keeps its running
+value; a list that is there but unusable falls back to the factory one shown above, never to none.
+
 **Control fifo.** The app creates it with `Os.mkfifo` and writes one command per line, non-blocking:
 
 | Command | Effect |
@@ -162,13 +181,22 @@ on its own.
 | `reload` | Re-read the config file. |
 | `capture button` | Stop forwarding and report the next button press (or trigger pull). |
 | `capture stick` | Stop forwarding and report the next two axes moved. |
+| `capture chord` | Stop forwarding and report the one or two buttons pressed together, once all are released. |
 | `capture off` | End the capture step and resume forwarding. |
+| `rumble test` | Shake the controller once, at the configured strength. |
 
 A capture step with no command for 30 s ends on its own, so a crashed wizard cannot leave the pad mute.
 
 **Heartbeat.** Rewritten while the daemon runs. Line 1 is the wall-clock time in milliseconds, which
 the liveness check reads (stale after 5 s). Line 2 is `generation N`, the config the daemon is
-actually running. The pid file holds the daemon's pid; the daemon deletes both on exit, but only if
+actually running. Line 3 is `rumble ok|no_ff|off`: game vibration is reaching the external pad, the
+pad cannot take it (no force feedback the daemon can reach), or it is off (turned off, or it failed).
+Line 4 is `input sdl <type>` (SDL reads the pad; `<type>` is SDL's name for it, such as `ps4` or
+`xbox360`) or `input kernel`. Under SDL a last line describes the pad it holds, in the exact format
+of `input_mirror --scan` (`pad <source> <vid:pid> <guid> <serial> <driver> <rumble> <syspath> <name>`,
+tab-separated): a scan cannot open a pad the daemon holds, so the app takes it from here. Each line is
+`key value`, and a reader skips keys it does not know.
+The pid file holds the daemon's pid; the daemon deletes both on exit, but only if
 they are still its own.
 
 **Capture file.** Append-only, one result per line:
@@ -176,6 +204,8 @@ they are still its own.
 - `button CODE` — a key press.
 - `axis_button CODE SIGN` — an axis pushed past the threshold in a button step (an analog trigger).
 - `stick FIRST SECOND FIRST_SIGN SECOND_SIGN` — the two axes moved in a stick step, in order.
+- `chord CODE` or `chord CODE CODE` — the button or pair pressed in a chord step.
+- `chord_axis` — a trigger or the d-pad was pressed in a chord step; neither can be a shortcut.
 
 ## Latency
 
@@ -208,8 +238,8 @@ Reproduce it with the e2e suite's `latency.sh`.
   may cost one extra press to resync.
 - The mirror writes directly to the internal controller's evdev node, which depends on the device
   exposing it that way. (The virtual mouse is the exception — it creates its own `uinput` pointer.)
-- **Custom mappings do not move the combos or the mouse buttons.** Select+Start, Select+R3, and the
-  A/B/R1 controls inside mouse mode all read the pad's *physical* codes, because the mapping is
+- **Custom mappings do not move the combos or the mouse buttons.** The shortcut buttons (Select+Start
+  and Select+R3 unless changed in Settings) and the A/B/R1 controls inside mouse mode all read the pad's *physical* codes, because the mapping is
   applied on the forwarding path and those never reach it. This is deliberate: a combo that moved
   when you remapped your face buttons would be a combo you could accidentally remap away, with no way
   left to get back. Remapping A does change what the game sees; it does not change which button
@@ -237,7 +267,7 @@ adb install -r .\android\app\build\outputs\apk\debug\app-debug.apk
 The daemon is one binary split across a few translation units — `input_mirror.c` holds the mirror
 loop and its handlers, `config.c` the live configuration and control fifo, `hide_nodes.c` the
 hide/restore/heal of `/dev/input` entries, `mapping.c` the per-controller remapping, `capture.c` the
-wizard's capture step, `mouse.c` the virtual pointer, and `evdev.c` the few write primitives the rest
+wizard's capture step, `combos.c` the shortcut buttons, `mouse.c` the virtual pointer, and `evdev.c` the few write primitives the rest
 share. The build script compiles every `.c` in that directory, so adding a module means dropping a
 file in rather than editing the script.
 
@@ -252,6 +282,21 @@ source is newer than it, and the tracked `pre-commit` hook (install once with
 `scripts/install-hooks.ps1`) refuses a commit that touches `native/*.c` without staging the rebuilt
 binary. That trio is as close to CI as a project needing a handheld to test can get.
 
+### The controller driver layer (SDL3)
+
+The daemon links SDL3 statically, with libusb and libudev-zero, for its controller drivers (see
+`docs/superpowers/specs/2026-12-17-sdl-input-design.md`). `scripts/build-input-mirror.ps1` first runs
+`scripts/build-sdl-deps.ps1`, which downloads the versions pinned in `third-party/sdl/VERSIONS`
+(refusing any archive whose SHA-256 differs), applies `third-party/sdl/patches`, and builds the three
+static libraries into `android/app/build/sdl-deps`. That step needs the SDK's CMake (SDK Manager →
+CMake) besides the NDK, and runs only when those inputs change.
+
+SDL is built for the handheld as a **Linux** target (`third-party/sdl/linux-ndk.cmake`): its Android
+backends need Java, which a root daemon does not have. The patch keeps `SDL_PLATFORM_LINUX` defined on
+bionic and lets libusb link statically. libudev-zero answers SDL's libudev calls from sysfs, since
+Android runs no udev daemon; SDL finds those symbols with `dlsym`, so the daemon links it whole and with
+`--export-dynamic`.
+
 It targets `arm64-v8a` and drops the result into
 `android/app/src/main/assets/input_mirror/input_mirror`, which is tracked intentionally so users
 don't need an NDK. **Rebuild and commit it in the same commit as any native source change**, or the
@@ -260,6 +305,15 @@ repo describes one daemon and ships another.
 Stack: Kotlin 2.0.21 · Compose + Material 3 (BOM 2024.10.01) · Gradle 8.11.1 · AGP 8.7.3 · JVM 17 ·
 minSdk 28 · target/compileSdk 35.
 
+
+**Measured on the Odin (2026-12-17).** The kernel path costs what it did before SDL was linked in:
+median 0.19 ms (p95 0.87 ms) for a mirrored press with this binary, 0.16 ms (p95 0.67 ms) with the
+last one without SDL, over 300 presses with `latency.sh`, which is run-to-run noise. SDL reads a pad
+on its own event pump, which checks the pads every millisecond (`EVENT_POLL_INTERVAL_NS`), so it adds
+at most ~1 ms on top. By hand: the knock-off 360 and the 8BitDo dongle (X-input) gave every button,
+trigger, stick and the d-pad through SDL and rumbled; a `kill -9` left the 360 without a driver and
+`--heal` gave it back to xpad. The daemon's SDL sees only the pad it was asked for (our
+`SDL_HIDAPI_ONLY_PATH` patch): without it SDL took every USB pad from its driver while it ran.
 ## Testing
 
 Unit tests cover the pure logic. Everything that only breaks on real hardware — evdev grabs, node

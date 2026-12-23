@@ -1,0 +1,115 @@
+package com.odininputmirror.domain.model
+
+/** A shortcut the external controller can trigger while mirrored. */
+enum class ComboAction(val needsTwoButtons: Boolean) {
+    KILL_APP(needsTwoButtons = true),
+    MOUSE(needsTwoButtons = true),
+    BACK(needsTwoButtons = false),
+}
+
+/**
+ * The button, or the two buttons held together, behind a shortcut. Codes are the external pad's own,
+ * before any remap, so remapping a button never moves a shortcut.
+ */
+data class ComboTrigger(val codes: List<Int>)
+
+data class ComboTriggers(
+    val killApp: ComboTrigger = ComboTrigger(listOf(ComboCodes.SELECT, ComboCodes.START)),
+    val mouse: ComboTrigger = ComboTrigger(listOf(ComboCodes.SELECT, ComboCodes.THUMBR)),
+    val back: ComboTrigger = ComboTrigger(listOf(ComboCodes.HOME)),
+) {
+    fun of(action: ComboAction): ComboTrigger = when (action) {
+        ComboAction.KILL_APP -> killApp
+        ComboAction.MOUSE -> mouse
+        ComboAction.BACK -> back
+    }
+
+    fun with(action: ComboAction, trigger: ComboTrigger): ComboTriggers = when (action) {
+        ComboAction.KILL_APP -> copy(killApp = trigger)
+        ComboAction.MOUSE -> copy(mouse = trigger)
+        ComboAction.BACK -> copy(back = trigger)
+    }
+
+    companion object {
+        /** What the app used before the shortcuts could be changed. */
+        val DEFAULT = ComboTriggers()
+    }
+}
+
+object ComboCodes {
+    const val SELECT = 314
+    const val START = 315
+    const val HOME = 316
+    const val THUMBR = 318
+
+    // evdev's KEY_CNT: the first number that is not a button.
+    private const val CODE_LIMIT = 0x300
+
+    /**
+     * Some pads report Select or Home with a keyboard code. The daemon takes those as the same button
+     * (`trigger_key_matches` in combos.c), so two triggers differing only in that are one trigger.
+     */
+    fun canonical(code: Int): Int = when (code) {
+        0x161 -> SELECT // KEY_SELECT
+        172, 102 -> HOME // KEY_HOMEPAGE, KEY_HOME
+        else -> code
+    }
+
+    /** Whether [trigger] is one the daemon would accept for [action], rather than fall back from. */
+    fun isUsable(action: ComboAction, trigger: ComboTrigger): Boolean =
+        trigger.codes.all { it in 1 until CODE_LIMIT } &&
+            trigger.codes.size == trigger.canonicalCodes().size &&
+            trigger.codes.size in (if (action.needsTwoButtons) 2..2 else 1..2)
+}
+
+private fun ComboTrigger.canonicalCodes(): Set<Int> = codes.map(ComboCodes::canonical).toSet()
+
+/** Whether a trigger the user just pressed can be saved for an action. */
+sealed interface TriggerCheck {
+    data object Ok : TriggerCheck
+    data object NeedsTwoButtons : TriggerCheck
+
+    /** Another shortcut already has these buttons; both would fire at once. */
+    data class UsedBy(val action: ComboAction) : TriggerCheck
+
+    /** Allowed, but games stop receiving this button: Back takes over every press of it. */
+    data object SwallowsButton : TriggerCheck
+}
+
+fun checkTrigger(action: ComboAction, trigger: ComboTrigger, current: ComboTriggers): TriggerCheck {
+    val codes = trigger.canonicalCodes()
+    if (action.needsTwoButtons && codes.size != 2) return TriggerCheck.NeedsTwoButtons
+    ComboAction.entries
+        .firstOrNull { it != action && current.of(it).canonicalCodes() == codes }
+        ?.let { return TriggerCheck.UsedBy(it) }
+    // Home never reached games as a button, so taking it costs nothing.
+    if (codes.size == 1 && codes.single() != ComboCodes.HOME) return TriggerCheck.SwallowsButton
+    return TriggerCheck.Ok
+}
+
+/** Button names in the handheld's own lettering, which is also how SDL's codes come out of the daemon. */
+object ButtonNames {
+    private val names = mapOf(
+        304 to "A",
+        305 to "B",
+        307 to "X",
+        308 to "Y",
+        310 to "L1",
+        311 to "R1",
+        312 to "L2",
+        313 to "R2",
+        ComboCodes.SELECT to "Select",
+        ComboCodes.START to "Start",
+        ComboCodes.HOME to "Home",
+        317 to "L3",
+        ComboCodes.THUMBR to "R3",
+        544 to "D-pad up",
+        545 to "D-pad down",
+        546 to "D-pad left",
+        547 to "D-pad right",
+    )
+
+    fun label(code: Int): String = names[ComboCodes.canonical(code)] ?: "Button $code"
+}
+
+fun ComboTrigger.describe(): String = codes.joinToString(" + ", transform = ButtonNames::label)

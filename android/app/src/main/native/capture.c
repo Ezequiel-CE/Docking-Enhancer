@@ -37,6 +37,8 @@ void capture_begin(struct capture *c, enum capture_want want, long long now_ms) 
     c->latched = 0;
     c->first_axis = -1;
     c->first_axis_sign = 0;
+    c->chord_count = 0;
+    c->chord_held_count = 0;
     c->last_command_ms = now_ms;
 }
 
@@ -70,10 +72,71 @@ void monitor_note(const struct capture *c, const struct input_event *event) {
     capture_emit(c, line);
 }
 
+void monitor_ranges(const struct capture *c, const struct axis_range *target, const int *current) {
+    if (!c->monitoring) {
+        return;
+    }
+    for (int code = 0; code < ABS_CNT; code++) {
+        const struct axis_range *axis = &target[code];
+        if (!axis->present) {
+            continue;
+        }
+        char lines[128];
+        snprintf(lines, sizeof(lines), "range %d %d %d %d\nout %d %d %d\n", code, axis->minimum, axis->maximum,
+                 axis->rest, EV_ABS, code, current[code]);
+        capture_emit(c, lines);
+    }
+}
+
 // Same reasoning as capture: the log grows with every event, so an app that died with the test view
 // open must not leave the daemon appending to it for the rest of the session.
 int monitor_expired(const struct capture *c, long long now_ms) {
     return c->monitoring && now_ms - c->monitor_command_ms >= CAPTURE_IDLE_TIMEOUT_MS;
+}
+
+// A chord is what the user holds together, so it is only known once everything is let go. A release of
+// a button that went down before the step opened is not part of it.
+static void chord_key(struct capture *c, const struct input_event *event) {
+    int at = -1;
+    for (int i = 0; i < c->chord_held_count; i++) {
+        if (c->chord_held[i] == event->code) {
+            at = i;
+        }
+    }
+    if (event->value == 1 && at < 0 && c->chord_held_count < CAPTURE_MAX_HELD) {
+        c->chord_held[c->chord_held_count++] = event->code;
+        int known = c->chord_count > 0 && c->chord_codes[0] == event->code;
+        if (c->chord_count < 2 && !known) {
+            c->chord_codes[c->chord_count++] = event->code;
+        }
+        return;
+    }
+    if (event->value != 0 || at < 0) {
+        return;
+    }
+    c->chord_held[at] = c->chord_held[--c->chord_held_count];
+    if (c->chord_held_count > 0) {
+        return;
+    }
+    char line[64];
+    if (c->chord_count == 2) {
+        snprintf(line, sizeof(line), "chord %u %u\n", (unsigned)c->chord_codes[0], (unsigned)c->chord_codes[1]);
+    } else {
+        snprintf(line, sizeof(line), "chord %u\n", (unsigned)c->chord_codes[0]);
+    }
+    capture_emit(c, line);
+    c->latched = 1;
+}
+
+// A stick rests mid-travel, a trigger at one end. Pressing R3 nudges its stick, so a stick must not
+// count as an answer to "press a button"; the d-pad's hat also rests centred, but is a deliberate press.
+static int is_stick_axis(unsigned short code, const struct axis_range *range, int rest) {
+    if (code >= ABS_HAT0X && code <= ABS_HAT3Y) {
+        return 0;
+    }
+    long span = (long)range->maximum - (long)range->minimum;
+    long from_minimum = (long)rest - (long)range->minimum;
+    return from_minimum > span / 4 && from_minimum < span - span / 4;
 }
 
 int capture_feed(struct capture *c,
@@ -91,6 +154,10 @@ int capture_feed(struct capture *c,
         return 1;
     }
 
+    if (event->type == EV_KEY && c->want == CAPTURE_CHORD) {
+        chord_key(c, event);
+        return 1;
+    }
     if (event->type == EV_KEY) {
         // Only the press. A release would immediately satisfy the following step too.
         if (event->value == 1) {
@@ -120,6 +187,15 @@ int capture_feed(struct capture *c,
         return 1;
     }
     int sign = moved < 0 ? -1 : 1;
+
+    if (c->want == CAPTURE_CHORD) {
+        // Combos are made of buttons only. Say so rather than sit there as if nothing was pressed.
+        if (!is_stick_axis(event->code, range, neutral[event->code])) {
+            capture_emit(c, "chord_axis\n");
+            c->latched = 1;
+        }
+        return 1;
+    }
 
     if (c->want == CAPTURE_BUTTON) {
         // A trigger the other controller reports as a button still fills a button slot; the sign

@@ -1,0 +1,8 @@
+# The controller driver layer the daemon links statically: SDL3 and the two libraries its Linux
+# backends need on this handheld. scripts/build-sdl-deps.ps1 downloads each archive, refuses one whose
+# SHA-256 differs, and builds it. Changing a line here is the deliberate act of updating a dependency.
+#
+# name	url	sha256	directory inside the archive
+sdl	https://github.com/libsdl-org/SDL/releases/download/release-3.4.0/SDL3-3.4.0.tar.gz	082cbf5f429e0d80820f68dc2b507a94d4cc1b4e70817b119bbb8ec6a69584b8	SDL3-3.4.0
+libusb	https://github.com/libusb/libusb/releases/download/v1.0.27/libusb-1.0.27.tar.bz2	ffaa41d741a8a3bee244ac8e54a72ea05bf2879663c098c82fc5757853441575	libusb-1.0.27
+libudev-zero	https://github.com/illiliti/libudev-zero/archive/841e23817fbf79715c8dfa7c1edc30050cb7153c.tar.gz	3cfc1ce9a523a5bdd4465b57c288788085ad7f08d813d78b593eea67394a7cf3	libudev-zero-841e23817fbf79715c8dfa7c1edc30050cb7153c

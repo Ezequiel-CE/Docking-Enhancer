@@ -901,6 +901,7 @@ else
     kill $T19GE 2>/dev/null
 
     expect_contains $MONLOG "out 1 304 1" "el log repite el boton que llego al target"
+    expect_contains $MONLOG "range 0 " "el log dice el recorrido de los ejes del target"
     if [ -s $TMP/t19.out ]; then
         ok "sigue reenviando con el monitor prendido"
     else
@@ -920,6 +921,290 @@ else
 fi
 stop_mirror
 rm -f $MONLOG $TMP/t19.out
+
+# --- T20: game rumble ----------------------------------------------------------------------------
+
+echo ""
+echo "=== T20: la vibracion del juego va al pad externo ==="
+
+# A source that can rumble. Hidden while mirrored, like the real pad: a node Android can still see
+# would also get the system's vibrations directly, and the log would mix its effects with ours.
+FFFIFO=$TMP/ff.fifo
+FFLOG=$TMP/ff.log
+RSTATE=$TMP/rumble.state
+RCFG=$TMP/rumble.json
+RFIFO=$TMP/rumble.ctl
+mkfifo $FFFIFO $RFIFO
+# Product 0x0111, the firmware's own twin id: with no real external pad connected, the firmware takes
+# any other 0x2020 pad for one, deletes its node and republishes it, and every check below would
+# see a daemon whose source vanished at start.
+$VPAD --name "E2E Rumble Pad" --vendor 0x2020 --product 0x0111 --ff --ff-log $FFLOG --path-file $TMP/ff.path < $FFFIFO &
+exec 5> $FFFIFO
+wait_for_file $TMP/ff.path
+FFSRC=$(cat $TMP/ff.path)
+
+ORIG_VIB=$(settings get system vibrate_input_devices)
+settings put system vibrate_input_devices 0
+vib() { settings get system vibrate_input_devices; }
+rumble_line() { sed -n 's/^rumble //p' $HEART 2>/dev/null; }
+sink_listed() { grep -q 'Name="Docking Enhancer Rumble"' /proc/bus/input/devices; }
+rumble_config() {
+    printf '{ "generation": %s, "rumble": %s, "activation_buzz": %s }\n' "$1" "$2" "$3" > $RCFG.tmp
+    mv $RCFG.tmp $RCFG
+}
+start_rumble() {
+    : > $FFLOG
+    start_mirror "$FFSRC" "$DST" --hide-node "$FFSRC" --hidden-state-file $STATE --config-file $RCFG \
+        --control-fifo $RFIFO --rumble-state-file $RSTATE --heartbeat-file $HEART
+    sleep 2
+}
+
+rumble_config 1 true true
+start_rumble
+PID_BEFORE=$(mirror_pid)
+if [ -z "$PID_BEFORE" ]; then
+    bad "el daemon arranco con un pad que vibra"
+else
+    if grep -q '^upload [0-9]* 32768 32768 250$' $FFLOG && grep -q '^play [0-9]* 1$' $FFLOG; then
+        ok "zumbido de activacion de 250 ms en el pad"
+    else
+        bad "no llego el zumbido de activacion [$(tr '\n' ';' < $FFLOG)]"
+    fi
+    if [ "$(rumble_line)" = "ok" ]; then ok "heartbeat: rumble ok"; else bad "heartbeat dice rumble [$(rumble_line)]"; fi
+    if [ "$(vib)" = "1" ]; then ok "vibrate_input_devices queda en 1"; else bad "vibrate_input_devices es [$(vib)]"; fi
+    expect_contains $RSTATE "^0$" "guarda el valor anterior (0) antes de cambiarlo"
+
+    CLASSES=$(dumpsys input | grep -A1 ': Docking Enhancer Rumble$' | sed -n 's/.*Classes: //p' | head -n 1)
+    case "$CLASSES" in
+        *VIBRATOR*GAMEPAD*|*GAMEPAD*) bad "Android ve el sink como gamepad [$CLASSES]" ;;
+        *VIBRATOR*) ok "Android ve el sink como vibrador y no como gamepad [$CLASSES]" ;;
+        *) bad "el sink no aparece en dumpsys input [$CLASSES]" ;;
+    esac
+
+    : > $FFLOG
+    cmd vibrator_manager synced -f oneshot 300 >/dev/null 2>&1
+    sleep 1
+    if grep -q '^upload [0-9]* [0-9]* [0-9]* 300$' $FFLOG && grep -q '^play [0-9]* 1$' $FFLOG; then
+        ok "una vibracion del sistema de 300 ms llega al pad"
+    else
+        bad "la vibracion no llego al pad [$(tr '\n' ';' < $FFLOG)]"
+    fi
+
+    # The user's strength scales what the game asked for, live: half, then nothing at all.
+    FULL=$(sed -n 's/^upload [0-9]* \([0-9]*\) [0-9]* 300$/\1/p' $FFLOG | tail -n 1)
+    strength_config() {
+        printf '{ "generation": %s, "rumble": true, "rumble_strength": %s }\n' "$1" "$2" > $RCFG.tmp
+        mv $RCFG.tmp $RCFG
+        timeout 2 sh -c "echo reload > $RFIFO"
+        sleep 1
+        : > $FFLOG
+        cmd vibrator_manager synced -f oneshot 310 >/dev/null 2>&1
+        sleep 1
+        sed -n 's/^upload [0-9]* \([0-9]*\) \([0-9]*\) 310$/\1/p' $FFLOG | tail -n 1
+    }
+    HALF=$(strength_config 2 50)
+    if [ -n "$FULL" ] && [ -n "$HALF" ] && [ "$HALF" -ge $((FULL / 2 - 2)) ] && [ "$HALF" -le $((FULL / 2 + 2)) ]; then
+        ok "fuerza al 50%: la vibracion llega a la mitad ($FULL -> $HALF)"
+    else
+        bad "fuerza al 50%: esperaba la mitad de [$FULL] y llego [$HALF]"
+    fi
+    # The app's Test button: a shake nobody's game asked for, at that same strength.
+    : > $FFLOG
+    timeout 2 sh -c "echo 'rumble test' > $RFIFO"
+    sleep 1
+    TESTED=$(sed -n 's/^upload [0-9]* \([0-9]*\) [0-9]* 500$/\1/p' $FFLOG | tail -n 1)
+    if [ -n "$TESTED" ] && [ "$TESTED" -ge 32766 ] && [ "$TESTED" -le 32769 ] && grep -q '^play [0-9]* 1$' $FFLOG; then
+        ok "vibracion de prueba al 50% ($TESTED)"
+    else
+        bad "vibracion de prueba: llego [$(tr '\n' ';' < $FFLOG)]"
+    fi
+    NONE=$(strength_config 3 0)
+    if [ -z "$NONE" ] || [ "$NONE" = "0" ]; then ok "fuerza al 0%: no vibra"; else bad "fuerza al 0%: llego [$NONE]"; fi
+
+    rumble_config 4 false true
+    timeout 2 sh -c "echo reload > $RFIFO"
+    sleep 1.5
+    if sink_listed; then bad "rumble off en vivo no saco el sink"; else ok "rumble off en vivo saca el sink"; fi
+    if [ "$(vib)" = "0" ]; then ok "y devuelve el ajuste a 0"; else bad "el ajuste quedo en [$(vib)]"; fi
+    if [ "$(rumble_line)" = "off" ]; then ok "heartbeat: rumble off"; else bad "heartbeat dice rumble [$(rumble_line)]"; fi
+    if [ "$(mirror_pid)" = "$PID_BEFORE" ]; then ok "sin reiniciar el daemon"; else bad "el daemon se reinicio"; fi
+
+    printf '{ "generation": 5, "rumble": true, "rumble_strength": 100 }\n' > $RCFG.tmp && mv $RCFG.tmp $RCFG
+    timeout 2 sh -c "echo reload > $RFIFO"
+    sleep 1.5
+    if sink_listed && [ "$(vib)" = "1" ]; then ok "rumble on en vivo lo vuelve a poner"; else bad "rumble on en vivo no volvio [$(vib)]"; fi
+
+    su -c "kill -TERM $(mirror_pid)" 2>/dev/null
+    wait_for_gone /proc/$PID_BEFORE 30
+    if [ "$(vib)" = "0" ]; then ok "parada limpia: el ajuste vuelve a 0 exacto"; else bad "parada limpia dejo [$(vib)]"; fi
+    expect_missing $RSTATE "parada limpia: borra el registro"
+    if sink_listed; then bad "el sink sobrevivio al daemon"; else ok "el sink se va con el daemon"; fi
+fi
+stop_mirror
+
+# Hard kill: the setting stays at 1 until --heal, which needs nothing hidden to run.
+settings delete system vibrate_input_devices
+rumble_config 6 true false
+start_rumble
+if [ -z "$(mirror_pid)" ]; then
+    bad "el daemon arranco para el test de heal del ajuste"
+else
+    if grep -q '^upload' $FFLOG; then bad "activation_buzz false igual zumbo"; else ok "activation_buzz false: sin zumbido"; fi
+    su -c "kill -KILL $(mirror_pid)" 2>/dev/null
+    sleep 0.5
+    if [ "$(vib)" = "1" ]; then ok "SIGKILL deja el ajuste en 1"; else bad "tras SIGKILL el ajuste es [$(vib)]"; fi
+    expect_exists $RSTATE "y el registro para sanarlo"
+    su -c "$MIRROR --heal --hidden-state-file $STATE" 2>/dev/null
+    su -c "$MIRROR --heal --rumble-state-file $RSTATE" 2>/dev/null
+    sleep 0.3
+    if [ "$(vib)" = "null" ]; then ok "--heal lo borra (antes no existia)"; else bad "--heal dejo [$(vib)]"; fi
+    expect_missing $RSTATE "--heal limpia el registro del ajuste"
+fi
+stop_mirror
+
+# A pad that cannot rumble: the mirror still runs, says so, and leaves the setting alone.
+settings put system vibrate_input_devices 0
+start_mirror "$SRC" "$DST" --config-file $RCFG --rumble-state-file $RSTATE --heartbeat-file $HEART
+sleep 1.5
+if [ -z "$(mirror_pid)" ]; then
+    bad "el mirror arranca con un pad sin FF"
+else
+    ok "el mirror arranca con un pad sin FF"
+    if [ "$(rumble_line)" = "no_ff" ]; then ok "heartbeat: rumble no_ff"; else bad "heartbeat dice rumble [$(rumble_line)]"; fi
+    if [ "$(vib)" = "0" ]; then ok "sin FF no toca el ajuste"; else bad "sin FF el ajuste quedo en [$(vib)]"; fi
+    expect_missing $RSTATE "sin FF no deja registro"
+fi
+stop_mirror
+
+exec 5>&-
+if [ "$ORIG_VIB" = "null" ]; then settings delete system vibrate_input_devices; else settings put system vibrate_input_devices "$ORIG_VIB"; fi
+rm -f $FFFIFO $FFLOG $RSTATE $RCFG $RFIFO
+
+# --- T21: SDL source fallback ------------------------------------------------------------------
+# A uinput pad has no hidraw node and no USB interface, so SDL has nothing to open: the daemon must
+# say "input kernel" and forward as before, with SDL left to try (auto) or asked for (sdl).
+
+echo ""
+echo "=== T21: un pad sintetico queda en el camino del kernel ==="
+input_line() { sed -n 's/^input //p' $HEART 2>/dev/null; }
+
+t21_forwarding() {
+    getevent -lt "$DST" > $TMP/t21.txt 2>&1 &
+    CAP=$!
+    sleep 0.4
+    echo "key 304 1" >&3; echo "syn" >&3
+    echo "key 304 0" >&3; echo "syn" >&3
+    sleep 0.6
+    kill $CAP 2>/dev/null
+    expect_contains $TMP/t21.txt "BTN_GAMEPAD" "$1: el boton llega al target"
+}
+
+start_mirror "$SRC" "$DST" --input-driver auto --heartbeat-file $HEART
+sleep 1.2
+if [ -z "$(mirror_pid)" ]; then
+    bad "auto: el daemon arranco"
+else
+    if [ "$(input_line)" = "kernel" ]; then ok "auto: heartbeat input kernel"; else bad "auto: heartbeat dice input [$(input_line)]"; fi
+    t21_forwarding "auto"
+fi
+stop_mirror
+
+T0=$(date +%s)
+start_mirror "$SRC" "$DST" --input-driver sdl --heartbeat-file $HEART
+i=0
+while [ "$(input_line)" != "kernel" ] && [ "$i" -lt 35 ]; do sleep 0.1; i=$((i + 1)); done
+T1=$(date +%s)
+if [ -z "$(mirror_pid)" ]; then
+    bad "sdl: el daemon arranco"
+elif [ "$(input_line)" = "kernel" ] && [ $((T1 - T0)) -le 4 ]; then
+    ok "sdl: cae al kernel en $((T1 - T0)) s"
+    t21_forwarding "sdl"
+else
+    bad "sdl: heartbeat dice input [$(input_line)] tras $((T1 - T0)) s"
+fi
+stop_mirror
+
+# --- T22: --scan ---------------------------------------------------------------------------------
+# The app lists pads through `input_mirror --scan`. A uinput pad is no device SDL drives (no hidraw,
+# no USB interface) and the internal pad carries the firmware vendor: the scan runs, exits 0 and
+# lists neither. Real pads it may list are the handheld's business, not this test's.
+
+echo ""
+echo "=== T22: --scan corre y no lista los pads sinteticos ==="
+$MIRROR --scan > $TMP/t22.txt 2>$TMP/t22.err
+T22_EXIT=$?
+if [ "$T22_EXIT" -eq 0 ]; then ok "scan: sale 0"; else bad "scan: salio $T22_EXIT ($(head -1 $TMP/t22.err))"; fi
+if grep -q "/dev/input/" $TMP/t22.txt; then bad "scan: lista un nodo evdev"; else ok "scan: ningun nodo evdev"; fi
+if grep -q "	2020:" $TMP/t22.txt; then bad "scan: lista un pad del firmware"; else ok "scan: ningun pad del firmware"; fi
+if grep -qv "^pad	sdl:" $TMP/t22.txt; then bad "scan: una linea fuera de formato"; else ok "scan: solo lineas pad"; fi
+
+# --- T23: custom combos --------------------------------------------------------------------------
+# The buttons for Back and for mouse mode as the user chose them in Settings, arriving live. The old
+# buttons have to go back to being plain buttons: a Home that still acted as Back would be a combo
+# the user cannot see anywhere.
+
+echo ""
+echo "=== T23: los combos usan los botones elegidos ==="
+
+CFG=$TMP/t23.json
+FIFO=$TMP/t23.ctl
+mkfifo $FIFO
+combo_config() {
+    printf '{ "generation": %s, "home_as_back": true, "virtual_mouse": true, "triggers": { "back": %s, "mouse": %s } }\n' \
+        "$1" "$2" "$3" > $CFG.tmp
+    mv $CFG.tmp $CFG
+}
+focused() { dumpsys window 2>/dev/null | grep -m1 mCurrentFocus; }
+in_settings() { focused | grep -q com.android.settings; }
+open_settings() {
+    am start -a android.settings.SETTINGS > /dev/null 2>&1
+    i=0
+    while ! in_settings && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+    sleep 0.5
+}
+
+combo_config 1 "[316]" "[314, 318]"
+start_mirror "$SRC" "$DST" --config-file $CFG --control-fifo $FIFO --heartbeat-file $HEART
+if [ -z "$(mirror_pid)" ]; then
+    bad "el daemon arranco para el test de combos"
+else
+    sleep 0.8
+    combo_config 2 "[304]" "[310, 311]"
+    timeout 2 sh -c "echo reload > $FIFO"
+    sleep 1
+
+    open_settings
+    if in_settings; then
+        getevent -lt "$DST" > $TMP/t23.txt 2>&1 &
+        CAP=$!
+        sleep 0.4
+        press_source 316
+        sleep 1.5
+        # A press Back consumes never reaches the target. Android takes this one to the launcher, as any
+        # Home, so Settings has to be brought back.
+        expect_contains $TMP/t23.txt "BTN_MODE" "Home ya no hace Back: llega al target"
+        open_settings
+        press_source 304
+        sleep 2
+        if in_settings; then bad "el boton elegido no hizo Back"; else ok "el boton elegido hace Back"; fi
+        kill $CAP 2>/dev/null
+        if grep -q "BTN_GAMEPAD" $TMP/t23.txt; then bad "y ademas llega al target"; else ok "y no llega al target"; fi
+    else
+        bad "no pude abrir Ajustes para probar Back (pantalla apagada?) [$(focused)]"
+    fi
+
+    hold_mouse_combo
+    if [ -z "$(mouse_node)" ]; then ok "Select+R3 ya no abre el raton"; else bad "Select+R3 sigue abriendo el raton"; fi
+    echo "key 310 1" >&3; echo "syn" >&3
+    echo "key 311 1" >&3; echo "syn" >&3
+    sleep 0.9
+    echo "key 311 0" >&3; echo "syn" >&3
+    echo "key 310 0" >&3; echo "syn" >&3
+    sleep 0.4
+    if [ -n "$(mouse_node)" ]; then ok "L1+R1 lo abre"; else bad "L1+R1 no abre el raton"; fi
+fi
+stop_mirror
+rm -f $CFG $FIFO $TMP/t23.txt
 
 # --- teardown ------------------------------------------------------------------------------------
 

@@ -5,6 +5,7 @@ import com.odininputmirror.domain.model.ControllerMapping
 import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.domain.profile.ResolvedProfile
+import com.odininputmirror.domain.repository.ConsoleOptionsRepository
 import com.odininputmirror.domain.repository.DockStateRepository
 import com.odininputmirror.domain.repository.InputDeviceRepository
 import com.odininputmirror.domain.repository.MappingRepository
@@ -20,6 +21,8 @@ import com.odininputmirror.domain.usecase.SetFavoriteExternalControllerUseCase
 import com.odininputmirror.domain.usecase.SetHomeAsBackEnabledUseCase
 import com.odininputmirror.domain.usecase.SetManualExternalControllerUseCase
 import com.odininputmirror.domain.usecase.SetManualInternalControllerUseCase
+import com.odininputmirror.domain.usecase.SetRumbleEnabledUseCase
+import com.odininputmirror.domain.usecase.SetRumbleStrengthUseCase
 import com.odininputmirror.domain.usecase.SetVirtualMouseEnabledUseCase
 import com.odininputmirror.domain.usecase.StartMirrorUseCase
 import com.odininputmirror.domain.usecase.StopMirrorUseCase
@@ -40,6 +43,15 @@ class InputMirrorGraph private constructor(context: Context, forceDockMode: Bool
 
     val settingsRepository: MirrorSettingsRepository = AndroidMirrorSettingsRepository(appContext)
     val dockStateRepository: DockStateRepository = AndroidDisplayDockStateRepository(appContext, forceDockMode)
+
+    // The display that is really there, whatever [forceDockMode] pretends: the console's own options
+    // change the hardware, so they never act on a pretend dock.
+    val realDockStateRepository: DockStateRepository = AndroidDisplayDockStateRepository(appContext)
+    val consoleOptionsRepository: ConsoleOptionsRepository = ShellConsoleOptionsRepository(
+        shell = shell,
+        readSetting = systemSettingReader(appContext, shell),
+        store = PrefsChargingSeparationStore(appContext),
+    )
     private val files = InputMirrorFiles(appContext)
     val processRepository: MirrorProcessRepository = RootMirrorProcessRepository(
         mirrorSettingsRepository = settingsRepository,
@@ -64,6 +76,21 @@ class InputMirrorGraph private constructor(context: Context, forceDockMode: Bool
         },
         learnedVendorProvider = learnedHandheldStore::firmwareVendor,
         onLearnedVendorChanged = learnedHandheldStore::setFirmwareVendor,
+        sdlScan = SdlScanner(
+            shell = shell,
+            // The bundled daemon. Installed here when no mirror runs; while one does, a stale copy is
+            // left alone (it tells the supervisor the mirror is outdated) and nothing is scanned.
+            binary = {
+                when {
+                    files.isInstalledBinaryCurrent() -> files.installedBinary
+                    processRepository.isRunning() -> null
+                    else -> runCatching { files.ensureBinaryInstalled() }.getOrNull()
+                }
+            },
+            cacheFile = files.sdlScanCacheFile,
+            heartbeatFile = files.heartbeatFile,
+        )::scan,
+        openPadProvider = { processRepository.readHeartbeat()?.openPad },
     )
 
     // Profiles from the user, the bundled SDL_GameControllerDB (see third-party/gamecontrollerdb) or
@@ -117,6 +144,8 @@ class InputMirrorGraph private constructor(context: Context, forceDockMode: Bool
     val setHomeAsBackEnabled = SetHomeAsBackEnabledUseCase(settingsRepository)
     val setComboHoldKillAppEnabled = SetComboHoldKillAppEnabledUseCase(settingsRepository)
     val setVirtualMouseEnabled = SetVirtualMouseEnabledUseCase(settingsRepository)
+    val setRumbleEnabled = SetRumbleEnabledUseCase(settingsRepository)
+    val setRumbleStrength = SetRumbleStrengthUseCase(settingsRepository)
     val setAutoMirrorEnabled = SetAutoMirrorEnabledUseCase(settingsRepository)
     val setManualInternalController = SetManualInternalControllerUseCase(settingsRepository)
     val setManualExternalController = SetManualExternalControllerUseCase(settingsRepository)

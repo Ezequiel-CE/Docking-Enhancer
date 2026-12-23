@@ -12,9 +12,11 @@ import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.widget.Toast
 import com.odininputmirror.data.AppLog
 import com.odininputmirror.data.InputMirrorGraph
+import com.odininputmirror.domain.model.ConsoleOptions
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.ControllerMapping
 import com.odininputmirror.domain.model.MirrorSettings
@@ -39,6 +41,9 @@ class InputMirrorSupervisorService : Service() {
     private var loggedDock: Boolean? = null
     private var loggedDevices: String? = null
     private var loggedDecision: String? = null
+
+    // The console's own dock options as last read; only read while the screen shows them. Worker only.
+    private var consoleOptions = ConsoleOptions()
 
     // Polling alone meant a dock or a freshly connected pad waited out the current sleep — up to 8s
     // for the dock and 6s more for the pad — before the supervisor even looked. These listeners wake
@@ -205,6 +210,14 @@ class InputMirrorSupervisorService : Service() {
                 }
                 val mirrorRunning = graph.processRepository.isRunning()
                 startGate.observe(now, mirrorRunning)
+                // Apart from the mirror's own work: a console option that fails must not cost the mirror.
+                val reallyDocked = graph.realDockStateRepository.isDockActive()
+                runCatching {
+                    graph.consoleOptionsRepository.followDock(reallyDocked)
+                    if (MirrorStateStore.uiVisible) {
+                        consoleOptions = graph.consoleOptionsRepository.options(reallyDocked)
+                    }
+                }.onFailure { AppLog.w(TAG, "Could not update the console options", it) }
                 // While nothing is running, heal any node a crashed daemon left hidden so a stuck,
                 // invisible external controller can recover on its own (no-op unless there's a
                 // hidden-state record to restore).
@@ -213,6 +226,13 @@ class InputMirrorSupervisorService : Service() {
                 }
                 publishSnapshot(settings, dockActive, allDevices, mirrorRunning)
                 logChanges(dockActive, allDevices, dockActive || MirrorStateStore.uiVisible)
+                if (dockActive) {
+                    val pads = allDevices.filterNot { it.isInternal }.map { it.stableId ?: it.path }.sorted()
+                    if (pads != launchedForPads) {
+                        launchedForPads = pads
+                        startGate.onPadsChanged()
+                    }
+                }
 
                 if (!settings.autoMirrorEnabled) {
                     logDecision("AutoMirrorDisabled")
@@ -347,19 +367,20 @@ class InputMirrorSupervisorService : Service() {
                         }
                         startGate.onLaunch(now, delivered)
                         announcer.onLaunch(delivered)
-                        sleepMs = if (delivered) POST_LAUNCH_CHECK_MS else SUPERVISOR_INTERVAL_MS
+                        sleepMs = if (delivered) (POST_LAUNCH_CHECK_MS - awaitDaemonAnswer()).coerceAtLeast(100L) else SUPERVISOR_INTERVAL_MS
                     }
                     is AutoMirrorDecision.Restart -> {
                         val request = decision.request.copy(mapping = mappingFor(devices, decision.request.source))
                         updateSupervisorState(SupervisorState.Restarting)
+                        AppLog.i(TAG, "Restart because: ${restartReason(settings, request)}")
                         runCatching { graph.stopMirror() }
                         val delivered = startMirror(request)
                         if (delivered) {
                             updateSupervisorState(SupervisorState.Active)
                         }
-                        startGate.onLaunch(now, delivered)
+                        startGate.onLaunch(now, delivered, replacedRunning = true)
                         announcer.onLaunch(delivered)
-                        sleepMs = if (delivered) POST_LAUNCH_CHECK_MS else SUPERVISOR_INTERVAL_MS
+                        sleepMs = if (delivered) (POST_LAUNCH_CHECK_MS - awaitDaemonAnswer()).coerceAtLeast(100L) else SUPERVISOR_INTERVAL_MS
                     }
                 }
                 var runningNow = mirrorRunning
@@ -375,7 +396,7 @@ class InputMirrorSupervisorService : Service() {
                         runningNow,
                     )
                 }
-                announce(announcer.next(runningNow))
+                announce(announcer.next(runningNow, graph.processRepository.answeredSinceLaunch()))
             } catch (interrupted: InterruptedException) {
                 // onDestroy interrupted us mid-tick (e.g. during shell IO); exit without publishing
                 // a stale Error notification for a service that is already gone.
@@ -402,6 +423,10 @@ class InputMirrorSupervisorService : Service() {
      * app kept, what it called internal and which node it would mirror. Skipped when this tick did not
      * enumerate (undocked, screen hidden), where an empty list means "did not look", not "none".
      */
+    // The external pads as of the last tick, by identity: a pad's node vanishing when the mirror
+    // hides it is no change.
+    private var launchedForPads: List<String>? = null
+
     private fun logChanges(dockActive: Boolean, devices: List<ControllerDevice>, enumerated: Boolean) {
         if (dockActive != loggedDock) {
             loggedDock = dockActive
@@ -467,6 +492,15 @@ class InputMirrorSupervisorService : Service() {
                 manualExternalId = settings.manualExternalId,
                 favoriteExternalId = settings.favoriteExternalId,
                 favoriteExternalName = settings.favoriteExternalName,
+                rumble = settings.rumble,
+                rumbleStrength = settings.rumbleStrength,
+                comboTriggers = settings.comboTriggers,
+                console = consoleOptions,
+                rumbleState = if (mirrorRunning) {
+                    runCatching { graph.processRepository.readHeartbeat()?.rumble }.getOrNull()
+                } else {
+                    null
+                },
             ),
         )
     }
@@ -483,6 +517,23 @@ class InputMirrorSupervisorService : Service() {
         val key = devices.firstOrNull { it.path == sourcePath }?.mappingKey
             ?: return ControllerMapping()
         return graph.bindingsFor(key, sourcePath)
+    }
+
+    /**
+     * Wait, briefly, for the daemon just launched to write its first heartbeat, which it does moments
+     * before buzzing the controller. The "on" notice is decided right after this, so it lands with
+     * the buzz instead of a tick later. Returns how long it waited; never more than the post-launch
+     * check would have slept anyway.
+     */
+    private fun awaitDaemonAnswer(): Long {
+        val started = SystemClock.elapsedRealtime()
+        while (SystemClock.elapsedRealtime() - started < POST_LAUNCH_CHECK_MS) {
+            if (graph.processRepository.answeredSinceLaunch()) {
+                break
+            }
+            Thread.sleep(DAEMON_ANSWER_POLL_MS)
+        }
+        return (SystemClock.elapsedRealtime() - started).coerceAtMost(POST_LAUNCH_CHECK_MS)
     }
 
     private fun startMirror(request: MirrorStartRequest): Boolean {
@@ -603,6 +654,7 @@ class InputMirrorSupervisorService : Service() {
         // tell a daemon that died on arrival from one still coming up, and so the earliest a quick
         // retry can fire.
         private const val POST_LAUNCH_CHECK_MS = 1800L
+        private const val DAEMON_ANSWER_POLL_MS = 50L
         // Quiet period after the last controller event before the supervisor decides.
         private const val DEVICE_SETTLE_MS = 250L
         // Quiet period after the last display event: long enough to ride out an HDMI blink, short

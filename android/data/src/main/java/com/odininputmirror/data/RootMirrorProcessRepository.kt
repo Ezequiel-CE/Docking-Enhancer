@@ -5,9 +5,12 @@ import android.system.OsConstants
 import com.odininputmirror.domain.model.CaptureKind
 import com.odininputmirror.domain.model.CaptureRead
 import com.odininputmirror.domain.model.CaptureResult
+import com.odininputmirror.domain.model.ComboTriggers
 import com.odininputmirror.domain.model.ControllerMapping
+import com.odininputmirror.domain.model.DaemonHeartbeat
 import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
+import com.odininputmirror.domain.model.RumbleState
 import com.odininputmirror.domain.repository.MirrorProcessRepository
 import com.odininputmirror.domain.repository.MirrorSettingsRepository
 import java.io.File
@@ -30,6 +33,7 @@ internal class RootMirrorProcessRepository(
         runCatching { files.isInstalledBinaryCurrent() }.getOrDefault(true)
 
     override fun start(request: MirrorStartRequest) {
+        launchedAt = nowMillis()
         val binary = files.ensureBinaryInstalled()
 
         // Hand the daemon its config up front so a fresh start and a hot reload read the same
@@ -45,6 +49,9 @@ internal class RootMirrorProcessRepository(
                 homeAsBack = request.homeAsBack,
                 comboHoldKillApp = request.comboHoldKillApp,
                 virtualMouse = request.virtualMouse,
+                rumble = request.rumble,
+                rumbleStrength = request.rumbleStrength,
+                triggers = request.comboTriggers,
                 mapping = request.mapping,
             ),
         )
@@ -58,7 +65,9 @@ internal class RootMirrorProcessRepository(
         val virtualMouseArg = if (request.virtualMouse) " --virtual-mouse" else ""
         val nintendoLayoutArg = if (request.nintendoLayout) " --nintendo-layout" else ""
         val hideNodeArgs = request.hideNodes.joinToString("") { " --hide-node ${it.shellQuote()}" }
-        val hiddenStateArg = " --hidden-state-file ${files.hiddenStateFile.absolutePath.shellQuote()}"
+        val hiddenStateArg = " --hidden-state-file ${files.hiddenStateFile.absolutePath.shellQuote()}" +
+            " --rumble-state-file ${files.rumbleStateFile.absolutePath.shellQuote()}" +
+            " --usb-state-file ${files.usbStateFile.absolutePath.shellQuote()}"
         val pidFileArg = " --pid-file ${files.pidFile.absolutePath.shellQuote()}"
         val heartbeatFileArg = " --heartbeat-file ${files.heartbeatFile.absolutePath.shellQuote()}"
         // Foreground invocation only; launchDaemon backgrounds it appropriately per backend. The
@@ -93,7 +102,9 @@ internal class RootMirrorProcessRepository(
             // The daemon's own argv, where $1 is the binary and $2/$3 are the source and target it
             // opened. Compared exactly rather than by pattern: a substring match would call a daemon
             // on /dev/input/event1 a match for a request for event10.
-            append("set -- \$(tr '\\0' ' ' < /proc/\$p/cmdline 2>/dev/null); ")
+            // Through cat: toybox tr, fed a /proc file whose process exits after the open, spins
+            // forever, and holds every root command behind it.
+            append("set -- \$(cat /proc/\$p/cmdline 2>/dev/null | tr '\\0' ' '); ")
             append("[ \"\$2\" = ${request.source.shellQuote()} ] && ")
             append("[ \"\$3\" = ${request.target.shellQuote()} ] && exit 0; ")
             append("kill -TERM \$p 2>/dev/null; ")
@@ -114,12 +125,18 @@ internal class RootMirrorProcessRepository(
     }
 
     // Restore any node a crashed/killed daemon left hidden (its /dev node unlinked but never
-    // restored), so the external controller reappears and the supervisor can start a fresh mirror.
-    // Cheap no-op when there's nothing to heal — only reaches PServer when the state file is present
-    // and non-empty. Runs the daemon in its [--heal] mode, which restores and clears the file.
+    // restored), so the external controller reappears and the supervisor can start a fresh mirror,
+    // and the vibration setting it switched, so the handheld vibrates again. Cheap no-op when there's
+    // nothing to heal — only reaches PServer when a state file is present and non-empty. Runs the
+    // daemon in its [--heal] mode, which restores and clears the files.
     override fun healOrphanedHideNodes() {
         val stateFile = files.hiddenStateFile
-        if (!stateFile.exists() || stateFile.length() == 0L) {
+        val rumbleFile = files.rumbleStateFile
+        val hiddenOwed = stateFile.exists() && stateFile.length() > 0L
+        val rumbleOwed = rumbleFile.exists()
+        val usbFile = files.usbStateFile
+        val usbOwed = usbFile.exists()
+        if (!hiddenOwed && !rumbleOwed && !usbOwed) {
             return
         }
         val binary = files.ensureBinaryInstalled()
@@ -129,7 +146,9 @@ internal class RootMirrorProcessRepository(
         // daemon restores its own nodes on exit, so a live one is never the orphan we are after.
         shell.exec(
             "pidof input_mirror >/dev/null 2>&1 && exit 0; " +
-                "${binary.absolutePath.shellQuote()} --heal --hidden-state-file ${stateFile.absolutePath.shellQuote()}"
+                "${binary.absolutePath.shellQuote()} --heal --hidden-state-file ${stateFile.absolutePath.shellQuote()}" +
+                " --rumble-state-file ${rumbleFile.absolutePath.shellQuote()}" +
+                " --usb-state-file ${usbFile.absolutePath.shellQuote()}"
         )
     }
 
@@ -181,6 +200,9 @@ internal class RootMirrorProcessRepository(
                 homeAsBack = settings.homeAsBack,
                 comboHoldKillApp = settings.comboHoldKillApp,
                 virtualMouse = settings.virtualMouse,
+                rumble = settings.rumble,
+                rumbleStrength = settings.rumbleStrength,
+                triggers = settings.comboTriggers,
                 mapping = mapping,
             ),
         )
@@ -191,6 +213,7 @@ internal class RootMirrorProcessRepository(
         val command = when (kind) {
             CaptureKind.BUTTON -> CAPTURE_BUTTON_COMMAND
             CaptureKind.STICK -> CAPTURE_STICK_COMMAND
+            CaptureKind.CHORD -> CAPTURE_CHORD_COMMAND
         }
         return sendCommand(files.ensureControlFifo(), command)
     }
@@ -200,6 +223,8 @@ internal class RootMirrorProcessRepository(
     override fun beginMonitor(): Boolean = sendCommand(files.ensureControlFifo(), MONITOR_ON_COMMAND)
 
     override fun endMonitor(): Boolean = sendCommand(files.ensureControlFifo(), MONITOR_OFF_COMMAND)
+
+    override fun testRumble(): Boolean = sendCommand(files.ensureControlFifo(), RUMBLE_TEST_COMMAND)
 
     override fun clearCaptures() {
         files.captureFile.delete()
@@ -243,18 +268,21 @@ internal class RootMirrorProcessRepository(
         return CaptureRead(results = results, offset = start + lastNewline + 1)
     }
 
-    override fun appliedConfigGeneration(): Long? {
+    override fun appliedConfigGeneration(): Long? = readHeartbeat()?.generation
+
+    // When the latest start() began. The launch script deletes the old heartbeat and the new daemon
+    // writes its own, so one modified since then is this daemon's.
+    @Volatile
+    private var launchedAt = 0L
+
+    override fun answeredSinceLaunch(): Boolean =
+        isHeartbeatFresh() && files.heartbeatFile.lastModified() >= launchedAt
+
+    override fun readHeartbeat(): DaemonHeartbeat? {
         if (!isHeartbeatFresh()) {
             return null
         }
-        return runCatching {
-            files.heartbeatFile.useLines { lines ->
-                lines.firstOrNull { it.startsWith(GENERATION_PREFIX) }
-                    ?.removePrefix(GENERATION_PREFIX)
-                    ?.trim()
-                    ?.toLongOrNull()
-            }
-        }.getOrNull()
+        return runCatching { files.heartbeatFile.useLines { parseHeartbeat(it.toList()) } }.getOrNull()
     }
 
     private fun isHeartbeatFresh(): Boolean {
@@ -300,13 +328,42 @@ internal fun parseCaptureLine(line: String): CaptureResult? {
             }
         }
 
+        parts.size in 2..3 && parts[0] == "chord" -> {
+            val codes = parts.drop(1).map { it.toIntOrNull() }
+            if (codes.any { it == null }) null else CaptureResult.Chord(codes.filterNotNull())
+        }
+
+        parts == listOf("chord_axis") -> CaptureResult.ChordAxis
+
         parts.size == 4 && parts[0] == "out" -> {
             val values = parts.drop(1).map { it.toIntOrNull() }
             if (values.any { it == null }) null else CaptureResult.Forwarded(values[0]!!, values[1]!!, values[2]!!)
         }
 
+        parts.size == 5 && parts[0] == "range" -> {
+            val values = parts.drop(1).mapNotNull { it.toIntOrNull() }
+            if (values.size != 4) null else CaptureResult.AxisRange(values[0], values[1], values[2], values[3])
+        }
+
         else -> null
     }
+}
+
+// The heartbeat past its first line: "key value" pairs. Unknown keys and values are skipped, so an
+// older app reading a newer daemon just sees less.
+internal fun parseHeartbeat(lines: List<String>): DaemonHeartbeat {
+    fun valueOf(prefix: String) = lines.firstOrNull { it.startsWith(prefix) }?.removePrefix(prefix)?.trim()
+    return DaemonHeartbeat(
+        generation = valueOf(GENERATION_PREFIX)?.toLongOrNull(),
+        rumble = when (valueOf(RUMBLE_PREFIX)) {
+            "ok" -> RumbleState.OK
+            "no_ff" -> RumbleState.NO_FF
+            "off" -> RumbleState.OFF
+            else -> null
+        },
+        inputDriver = valueOf(INPUT_PREFIX)?.takeIf { it.isNotEmpty() },
+        openPad = lines.firstNotNullOfOrNull { parseSdlPadLine(it) },
+    )
 }
 
 // An empty binding table is written out rather than omitted: the daemon rebuilds its table from
@@ -320,6 +377,9 @@ private fun configJson(
     homeAsBack: Boolean,
     comboHoldKillApp: Boolean,
     virtualMouse: Boolean,
+    rumble: Boolean,
+    rumbleStrength: Int,
+    triggers: ComboTriggers,
     mapping: ControllerMapping,
 ): String = """
     {
@@ -327,6 +387,13 @@ private fun configJson(
       "home_as_back": $homeAsBack,
       "combo_hold_kill_app": $comboHoldKillApp,
       "virtual_mouse": $virtualMouse,
+      "rumble": $rumble,
+      "rumble_strength": $rumbleStrength,
+      "triggers": {
+        "kill_app": ${triggers.killApp.codes},
+        "mouse": ${triggers.mouse.codes},
+        "back": ${triggers.back.codes}
+      },
       "mapping": {
         "bindings": [${mapping.configBindingRows()}]
       }

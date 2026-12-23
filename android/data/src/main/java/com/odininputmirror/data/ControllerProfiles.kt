@@ -11,6 +11,8 @@ import com.odininputmirror.domain.profile.ControllerIdentity
 import com.odininputmirror.domain.profile.Layout
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.domain.profile.Remaps
+import com.odininputmirror.domain.profile.SDL_LAYOUT
+import com.odininputmirror.domain.profile.SDL_SOURCES
 import com.odininputmirror.domain.profile.ResolvedProfile
 import com.odininputmirror.domain.profile.SdlMapping
 import com.odininputmirror.domain.profile.compileBindings
@@ -50,6 +52,7 @@ internal class ControllerProfiles(
     fun lastProfile(key: MappingKey): ResolvedProfile? = lastResolved[key]
 
     fun bindingsFor(key: MappingKey, sourcePath: String): ControllerMapping {
+        if (sourcePath.startsWith("sdl:")) return sdlBindings(key)
         // Without either layout nothing can be resolved honestly: forward everything untouched, and
         // leave migration for a push that can see both.
         val target = devices.targetTraits() ?: return ControllerMapping()
@@ -75,6 +78,27 @@ internal class ControllerProfiles(
         val unnamed = identitySources(slots).filter { (role, ref) -> role !in named && ref !in claimed }
         val sources: Map<GamepadRole, ControlRef> = unnamed + named
         return compileBindings(sources, slots, profiles.remaps(key))
+    }
+
+    // An SDL pad needs no database: the daemon already lands every role on its standard code
+    // (SDL_LAYOUT). A profile the user made against that layout replaces it; remaps go on top.
+    private fun sdlBindings(key: MappingKey): ControllerMapping {
+        val target = devices.targetTraits() ?: return ControllerMapping()
+        val slots = mappingSlots(target)
+        val user = profiles.users(key).firstOrNull { it.fingerprint == SDL_LAYOUT }
+        val resolved = if (user != null) {
+            ResolvedProfile(ProfileSource.User, user.mapping, SDL_LAYOUT)
+        } else {
+            ResolvedProfile(ProfileSource.Sdl, null, SDL_LAYOUT)
+        }
+        lastResolved[key] = resolved
+        val remaps = profiles.remaps(key)
+        // Untouched, the daemon's own translation (and its axis layout bridge) does the whole job.
+        if (user == null && remaps.isEmpty) return ControllerMapping()
+        val named = user?.mapping?.resolve(SDL_LAYOUT) ?: emptyMap()
+        val claimed = named.values.toSet()
+        val sources = SDL_SOURCES.filter { (role, ref) -> role !in named && ref !in claimed } + named
+        return compileBindings(sources, slots, remaps)
     }
 
     // What the old seeder would have written for this pad: the database entry over the REAL pad.

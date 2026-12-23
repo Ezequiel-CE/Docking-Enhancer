@@ -36,7 +36,9 @@ if (-not (Test-Path $Binary)) {
 
 if (Test-Path $Binary) {
     $builtAt = (Get-Item $Binary).LastWriteTimeUtc
-    $stale = Get-ChildItem -Path $NativeDir -Include *.c, *.h -Recurse |
+    # The SDL layer is linked in, so its pinned versions and patches are sources too.
+    $stale = @(Get-ChildItem -Path $NativeDir -Include *.c, *.h -Recurse) +
+        @(Get-ChildItem -Path (Join-Path $Root "third-party/sdl") -Recurse -File) |
         Where-Object { $_.LastWriteTimeUtc -gt $builtAt }
     if ($stale) {
         $names = ($stale | ForEach-Object { $_.Name }) -join ", "

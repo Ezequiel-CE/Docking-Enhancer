@@ -1,5 +1,6 @@
 package com.odininputmirror.data
 
+import com.odininputmirror.domain.model.isFavorite
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.MappingKey
 import org.junit.Assert.assertEquals
@@ -1118,6 +1119,360 @@ class AndroidInputDeviceRepositoryTest {
     }
 
 
+    // -- USB XInput pads read over usbfs -------------------------------------
+
+    private val odinPad = ControllerDevice(
+        name = "Odin Controller",
+        path = "/dev/input/event2",
+        guid = "odin",
+        controllerNumber = 1,
+        isInternal = true,
+        isKnownInternal = true,
+    )
+
+    private fun usbEntry(driver: String = "") = AndroidInputDeviceRepository.UsbXInputEntry(
+        interfaceName = "1-1.2:1.0",
+        bus = 1,
+        dev = 7,
+        vendorId = 0x045e,
+        productId = 0x028e,
+        iface = 0,
+        driver = driver,
+        product = "Controller",
+    )
+
+    @Test
+    fun parseUsbXInputScanReadsEachInterface() {
+        val output = "1-1.2:1.0|1|7|045e|028e|00|xpad|Controller\n" +
+            "1-1:1.0|1|3|2dc8|310a|00||\n" +
+            "garbage line\n"
+
+        val entries = repository.parseUsbXInputScan(output)
+
+        assertEquals(listOf(usbEntry(driver = "xpad")), entries.take(1))
+        assertEquals(2, entries.size)
+        assertEquals(0x2dc8, entries[1].vendorId)
+        assertEquals("", entries[1].driver)
+        assertEquals("1-1", entries[1].port)
+    }
+
+    // PServer ran the plain /proc read fine but returned nothing for it once the USB scan was
+    // chained onto the same command: every controller, the built-in pad included, vanished. The scan
+    // must never be able to take the /proc read down with it.
+    @Test
+    fun aFailingUsbScanKeepsTheControllers() {
+        val proc = """
+            I: Bus=0003 Vendor=2020 Product=0112 Version=0000
+            N: Name="Xbox Wireless Controller"
+            H: Handlers=event12
+        """.trimIndent()
+        val shell = object : MirrorShell {
+            override val isAvailable = true
+            override fun exec(command: String) = true
+            override fun read(command: String) = if (command == "cat /proc/bus/input/devices") proc else ""
+            override fun launchDaemon(command: String) = true
+        }
+
+        val (entries, usb) = AndroidInputDeviceRepository(shell = shell, pathExists = { true }).readDeviceTables()
+
+        assertEquals(listOf("/dev/input/event12"), entries.map { it.path })
+        assertTrue(usb.isEmpty())
+    }
+
+    @Test
+    fun usbXInputPadIsListed() {
+        val listed = repository.withUsbXInputPads(listOf(odinPad), listOf(usbEntry()), emptyList())
+
+        assertEquals(2, listed.size)
+        val pad = listed[1]
+        assertEquals("usb:001:007:0", pad.path)
+        assertEquals("Xbox 360 Controller", pad.name)
+        assertFalse(pad.isInternal)
+        assertNull(pad.hideNodePath)
+        assertEquals(MappingKey.of(0x045e, 0x028e), pad.mappingKey)
+        assertEquals("045e:028e/usb/1-1.2", pad.stableId)
+        assertEquals(guidOf(0x045e, 0x028e), pad.guid)
+    }
+
+    @Test
+    fun xpadBoundPadListedOnce() {
+        // xpad drives the pad (no rumble on the Odin's build), and the firmware republishes it: the
+        // framework lists the twin. The usbfs entry, which can rumble, replaces it.
+        val real = procEntry(name = "Microsoft X-Box 360 pad", bus = BUS_USB, vendorId = 0x045e, productId = 0x028e)
+            .copy(sysfs = "/devices/platform/xhci-hcd.0.auto/usb1/1-1/1-1.2/1-1.2:1.0/input/input70")
+        val twin = procEntry(name = "Microsoft X-Box 360 pad", bus = BUS_USB, vendorId = ODIN_VENDOR, productId = 0x0111)
+        val twinDevice = ControllerDevice(
+            name = twin.name,
+            path = twin.path,
+            guid = "twin",
+            controllerNumber = 2,
+        )
+
+        val listed = repository.withUsbXInputPads(
+            listOf(odinPad, twinDevice),
+            listOf(usbEntry(driver = "xpad")),
+            listOf(real, twin),
+        )
+
+        assertEquals(listOf("/dev/input/event2", "usb:001:007:0"), listed.map { it.path })
+    }
+
+    // The 8BitDo dongle exposes a keyboard and a mouse over HID next to its XInput interface; the
+    // framework took the "Keyboard" node for a pad and automatic mode mirrored it. The usbfs entry
+    // stands for the whole dongle.
+    @Test
+    fun aDongleSideInterfaceIsNotListed() {
+        val keyboard = procEntry(name = "8BitDo 8BitDo Ultimate 2C Wireless (WUKONG) Keyboard", bus = BUS_USB, vendorId = 0x2dc8, productId = 0x310a)
+            .copy(sysfs = "/devices/platform/xhci-hcd.0.auto/usb1/1-1/1-1.2/1-1.2.3/1-1.2.3:1.1/0003:2DC8:310A.0042/input/input80")
+        val keyboardDevice = ControllerDevice(name = keyboard.name, path = keyboard.path, guid = "kb", controllerNumber = 2)
+        val dongle = usbEntry().copy(interfaceName = "1-1.2.3:1.0", dev = 31, vendorId = 0x2dc8, productId = 0x310a)
+        // Another pad on the hub's neighbouring port must stay.
+        val neighbour = procEntry(name = "Performance Designed Products Controller", bus = BUS_USB, vendorId = 0x054c, productId = 0x09cc)
+            .copy(sysfs = "/devices/platform/xhci-hcd.0.auto/usb1/1-1/1-1.2/1-1.2.1/1-1.2.1:1.0/0003:054C:09CC.0040/input/input70")
+        val neighbourDevice = ControllerDevice(name = neighbour.name, path = neighbour.path, guid = "pdp", controllerNumber = 3)
+
+        val listed = repository.withUsbXInputPads(
+            listOf(odinPad, keyboardDevice, neighbourDevice),
+            listOf(dongle),
+            listOf(keyboard, neighbour),
+        )
+
+        assertEquals(listOf("/dev/input/event2", neighbour.path, "usb:001:031:0"), listed.map { it.path })
+    }
+
+    // A knock-off 360 dongle calls itself just "Controller"; xpad used to list it as an X-Box 360 pad.
+    @Test
+    fun aGenericUsbNameReadsAsA360Controller() {
+        for (generic in listOf("Controller", "gamepad", "", "  ")) {
+            val pad = repository.withUsbXInputPads(listOf(odinPad), listOf(usbEntry().copy(product = generic)), emptyList())[1]
+            assertEquals("Xbox 360 Controller", pad.name)
+            assertEquals("045e:028e/usb/1-1.2", pad.stableId)  // a saved pick still matches
+        }
+        val named = repository.withUsbXInputPads(
+            listOf(odinPad),
+            listOf(usbEntry().copy(product = "8BitDo Ultimate 2C Wireless (WUKONG)")),
+            emptyList(),
+        )[1]
+        assertEquals("8BitDo Ultimate 2C Wireless (WUKONG)", named.name)
+    }
+
+    @Test
+    fun usbPadListingSurvivesTheDetach() {
+        // Before: xpad bound, its evdev node and twin listed. After the daemon claims the interface:
+        // no driver, no evdev. The pad must read as the same controller both times.
+        val before = repository.withUsbXInputPads(listOf(odinPad), listOf(usbEntry(driver = "xpad")), emptyList())
+        val after = repository.withUsbXInputPads(listOf(odinPad), listOf(usbEntry()), emptyList())
+
+        assertEquals(before, after)
+    }
+
+    // -- SDL pads (input_mirror --scan) ---------------------------------------
+
+    private val hub = "/devices/platform/soc/a600000.ssusb/a600000.dwc3/xhci-hcd.2.auto/usb1/1-1/1-1.2"
+
+    private fun sdlLine(
+        source: String,
+        vidPid: String,
+        guid: String,
+        serial: String,
+        driver: String,
+        syspath: String,
+        name: String,
+    ) = listOf("pad", source, vidPid, guid, serial, driver, "1", syspath, name).joinToString("\t")
+
+    private val gameSirLine = sdlLine(
+        "sdl:/dev/hidraw2#0", "054c:09cc", "03008fe54c050000cc09000079016800", "8c-41-f2-0c-05-f0", "ps4",
+        "/sys$hub/1-1.2.4/1-1.2.4:1.0/0003:054C:09CC.0004", "PS4 Controller",
+    )
+
+    @Test
+    fun sdlPadReplacesItsKernelEntry() {
+        // The firmware republished the GameSir: the framework lists its twin, which is what we hide.
+        val real = procEntry("Wireless Controller", BUS_USB, 0x054c, 0x09cc)
+            .copy(sysfs = "$hub/1-1.2.4/1-1.2.4:1.0/0003:054C:09CC.0004/input/input98")
+        val twin = procEntry("Wireless Controller", BUS_USB, ODIN_VENDOR, 0x0111)
+        val twinDevice = ControllerDevice(
+            name = twin.name, path = twin.path, guid = "twin", controllerNumber = 2,
+            hideNodePath = twin.path, stableId = "old",
+        )
+
+        val listed = repository.withSdlPads(
+            listOf(odinPad, twinDevice),
+            repository.sdlPadsFrom(gameSirLine + "\n", null, listOf(real, twin)),
+            listOf(real, twin),
+        )
+
+        assertEquals(listOf("/dev/input/event2", "sdl:/dev/hidraw2#0"), listed.map { it.path })
+        val pad = listed[1]
+        assertEquals("PS4 Controller", pad.name)
+        assertEquals("03008fe54c050000cc09000079016800", pad.guid)
+        // The key leaves out the firmware version (0x0179 here): a pad's update must not lose its mapping.
+        assertEquals(MappingKey("sdl:03008fe54c050000cc09000000006800"), pad.mappingKey)
+        assertEquals("054c:09cc/sn/8c-41-f2-0c-05-f0", pad.stableId)
+        assertEquals(twin.path, pad.hideNodePath)
+        assertFalse(pad.isInternal)
+    }
+
+    // A DualShock the firmware did not republish: the framework lists its touchpad, motion sensors or
+    // pad, one at a time as it notices them. The daemon hides the pad's own nodes itself; naming one
+    // here changed the hide set on every read and restarted the mirror each time. Only a firmware
+    // twin, which the daemon cannot know, is the app's to name.
+    @Test
+    fun anSdlPadLeavesItsOwnNodesToTheDaemon() {
+        val base = "$hub/1-1.2.4/1-1.2.4:1.0/0003:054C:09CC.0004/input"
+        val touchpad = procEntry("Wireless Controller Touchpad", BUS_USB, 0x054c, 0x09cc)
+            .copy(sysfs = "$base/input284", keyBits = setOf(0x110, 0x14a))
+        val pad = procEntry("Wireless Controller", BUS_USB, 0x054c, 0x09cc)
+            .copy(sysfs = "$base/input283", keyBits = (0x130..0x13d).toSet())
+        val touchDevice = ControllerDevice(name = touchpad.name, path = touchpad.path, guid = "t", controllerNumber = 2, hideNodePath = touchpad.path)
+        val padDevice = ControllerDevice(name = pad.name, path = pad.path, guid = "p", controllerNumber = 3, hideNodePath = pad.path)
+
+        for (order in listOf(listOf(touchDevice, padDevice), listOf(padDevice, touchDevice))) {
+            val listed = repository.withSdlPads(
+                listOf(odinPad) + order,
+                repository.sdlPadsFrom(gameSirLine, null, listOf(touchpad, pad)),
+                listOf(touchpad, pad),
+            )
+            assertEquals(listOf("/dev/input/event2", "sdl:/dev/hidraw2#0"), listed.map { it.path })
+            assertNull(listed[1].hideNodePath)
+        }
+    }
+
+    @Test
+    fun sdlPadsKeepOneOrderWhicheverTheMirrorHolds() {
+        // The scan skips the pad the mirror holds, and its line is carried over at the end. With no
+        // favourite the mirror takes the first pad, so an order that followed the held pad sent the
+        // mirror back and forth between two pads forever, buzzing each one on every start.
+        val gameSir = sdlLine(
+            "sdl:/dev/hidraw1#0", "057e:2009", "0300d71f7e0500000920000079016803", "", "switchpro",
+            "/sys$hub/1-1.2.2/1-1.2.2:1.0/0003:057E:2009.001A", "GameSir (Switch)",
+        )
+        val eightBitDo = sdlLine(
+            "sdl:1-1.2.1:1.0#0", "2dc8:310a", "03006594c82d00000a31000014016800", "E4AA8FA3BA", "xboxone",
+            "/sys$hub/1-1.2.1", "8BitDo Ultimate 2C Wireless (Xbox)",
+        )
+
+        val holdingGameSir = repository.sdlPadsFrom(eightBitDo + "\n" + gameSir, null, emptyList())
+        val holding8BitDo = repository.sdlPadsFrom(gameSir + "\n" + eightBitDo, null, emptyList())
+
+        assertEquals(holdingGameSir.map { it.source }, holding8BitDo.map { it.source })
+    }
+
+    @Test
+    fun hidPadWithoutASerialIsKnownByItsUsbPort() {
+        // A Switch-mode pad reports no USB serial. Its hidraw number changes with every replug, so
+        // the id is the USB port the hidraw node sits under, as the kernel list saved it ("usb/").
+        val line = sdlLine(
+            "sdl:/dev/hidraw1#0", "057e:2009", "0300d71f7e0500000920000079016803", "", "switchpro",
+            "/sys$hub/1-1.2.2/1-1.2.2:1.0/0003:057E:2009.001A", "GameSir (Switch)",
+        )
+
+        val pad = repository.withSdlPads(listOf(odinPad), repository.sdlPadsFrom(line, null, emptyList()), emptyList())[1]
+
+        assertEquals("057e:2009/port/1-1.2.2:1.0", pad.stableId)
+        assertTrue(pad.isFavorite("057e:2009/usb/1-1.2.2"))
+    }
+
+    @Test
+    fun gamecubeAdapterListsOnePadPerPort() {
+        val adapter = "/sys$hub/1-1.2.1"
+        val scan = (0..2).joinToString("\n") { n ->
+            sdlLine("sdl:1-1.2.1:1.0#$n", "057e:0337", "gc$n", "", "gamecube", adapter, "Nintendo GameCube Controller")
+        }
+
+        val listed = repository.withSdlPads(listOf(odinPad), repository.sdlPadsFrom(scan, null, emptyList()), emptyList())
+
+        assertEquals(
+            listOf("057e:0337/port/1-1.2.1:1.0", "057e:0337/port/1-1.2.1:1.0#1", "057e:0337/port/1-1.2.1:1.0#2"),
+            listed.drop(1).map { it.stableId },
+        )
+        assertEquals(3, listed.drop(1).map { it.path }.toSet().size)
+    }
+
+    @Test
+    fun aPadSdlCannotDriveStaysOnTheKernelList() {
+        val other = procEntry("Some Arcade Stick", BUS_USB, 0x0f0d, 0x00c1)
+            .copy(sysfs = "$hub/1-1.2.5/1-1.2.5:1.0/0003:0F0D:00C1.0009/input/input120")
+        val otherDevice = ControllerDevice(name = other.name, path = other.path, guid = "stick", controllerNumber = 3)
+
+        val listed = repository.withSdlPads(
+            listOf(odinPad, otherDevice),
+            repository.sdlPadsFrom(gameSirLine, null, listOf(other)),
+            listOf(other),
+        )
+
+        assertEquals(listOf("/dev/input/event2", other.path, "sdl:/dev/hidraw2#0"), listed.map { it.path })
+    }
+
+    @Test
+    fun aFailedScanKeepsTheKernelList() {
+        val devices = listOf(odinPad, ControllerDevice(name = "Pad", path = "/dev/input/event5", guid = "p", controllerNumber = 2))
+        for (output in listOf("", "input_mirror: unknown option --scan\n", "pad\tsdl:x#0\tshort")) {
+            val pads = repository.sdlPadsFrom(output, null, emptyList())
+            assertTrue(pads.isEmpty())
+            assertEquals(devices, repository.withSdlPads(devices, pads, emptyList()))
+        }
+    }
+
+    @Test
+    fun theRunningPadIsListedFromTheHeartbeat() {
+        // The scan skips the pad the mirror holds; the heartbeat reports it in the same format.
+        val held = parseSdlPadLine(gameSirLine)!!
+        val eightBitDo = sdlLine(
+            "sdl:1-1.2.3:1.0#0", "2dc8:310a", "8bd", "E4AA8FA3BA", "xboxone", "/sys$hub/1-1.2.3", "8BitDo Ultimate 2C",
+        )
+
+        val pads = repository.sdlPadsFrom(eightBitDo, held, emptyList())
+        assertEquals(listOf("sdl:1-1.2.3:1.0#0", "sdl:/dev/hidraw2#0"), pads.map { it.source })
+        // Listed by both (a scan from before the start): once.
+        assertEquals(1, repository.sdlPadsFrom(gameSirLine, held, emptyList()).size)
+    }
+
+    @Test
+    fun internalPadAndTwinsNeverComeFromTheScan() {
+        val internal = procEntry("Xbox Wireless Controller", BUS_USB, ODIN_VENDOR, 0x0112)
+        val scan = listOf(
+            sdlLine("sdl:/dev/hidraw0#0", "2020:0112", "odin", "", "xbox360", "/sys/devices/virtual/x", "Odin"),
+            sdlLine("sdl:/dev/input/event7#0", "2020:0111", "twin", "", "standard", "", "Twin"),
+            gameSirLine,
+        ).joinToString("\n")
+
+        val listed = repository.withSdlPads(listOf(odinPad), repository.sdlPadsFrom(scan, null, listOf(internal)), listOf(internal))
+
+        assertEquals(listOf("/dev/input/event2", "sdl:/dev/hidraw2#0"), listed.map { it.path })
+        assertTrue(listed[0].isKnownInternal)
+    }
+
+    @Test
+    fun anSdlPadReplacesTheUsbEntryOfItsPort() {
+        val dongle = usbEntry().copy(interfaceName = "1-1.2.3:1.0", dev = 10, vendorId = 0x2dc8, productId = 0x310a)
+        val withUsb = repository.withUsbXInputPads(listOf(odinPad), listOf(dongle), emptyList())
+        val eightBitDo = sdlLine(
+            "sdl:1-1.2.3:1.0#0", "2dc8:310a", "8bd", "E4AA8FA3BA", "xboxone", "/sys$hub/1-1.2.3", "8BitDo Ultimate 2C",
+        )
+
+        val listed = repository.withSdlPads(withUsb, repository.sdlPadsFrom(eightBitDo, null, emptyList()), emptyList())
+
+        assertEquals(listOf("/dev/input/event2", "sdl:1-1.2.3:1.0#0"), listed.map { it.path })
+        assertEquals("2dc8:310a/sn/E4AA8FA3BA", listed[1].stableId)
+    }
+
+    // Android lists the firmware's twin a few seconds after /proc has it. Read from /proc, the node to
+    // hide is known on the first tick, so the mirror never starts without it and restarts to add it.
+    @Test
+    fun sdlPadHidesItsTwinBeforeAndroidListsIt() {
+        val real = procEntry("Wireless Controller", BUS_USB, 0x054c, 0x09cc)
+            .copy(sysfs = "$hub/1-1.2.4/1-1.2.4:1.0/0003:054C:09CC.0004/input/input98")
+        val twin = procEntry("Wireless Controller", BUS_USB, ODIN_VENDOR, 0x0111)
+        val listed = repository.withSdlPads(
+            listOf(odinPad),
+            repository.sdlPadsFrom(gameSirLine, null, listOf(real, twin)),
+            listOf(real, twin),
+        )
+        assertEquals(listOf("/dev/input/event2", "sdl:/dev/hidraw2#0"), listed.map { it.path })
+        assertEquals(twin.path, listed[1].hideNodePath)
+    }
+
     private fun procEntry(
         name: String,
         bus: Int,
@@ -1135,4 +1490,12 @@ class AndroidInputDeviceRepositoryTest {
     )
 
     private var entrySequence = 0
+
+    // The mapping wizard captures an SDL pad in the daemon's SDL layout, so that is the layout its
+    // profile is saved against.
+    @Test
+    fun sdlCaptureIsSavedUnderSdl() {
+        assertEquals(com.odininputmirror.domain.profile.SDL_LAYOUT, repository.readNodeLayout("sdl:/dev/hidraw0#0"))
+        assertEquals(com.odininputmirror.domain.profile.SDL_LAYOUT, repository.readNodeLayout("sdl:1-1.2.1:1.0#0"))
+    }
 }

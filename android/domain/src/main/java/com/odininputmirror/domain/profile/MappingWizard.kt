@@ -106,7 +106,7 @@ class MappingWizard(
     fun accept(state: WizardState, result: CaptureResult): WizardOutcome {
         val step = steps.getOrNull(state.index) ?: return WizardOutcome(state, WizardVerdict.IGNORED)
         val source = toSource(step.role, result)
-            ?: return if (result is CaptureResult.Forwarded || result is CaptureResult.Stick) {
+            ?: return if (result is CaptureResult.Forwarded || result is CaptureResult.AxisRange || result is CaptureResult.Stick) {
                 WizardOutcome(state, WizardVerdict.IGNORED)
             } else {
                 WizardOutcome(state.copy(notice = "That control isn't one this controller reports here"), WizardVerdict.REFUSED)
@@ -141,7 +141,7 @@ class MappingWizard(
                 if (role.isStick) SdlSource.Axis(index, inverted = result.sign < 0) else SdlSource.Axis(index, half = result.sign)
             }
         }
-        is CaptureResult.Stick, is CaptureResult.Forwarded -> null
+        is CaptureResult.Stick, is CaptureResult.Forwarded, is CaptureResult.AxisRange, is CaptureResult.Chord, CaptureResult.ChordAxis -> null
     }
 
     // SDL hat masks: 1 up, 2 right, 4 down, 8 left; evdev counts hat Y downward.

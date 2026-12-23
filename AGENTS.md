@@ -24,6 +24,7 @@
 - Check the committed binary matches its sources: `powershell -File scripts/check-input-mirror-sync.ps1`.
 - Compile without packaging (fastest sanity check): `./gradlew :app:compileDebugKotlin`
 - Build native mirror binary: `powershell -ExecutionPolicy Bypass -File scripts/build-input-mirror.ps1`
+  (first builds SDL3/libusb/libudev-zero via `scripts/build-sdl-deps.ps1`; needs the SDK's CMake).
 - Release APK: `./gradlew :app:assembleRelease`. Left UNSIGNED unless `android/keystore.properties`
   exists — deliberate, so a missing keystore never silently ships a debug-signed build.
 
@@ -113,6 +114,14 @@
   the Odin, but it describes the pad rather than the firmware: it misfires when a firmware clones the
   real pad's bits and still translates its codes, and when a pad's own bits happen to equal the
   template. Revisit if a measurement contradicts the chosen rule.
+- **GameSir in Switch mode has no working ZL/ZR** (measured 2026-12-17, USB): every input report carries
+  `0x80` in all three button bytes, ZL and ZR read as held at rest, and pressing them changes nothing
+  in the report. Same on a PC's gamepad tester, so it is the pad, not SDL or the daemon. The daemon's
+  rest reset keeps them from reaching Android as held; there is nothing to forward.
+- **GameSir over Bluetooth:** `known_pads` in `sdl_map.c` fingerprints the GameSir by its USB-mode
+  name CRC (PS4 mode) and version 0x0179 (Switch mode). Over Bluetooth either may differ, and the pad
+  would fall back to "PS4 Controller" without the Select quirk. Check with `input_mirror --scan` and
+  the pad paired over Bluetooth in each mode; add the guids it prints.
 - **Retroid Pocket 6:** the rule assumes its twin's bits equal its built-in pad's (2022:3001). Confirm
   with a `/proc/bus/input/devices` dump taken with an external pad connected.
 

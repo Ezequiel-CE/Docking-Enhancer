@@ -3,6 +3,8 @@ package com.odininputmirror.ui.profile
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.GamepadRole
 import com.odininputmirror.domain.model.MappingKey
+import com.odininputmirror.domain.model.ComboAction
+import com.odininputmirror.domain.model.ComboTrigger
 import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
 import com.odininputmirror.domain.model.TargetTraits
@@ -174,6 +176,10 @@ class RemapControllerTest {
         override fun setHomeAsBackEnabled(enabled: Boolean) = Unit
         override fun setComboHoldKillAppEnabled(enabled: Boolean) = Unit
         override fun setVirtualMouseEnabled(enabled: Boolean) = Unit
+        override fun setRumbleEnabled(enabled: Boolean) = Unit
+        override fun setRumbleStrength(percent: Int) = Unit
+        override fun setComboTrigger(action: ComboAction, trigger: ComboTrigger) = Unit
+        override fun resetComboTriggers() = Unit
         override fun setAutoMirrorEnabled(enabled: Boolean) = Unit
         override fun setManualInternalController(guid: String?) = Unit
         override fun setManualExternalController(guid: String?, name: String?, id: String?) = Unit

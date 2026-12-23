@@ -14,6 +14,18 @@ class SetComboHoldKillAppEnabledUseCase(
     operator fun invoke(enabled: Boolean) = mirrorSettingsRepository.setComboHoldKillAppEnabled(enabled)
 }
 
+class SetRumbleEnabledUseCase(
+    private val mirrorSettingsRepository: MirrorSettingsRepository,
+) {
+    operator fun invoke(enabled: Boolean) = mirrorSettingsRepository.setRumbleEnabled(enabled)
+}
+
+class SetRumbleStrengthUseCase(
+    private val mirrorSettingsRepository: MirrorSettingsRepository,
+) {
+    operator fun invoke(percent: Int) = mirrorSettingsRepository.setRumbleStrength(percent.coerceIn(0, 100))
+}
+
 class SetVirtualMouseEnabledUseCase(
     private val mirrorSettingsRepository: MirrorSettingsRepository,
 ) {

@@ -3,6 +3,7 @@ package com.odininputmirror.domain.repository
 import com.odininputmirror.domain.model.CaptureKind
 import com.odininputmirror.domain.model.CaptureRead
 import com.odininputmirror.domain.model.ControllerMapping
+import com.odininputmirror.domain.model.DaemonHeartbeat
 import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
 
@@ -17,6 +18,12 @@ interface MirrorProcessRepository {
     /** Stop the mirror daemon. Throws when the backend could not deliver the stop command. */
     fun stop()
     fun isRunning(): Boolean
+
+    /**
+     * Whether the daemon of the latest [start] has itself reported in (a heartbeat written after the
+     * launch). [isRunning] already says yes during the starting grace, before that daemon exists.
+     */
+    fun answeredSinceLaunch(): Boolean = isRunning()
 
     /**
      * Whether the daemon binary a running mirror was launched from is the one this build ships.
@@ -48,6 +55,9 @@ interface MirrorProcessRepository {
      */
     fun appliedConfigGeneration(): Long?
 
+    /** The running daemon's last heartbeat report, or null when there is no fresh one. */
+    fun readHeartbeat(): DaemonHeartbeat? = null
+
     /**
      * Open a capture step on the running daemon.
      *
@@ -72,6 +82,9 @@ interface MirrorProcessRepository {
     fun beginMonitor(): Boolean = false
 
     fun endMonitor(): Boolean = false
+
+    /** Ask the running daemon to shake the controller once, at the strength it is running with. */
+    fun testRumble(): Boolean = false
 
     /** Read whatever the daemon has appended to the capture log past [offset]. */
     fun readCaptures(offset: Long): CaptureRead

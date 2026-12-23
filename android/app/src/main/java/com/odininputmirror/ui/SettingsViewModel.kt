@@ -11,9 +11,13 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.odininputmirror.BuildConfig
+import com.odininputmirror.MirrorStateStore
 import com.odininputmirror.data.AppLog
 import com.odininputmirror.data.InputMirrorGraph
+import com.odininputmirror.domain.model.RumbleHints
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -31,6 +35,10 @@ data class SettingsUiState(
     // What the last action did, in words, or null before the first one.
     val result: String? = null,
     val resultIsError: Boolean = false,
+    // How much of the game's rumble reaches the controller, in percent.
+    val rumbleStrength: Int = 100,
+    // Why the last press of Test could not be felt, or null when it could.
+    val rumbleTestProblem: String? = null,
 )
 
 /**
@@ -44,6 +52,59 @@ class SettingsViewModel(private val appContext: Context) : ViewModel() {
 
     private val _state = MutableStateFlow(SettingsUiState())
     val state: StateFlow<SettingsUiState> = _state.asStateFlow()
+
+    val combos = ComboCaptureController(
+        process = graph.processRepository,
+        settings = graph.settingsRepository,
+        scope = viewModelScope,
+        // The supervisor pushes the new buttons to the running daemon on its next tick: make it now.
+        onSaved = {
+            AppLog.i(TAG, "User: combos ${graph.settingsRepository.getSettings().comboTriggers}")
+            MirrorStateStore.wake()
+        },
+    )
+
+    private var strengthWrite: Job? = null
+
+    init {
+        viewModelScope.launch {
+            val saved = withContext(Dispatchers.IO) { graph.settingsRepository.getSettings().rumbleStrength }
+            _state.update { it.copy(rumbleStrength = saved) }
+        }
+    }
+
+    /**
+     * Show [percent] now, and save it once the user stops: the controller shakes at every strength
+     * saved, and stepping from 100 to 50 should be felt once, not five times.
+     */
+    fun setRumbleStrength(percent: Int, done: Boolean) {
+        _state.update { it.copy(rumbleStrength = percent, rumbleTestProblem = null) }
+        strengthWrite?.cancel()
+        if (!done) return
+        strengthWrite = viewModelScope.launch {
+            delay(STRENGTH_SETTLE_MS)
+            withContext(Dispatchers.IO) {
+                AppLog.i(TAG, "User: rumble strength $percent%")
+                graph.setRumbleStrength(percent)
+            }
+            MirrorStateStore.wake()
+        }
+    }
+
+    /** Shake the controller once, so rumble can be felt without opening a game. */
+    fun testRumble() {
+        val rumble = MirrorStateStore.snapshot.value?.status?.takeIf { it.running }?.rumbleState
+        val problem = RumbleHints.testProblem(rumble, _state.value.rumbleStrength)
+        _state.update { it.copy(rumbleTestProblem = problem) }
+        // A strength still being saved shakes the controller by itself once it lands.
+        if (problem != null || strengthWrite?.isActive == true) return
+        viewModelScope.launch(Dispatchers.IO) {
+            if (!graph.processRepository.testRumble()) {
+                AppLog.w(TAG, "Rumble test did not reach the mirror")
+                _state.update { it.copy(rumbleTestProblem = "The controller did not answer. Try again.") }
+            }
+        }
+    }
 
     /** Write a fresh report to the cache and hand back a shareable uri for it. */
     fun prepareShare(onReady: (Uri) -> Unit) = run("Could not build the report") {
@@ -127,6 +188,7 @@ class SettingsViewModel(private val appContext: Context) : ViewModel() {
 
     companion object {
         private const val TAG = "Settings"
+        private const val STRENGTH_SETTLE_MS = 300L
         // Must match res/xml/diagnostics_paths.xml.
         private const val CACHE_FOLDER = "diagnostics"
         private const val DOWNLOAD_FOLDER = "DockingEnhancer"

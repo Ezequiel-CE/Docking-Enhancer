@@ -41,6 +41,10 @@ int count_active_hidden(const struct hidden_node *nodes, int count);
 void hide_node(const char *path, struct hidden_node *slot, unsigned short expected_vendor, dev_t own_rdev,
                dev_t target_rdev);
 
+// Make a character node for input device `rdev` at `path`, labelled like a real /dev/input node
+// (root:input, 0666, u:object_r:input_device:s0). Returns 0 once the node exists, -1 otherwise.
+int make_input_node(const char *path, dev_t rdev);
+
 // Recreate the nodes hidden by hide_node so the framework re-enumerates them when the mirror stops.
 void restore_hidden_nodes(struct hidden_node *nodes, int count);
 

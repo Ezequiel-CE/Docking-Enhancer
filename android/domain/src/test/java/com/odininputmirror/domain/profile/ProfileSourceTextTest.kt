@@ -31,4 +31,9 @@ class ProfileSourceTextTest {
         assertEquals(true, acceptsProfiles(ProfileSource.Database("x")))
         assertEquals(true, acceptsProfiles(null))
     }
+
+    @Test
+    fun sdlPadShowsTheLayoutHint() {
+        assertEquals("Uses SDL's layout. Change a button to override it.", describeProfileSource(ProfileSource.Sdl))
+    }
 }

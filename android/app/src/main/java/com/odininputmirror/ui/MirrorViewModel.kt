@@ -11,6 +11,8 @@ import com.odininputmirror.InputMirrorSupervisorService
 import com.odininputmirror.MirrorStateStore
 import com.odininputmirror.data.AppLog
 import com.odininputmirror.data.InputMirrorGraph
+import com.odininputmirror.domain.model.ComboTriggers
+import com.odininputmirror.domain.model.ConsoleOptions
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.profile.ProfileSource
@@ -22,6 +24,8 @@ import com.odininputmirror.ui.profile.ControllerTestController
 import com.odininputmirror.ui.profile.MappingWizardController
 import com.odininputmirror.ui.profile.RemapController
 import com.odininputmirror.domain.model.MirrorStatus
+import com.odininputmirror.domain.model.RumbleHints
+import com.odininputmirror.domain.model.RumbleState
 import com.odininputmirror.domain.model.findSavedControllerDevice
 import com.odininputmirror.domain.model.selectExternalController
 import kotlinx.coroutines.Dispatchers
@@ -39,11 +43,11 @@ data class MirrorUiState(
     val enabled: Boolean = false,
     val loading: Boolean = true,
     val busy: Boolean = false,
-    val message: String = "",
+    // The last thing the user asked for that failed, until the next reading.
+    val error: String? = null,
     val homeAsBack: Boolean = false,
     val comboHoldKillApp: Boolean = false,
     val autoMirrorEnabled: Boolean = true,
-    val restartWaiting: Boolean = false,
     val docked: Boolean = false,
     val manualInternalGuid: String? = null,
     val manualExternalGuid: String? = null,
@@ -62,15 +66,32 @@ data class MirrorUiState(
     // telling that owner their device "doesn't have it" would be flatly wrong.
     val serviceUnresponsive: Boolean = false,
     val virtualMouse: Boolean = false,
+    val rumble: Boolean = true,
+    val comboTriggers: ComboTriggers = ComboTriggers.DEFAULT,
+    // What the running mirror reports about rumble; null while it is not running.
+    val rumbleState: RumbleState? = null,
+    // Every connected pad the user changed, for the list to say so.
+    val customizedKeys: Set<MappingKey> = emptySet(),
+    val console: ConsoleOptions = ConsoleOptions(),
 ) {
-    // On a recognised handheld (e.g. Odin) the native layer flags the internal controller by
-    // hardware signature and locks it. Otherwise the internal defaults to the first detected
-    // controller and the user can re-pick it manually.
-    val hasKnownInternalProfile: Boolean
-        get() = devices.any { it.isKnownInternal }
+    /** The console's own controls are here; false when nothing was recognised or picked as them. */
+    val consoleFound: Boolean
+        get() = devices.any { it.isInternal }
+
+    /** The pad on the card is connected, rather than a name remembered from last time. */
+    val padConnected: Boolean
+        get() = externalDevice != null && (enabled || devices.any { it.path == externalDevice.path })
 
     val hasFavoriteExternal: Boolean
         get() = favoriteExternalId != null
+
+    // Set when the mirror runs but this pad cannot take the game's rumble.
+    val rumbleHint: String?
+        get() = if (rumble && rumbleState == RumbleState.NO_FF) {
+            listOfNotNull(RumbleHints.NO_RUMBLE, RumbleHints.hintFor(externalDevice?.mappingKey)).joinToString(" ")
+        } else {
+            null
+        }
 }
 
 class MirrorViewModel(private val appContext: Context) : ViewModel() {
@@ -175,7 +196,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         mappingWizard.close()
         remapEditor.reload()
         controllerTest.resume()
-        controllerTest.say(if (changed) "Saved. Try it: the pad lights up with the new mapping." else "Nothing was pressed, so nothing changed.")
+        controllerTest.say(if (changed) "Saved. Use Try it to see it work." else "Nothing was pressed, so nothing changed.")
     }
 
     /**
@@ -191,7 +212,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 graph.settingsRepository.bumpConfigGeneration()
             }
             remapEditor.reload()
-            controllerTest.say("Back to default: the controller works as the console first detected it.")
+            controllerTest.say("Every button is back to normal.")
             refreshMappingBadges()
         }
     }
@@ -234,14 +255,20 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         viewModelScope.launch { refresh() }
     }
 
+    // BLOCKS on privileged reads.
+    private fun readNow(): Pair<List<ControllerDevice>, MirrorStatus> {
+        val console = runCatching {
+            graph.consoleOptionsRepository.options(graph.realDockStateRepository.isDockActive())
+        }.getOrElse { _state.value.console }
+        return graph.getConnectedDevices() to graph.getMirrorStatus().copy(console = console)
+    }
+
     private suspend fun initialLoad() {
         try {
-            val (devices, status) = withContext(Dispatchers.IO) {
-                graph.getConnectedDevices() to graph.getMirrorStatus()
-            }
+            val (devices, status) = withContext(Dispatchers.IO) { readNow() }
             applyStatus(status, devices)
         } catch (error: Exception) {
-            _state.update { it.copy(message = error.message ?: error.toString()) }
+            _state.update { it.copy(error = error.message ?: error.toString()) }
         } finally {
             _state.update { it.copy(loading = false) }
         }
@@ -249,9 +276,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
 
     private suspend fun refresh() {
         try {
-            val (devices, status) = withContext(Dispatchers.IO) {
-                graph.getConnectedDevices() to graph.getMirrorStatus()
-            }
+            val (devices, status) = withContext(Dispatchers.IO) { readNow() }
             applyStatus(status, devices)
         } catch (_: Exception) {
             // Transient root/device failures are expected during reconnects; keep last state.
@@ -302,8 +327,10 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 homeAsBack = status.homeAsBack,
                 comboHoldKillApp = status.comboHoldKillApp,
                 virtualMouse = status.virtualMouse,
+                rumble = status.rumble,
+                comboTriggers = status.comboTriggers,
+                rumbleState = status.rumbleState,
                 autoMirrorEnabled = status.autoMirrorEnabled,
-                restartWaiting = status.expectedRunning && !status.running,
                 docked = status.docked,
                 manualInternalGuid = status.manualInternalGuid,
                 manualExternalGuid = status.manualExternalGuid,
@@ -317,7 +344,9 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 hasCustomizations = externalDevice?.mappingKey?.let(::hasCustomizationsFor) ?: false,
                 profileSource = externalDevice?.mappingKey?.let(graph::profileSource),
                 migrationLost = externalDevice?.mappingKey?.let(graph.profileRepository::migrationLost) ?: 0,
-                message = buildStatusMessage(status, available),
+                customizedKeys = available.mapNotNull { device -> device.mappingKey }.filter(::hasCustomizationsFor).toSet(),
+                console = status.console,
+                error = null,
             )
         }
     }
@@ -354,12 +383,12 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    AppLog.i(TAG, "User: Home as Back $nextValue")
+                    AppLog.i(TAG, "User: Back shortcut $nextValue")
                     graph.setHomeAsBackEnabled(nextValue)
                 }
                 MirrorStateStore.wake()
             } catch (error: Exception) {
-                _state.update { it.copy(homeAsBack = !nextValue, message = error.message ?: error.toString()) }
+                _state.update { it.copy(homeAsBack = !nextValue, error = error.message ?: error.toString()) }
             }
         }
     }
@@ -371,12 +400,12 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         viewModelScope.launch {
             try {
                 withContext(Dispatchers.IO) {
-                    AppLog.i(TAG, "User: Select+Start closes app $nextValue")
+                    AppLog.i(TAG, "User: Close app shortcut $nextValue")
                     graph.setComboHoldKillAppEnabled(nextValue)
                 }
                 MirrorStateStore.wake()
             } catch (error: Exception) {
-                _state.update { it.copy(comboHoldKillApp = !nextValue, message = error.message ?: error.toString()) }
+                _state.update { it.copy(comboHoldKillApp = !nextValue, error = error.message ?: error.toString()) }
             }
         }
     }
@@ -402,11 +431,10 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 _state.update {
                     it.copy(
                         enabled = if (nextValue) it.enabled else false,
-                        message = if (nextValue) "Automatic dock mirror is enabled." else "Automatic dock mirror is disabled.",
                     )
                 }
             } catch (error: Exception) {
-                _state.update { it.copy(autoMirrorEnabled = !nextValue, message = error.message ?: error.toString()) }
+                _state.update { it.copy(autoMirrorEnabled = !nextValue, error = error.message ?: error.toString()) }
             } finally {
                 _state.update { it.copy(busy = false) }
             }
@@ -426,7 +454,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 _state.update { it.copy(manualInternalGuid = guid) }
                 refresh()
             } catch (error: Exception) {
-                _state.update { it.copy(message = error.message ?: error.toString()) }
+                _state.update { it.copy(error = error.message ?: error.toString()) }
             } finally {
                 _state.update { it.copy(busy = false) }
             }
@@ -457,7 +485,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 _state.update { it.copy(manualExternalGuid = guid, manualExternalName = name, manualExternalId = id) }
                 refresh()
             } catch (error: Exception) {
-                _state.update { it.copy(message = error.message ?: error.toString()) }
+                _state.update { it.copy(error = error.message ?: error.toString()) }
             } finally {
                 _state.update { it.copy(busy = false) }
             }
@@ -508,7 +536,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                         favoriteExternalName = current.favoriteExternalName,
                         manualExternalGuid = current.manualExternalGuid,
                         manualExternalName = current.manualExternalName,
-                        message = error.message ?: error.toString(),
+                        error = error.message ?: error.toString(),
                     )
                 }
             } finally {
@@ -529,7 +557,54 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 }
                 MirrorStateStore.wake()
             } catch (error: Exception) {
-                _state.update { it.copy(virtualMouse = !nextValue, message = error.message ?: error.toString()) }
+                _state.update { it.copy(virtualMouse = !nextValue, error = error.message ?: error.toString()) }
+            }
+        }
+    }
+
+    fun toggleRumble(nextValue: Boolean) {
+        val current = _state.value
+        if (current.busy) return
+        _state.update { it.copy(rumble = nextValue) }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    AppLog.i(TAG, "User: controller rumble $nextValue")
+                    graph.setRumbleEnabled(nextValue)
+                }
+                MirrorStateStore.wake()
+            } catch (error: Exception) {
+                _state.update { it.copy(rumble = !nextValue, error = error.message ?: error.toString()) }
+            }
+        }
+    }
+
+    fun toggleScreenOff(nextValue: Boolean) = changeConsole(
+        "screen off $nextValue",
+        { it.copy(screenOff = nextValue) },
+    ) { docked -> graph.consoleOptionsRepository.setScreenOff(nextValue, docked) }
+
+    fun toggleChargingSeparation(nextValue: Boolean) = changeConsole(
+        "charging separation $nextValue",
+        { it.copy(chargingSeparation = nextValue) },
+    ) { docked -> graph.consoleOptionsRepository.setChargingSeparation(nextValue, docked) }
+
+    private fun changeConsole(
+        what: String,
+        change: (ConsoleOptions) -> ConsoleOptions,
+        write: (docked: Boolean) -> Unit,
+    ) {
+        val before = _state.value.console
+        _state.update { it.copy(console = change(it.console)) }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    AppLog.i(TAG, "User: $what")
+                    write(graph.realDockStateRepository.isDockActive())
+                }
+                MirrorStateStore.wake()
+            } catch (error: Exception) {
+                _state.update { it.copy(console = before, error = error.message ?: error.toString()) }
             }
         }
     }
@@ -541,24 +616,6 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         } else {
             appContext.startService(intent)
         }
-    }
-
-    private fun buildStatusMessage(status: MirrorStatus, devices: List<ControllerDevice>): String = when {
-        status.running -> "Dock mirror active."
-        !status.autoMirrorEnabled -> "Automatic dock mirror is disabled."
-        devices.none { it.isInternal } -> "Waiting for the built-in controller."
-        devices.selectExternalController(
-            devices.firstOrNull { it.isInternal },
-            status.manualExternalGuid,
-            status.manualExternalName,
-            status.favoriteExternalId,
-            status.manualExternalId,
-        ) == null ->
-            if (status.favoriteExternalId != null) "Waiting for your favorite controller."
-            else if (status.manualExternalGuid != null) "Waiting for the selected external controller."
-            else "Waiting for an external controller."
-        status.expectedRunning -> "Controller detected. Mirror will start automatically."
-        else -> "Automatic dock mirror is ready."
     }
 
     private fun savedIdentityMatches(path: String?, guid: String?, device: ControllerDevice): Boolean =

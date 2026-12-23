@@ -163,6 +163,27 @@ static int superseded_by_twin(dev_t rdev, unsigned int twin_vendor) {
     return found;
 }
 
+// Make a character node for an input device, owned and labelled like the ones ueventd creates:
+// root:input, 0666, SELinux input_device. The label is what lets EventHub (and the daemon's own
+// pservice domain) open it at all. Returns 0 once the node exists; a failed chown or label is
+// logged and left to the caller's open to judge.
+int make_input_node(const char *path, dev_t rdev) {
+    static const char ctx[] = "u:object_r:input_device:s0";
+    if (mknod(path, S_IFCHR | 0666, rdev) != 0) {
+        fprintf(stderr, "mknod %s failed: %s\n", path, strerror(errno));
+        return -1;
+    }
+    if (chown(path, 0, 1004) != 0) {  // root:input
+        // Non-fatal: EventHub can still open a root-owned node; log and continue.
+        fprintf(stderr, "chown %s: %s\n", path, strerror(errno));
+    }
+    chmod(path, 0666);
+    if (setxattr(path, "security.selinux", ctx, sizeof(ctx), 0) != 0) {
+        fprintf(stderr, "setxattr %s: %s\n", path, strerror(errno));
+    }
+    return 0;
+}
+
 // Recreate the nodes hidden by hide_node so the framework re-enumerates them when the mirror stops.
 // Only recreate when the underlying device still exists (/sys/dev/char/<maj>:<min>) — if the
 // controller disconnected, its input_dev is gone and the framework already dropped it; a mknod then
@@ -177,7 +198,6 @@ void restore_hidden_nodes(struct hidden_node *nodes, int count) {
     // merely unlikely.
     char tmp[64];
     snprintf(tmp, sizeof(tmp), "/dev/.input_mirror_restore.%d", (int)getpid());
-    const char *ctx = "u:object_r:input_device:s0";
     for (int i = 0; i < count; i++) {
         struct hidden_node *n = &nodes[i];
         if (!n->active) {
@@ -196,17 +216,9 @@ void restore_hidden_nodes(struct hidden_node *nodes, int count) {
             continue;
         }
         unlink(tmp);
-        if (mknod(tmp, S_IFCHR | 0666, n->rdev) != 0) {
-            fprintf(stderr, "restore: mknod for %s failed: %s\n", n->path, strerror(errno));
+        if (make_input_node(tmp, n->rdev) != 0) {
+            fprintf(stderr, "restore: could not stage %s\n", n->path);
             continue;
-        }
-        if (chown(tmp, 0, 1004) != 0) {  // root:input
-            // Non-fatal: EventHub can still open a root-owned node; log and continue.
-            fprintf(stderr, "restore: chown %s: %s\n", n->path, strerror(errno));
-        }
-        chmod(tmp, 0666);
-        if (setxattr(tmp, "security.selinux", ctx, strlen(ctx) + 1, 0) != 0) {
-            fprintf(stderr, "restore: setxattr %s: %s\n", n->path, strerror(errno));
         }
         if (link(tmp, n->path) != 0) {
             fprintf(stderr, "restore: link %s failed: %s\n", n->path, strerror(errno));

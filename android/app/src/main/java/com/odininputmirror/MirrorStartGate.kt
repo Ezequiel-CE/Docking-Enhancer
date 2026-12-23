@@ -22,6 +22,18 @@ package com.odininputmirror
  * cheaper to reach, so something has to bound the total — a pad that drops and returns every few
  * seconds, a dock that flickers, a daemon that dies for a reason no retry fixes. [reset] does not
  * clear it: it is the one limit that holds whatever the cause.
+ *
+ * Replacing a mirror that is still RUNNING has a tighter cap of its own, [maxSwapsPerWindow] in
+ * [swapWindowMs]: a working mirror swapped for another every throttle window (two pads that both
+ * match the pick, a list whose order follows the pad being mirrored) stays under the breaker, and
+ * every swap restarts the pad and buzzes it. A swap the user asked for clears it ([reset]); a
+ * mirror that died is started whatever it says.
+ *
+ * And a launch that never came up makes the next one wait longer: the throttle doubles for each
+ * one in a row past the quick retries, up to [maxBackoffMs]. A pad that kills every daemon on
+ * arrival (one SDL will not open) is then retried every few minutes, not every ten seconds for as
+ * long as it stays plugged in. A mirror that comes up, a different set of pads ([onPadsChanged]) or
+ * the user's own action ([reset]) starts over.
  */
 internal class MirrorStartGate(
     private val restartThrottleMs: Long,
@@ -29,7 +41,13 @@ internal class MirrorStartGate(
     private val maxQuickRetries: Int,
     private val maxLaunchesPerWindow: Int = 8,
     private val launchWindowMs: Long = 60_000L,
+    private val maxSwapsPerWindow: Int = 3,
+    private val swapWindowMs: Long = 300_000L,
+    private val maxBackoffMs: Long = 300_000L,
 ) {
+    private var failedStreak = 0
+    private var lastLaunchCameUp = true
+    private val recentSwaps = ArrayDeque<Long>()
     private var nextRestartAllowedAt = 0L
     private var nextDeliveryRetryAllowedAt = 0L
     private var lastLaunchAt: Long? = null
@@ -45,6 +63,12 @@ internal class MirrorStartGate(
         if (recentLaunches.size >= maxLaunchesPerWindow) {
             return false
         }
+        while (recentSwaps.isNotEmpty() && recentSwaps.first() <= now - swapWindowMs) {
+            recentSwaps.removeFirst()
+        }
+        if (mirrorRunning && recentSwaps.size >= maxSwapsPerWindow) {
+            return false
+        }
         if (now >= nextRestartAllowedAt) {
             return true
         }
@@ -53,14 +77,22 @@ internal class MirrorStartGate(
         return !mirrorRunning && lastLaunchAt != null && quickRetriesUsed < maxQuickRetries
     }
 
-    /** Record a launch made at [now]. [delivered] is whether PServer took the command. */
-    fun onLaunch(now: Long, delivered: Boolean) {
+    /**
+     * Record a launch made at [now]. [delivered] is whether PServer took the command;
+     * [replacedRunning], whether it stopped a mirror that was still running to make room.
+     */
+    fun onLaunch(now: Long, delivered: Boolean, replacedRunning: Boolean = false) {
+        if (replacedRunning) {
+            recentSwaps.addLast(now)
+        }
+        failedStreak = if (lastLaunchAt != null && !lastLaunchCameUp) failedStreak + 1 else 0
+        lastLaunchCameUp = false
         if (now < nextRestartAllowedAt) {
             quickRetriesUsed++
         }
         lastLaunchAt = now
         recentLaunches.addLast(now)
-        nextRestartAllowedAt = now + restartThrottleMs
+        nextRestartAllowedAt = now + backoff()
         if (!delivered) {
             nextDeliveryRetryAllowedAt = now + deliveryFailureBackoffMs
         }
@@ -69,6 +101,9 @@ internal class MirrorStartGate(
     /** Called every tick. A mirror that survived a whole window has proved itself: refill. */
     fun observe(now: Long, mirrorRunning: Boolean) {
         val launchedAt = lastLaunchAt ?: return
+        if (mirrorRunning) {
+            lastLaunchCameUp = true
+        }
         if (mirrorRunning && now - launchedAt >= restartThrottleMs) {
             quickRetriesUsed = 0
         }
@@ -80,8 +115,23 @@ internal class MirrorStartGate(
      */
     fun reset() {
         quickRetriesUsed = 0
+        recentSwaps.clear()
+        failedStreak = 0
+        lastLaunchCameUp = true
         lastLaunchAt = null
         nextRestartAllowedAt = 0L
+    }
+
+    /** The connected pads are not the ones the failed launches were for: worth trying at once. */
+    fun onPadsChanged() {
+        failedStreak = 0
+        lastLaunchCameUp = true
+        nextRestartAllowedAt = 0L
+    }
+
+    private fun backoff(): Long {
+        val doublings = (failedStreak - maxQuickRetries).coerceIn(0, 16)
+        return (restartThrottleMs shl doublings).coerceAtMost(maxBackoffMs.coerceAtLeast(restartThrottleMs))
     }
 
     private fun forgetLaunchesBefore(cutoff: Long) {

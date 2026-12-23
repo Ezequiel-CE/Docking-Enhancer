@@ -12,11 +12,21 @@
 #include <unistd.h>
 
 #include "capture.h"
+#include "combos.h"
 #include "config.h"
 #include "evdev.h"
 #include "hide_nodes.h"
 #include "mapping.h"
+#include "motor_out.h"
 #include "mouse.h"
+#include "pad_out.h"
+#include "rumble_sink.h"
+#include "sdl_map.h"
+#include "sdl_resolve.h"
+#include "sdl_scan.h"
+#include "sdl_source.h"
+#include "vibrate_setting.h"
+#include "usb_state.h"
 
 static volatile sig_atomic_t keep_running = 1;
 static const long long COMBO_HOLD_KILL_APP_MS = 3000;
@@ -120,53 +130,6 @@ static void run_detached(const char *command) {
         _exit(system(command) == -1 ? EXIT_FAILURE : EXIT_SUCCESS);
     }
     // Parent: with SIGCHLD ignored (set in main) the child is auto-reaped; never wait on it.
-}
-
-static int is_home_button(unsigned short code) {
-#ifdef KEY_HOMEPAGE
-    if (code == KEY_HOMEPAGE) {
-        return 1;
-    }
-#endif
-#ifdef KEY_HOME
-    if (code == KEY_HOME) {
-        return 1;
-    }
-#endif
-#ifdef BTN_MODE
-    if (code == BTN_MODE) {
-        return 1;
-    }
-#endif
-    return code == 172;
-}
-
-static int is_select_button(unsigned short code) {
-#ifdef BTN_SELECT
-    if (code == BTN_SELECT) {
-        return 1;
-    }
-#endif
-#ifdef KEY_SELECT
-    if (code == KEY_SELECT) {
-        return 1;
-    }
-#endif
-    return code == 314;
-}
-
-static int is_start_button(unsigned short code) {
-#ifdef BTN_START
-    if (code == BTN_START) {
-        return 1;
-    }
-#endif
-#ifdef KEY_START
-    if (code == KEY_START) {
-        return 1;
-    }
-#endif
-    return code == 315;
 }
 
 // Where the shell commands go. A pointer only so the host tests can record them instead of forking a
@@ -280,6 +243,29 @@ static void settle_stick_rests(struct axis_range *axes) {
 // Record every absolute axis a device declares, with its travel, so a remapped axis can be rescaled
 // between the two controllers. Asked once per device at startup: the source is grabbed straight
 // afterwards, and neither device's ranges change while it is connected.
+/*
+ * The target is the handheld's own pad node, and the kernel keeps the last value written to it: a run
+ * that died with a trigger, a stick or the d-pad held leaves the node reading "held", and taken as the
+ * rest it stayed held through every reset after. So what the node reads is believed only where it
+ * cannot tell: a signed axis (stick, hat) rests at its centre, a trigger at its minimum, and an
+ * unsigned axis other than those (a 0..255 stick or trigger) only leaves a value at its far end.
+ */
+static void settle_target_rest(struct axis_range *axes) {
+    for (int code = 0; code < ABS_CNT; code++) {
+        struct axis_range *a = &axes[code];
+        if (!a->present) {
+            continue;
+        }
+        int at_end = a->rest == a->maximum || a->rest == a->minimum;
+        // A trigger rests at its minimum and nowhere else. Whatever a node holds in between is the
+        // last value someone wrote, not a rest: believed, a run would put it back there on exit.
+        int trigger = (code == ABS_GAS || code == ABS_BRAKE) && a->minimum >= 0;
+        if (at_end || trigger || a->minimum < 0) {
+            a->rest = a->minimum < 0 ? (a->minimum + a->maximum) / 2 : a->minimum;
+        }
+    }
+}
+
 static void query_axis_ranges(int fd, struct axis_range *out) {
     unsigned long bits[(ABS_CNT + 8 * sizeof(unsigned long) - 1) / (8 * sizeof(unsigned long))];
     memset(bits, 0, sizeof(bits));
@@ -311,9 +297,26 @@ static void query_axis_ranges(int fd, struct axis_range *out) {
     settle_stick_rests(out);
 }
 
+// What the heartbeat says about rumble: routed to the pad, impossible with this pad, or turned off.
+enum rumble_state { RUMBLE_OFF = 0, RUMBLE_NO_FF, RUMBLE_OK };
+
+static const char *rumble_state_name(enum rumble_state state) {
+    switch (state) {
+        case RUMBLE_OK:
+            return "ok";
+        case RUMBLE_NO_FF:
+            return "no_ff";
+        default:
+            return "off";
+    }
+}
+
 // All state carried across mirror-loop iterations: the fds, the option flags, and the runtime state
 // for the kill-app combo, the heartbeat, and virtual-mouse mode. Grouping it keeps the loop body a
 // readable dispatcher and lets each feature live in its own handler.
+// The most evdev nodes one pad has besides the one polled (a DualShock: touchpad, motion sensors).
+#define MAX_SIBLINGS 3
+
 struct mirror_state {
     int source_fd;
     int target_fd;
@@ -330,27 +333,22 @@ struct mirror_state {
     int home_as_back;
     int combo_hold_kill_app;
     int virtual_mouse;
+    int activation_buzz;
     int swap_nintendo_layout;
-    // A Home press we swallowed and still owe a release for. Tracked so turning Home-as-Back off
-    // mid-hold keeps swallowing that press to completion instead of handing the target a release
-    // for a key it never saw go down.
-    int home_swallowed;
-    long long home_pressed_at_ms;  // when that swallowed press went down
 
-    // Select+Start "close app" combo.
-    int select_pressed;
-    int start_pressed;
-    int thumbr_pressed;
-    int combo_triggered;
-    long long combo_pressed_at_ms;
+    // The shortcuts: what fires each one, and how far along each is (see combos.h).
+    struct trigger kill_app_trigger;
+    struct trigger mouse_trigger;
+    struct trigger back_trigger;
+    struct hold_combo kill_combo;
+    struct hold_combo mouse_combo;
+    struct tap_combo back_combo;
 
     long long last_heartbeat_ms;
 
     // The pointer, when the user has summoned it. Owned by mouse.c: what is left here is only the
     // combo that toggles it and the one thing it cannot do for itself.
     struct mouse_state mouse;
-    int mouse_combo_triggered;
-    long long mouse_combo_pressed_at_ms;
     int shade_open;  // our view of whether R1 last opened the notification shade
 
     // The mapping wizard's capture step, when one is open. While it is, nothing is forwarded.
@@ -373,7 +371,78 @@ struct mirror_state {
     // Each SOURCE axis's resting value, sampled before the grab. The capture step measures
     // deflection from here; it is the source's own rest, never the target's.
     int abs_neutral[ABS_CNT];
+
+    // Force feedback on the external pad, when one can be tied to the source.
+    struct pad_out pad;
+
+    // Game rumble: the sink Android vibrates, replayed onto `pad`. Only touched once the mirror is
+    // committed (rumble_started), so a config read at startup never creates a sink early.
+    int rumble;
+    int rumble_strength;
+    int rumble_started;
+    enum rumble_state rumble_state;
+    struct rumble_sink sink;
+    const char *rumble_state_path;
+
+    // Where a USB pad SDL took from its kernel driver is recorded while it holds it (see usb_state.h).
+    const char *usb_state_path;
+
+    // Who reads the pad. With SDL (sdl_active), `source_fd` is the SDL thread's event pipe and
+    // `grab_fd` the pad's evdev node, if it has one: still grabbed and hidden so Android never sees the
+    // pad twice, its events drained and dropped. `sdl_usb`: SDL holds a USB interface through libusb,
+    // recorded in usb_state_path. `input_driver` is what the heartbeat reports.
+    int sdl_active;
+    int sdl_usb;
+    int sdl_can_rumble;
+    int grab_fd;
+    // An sdl: source's other evdev nodes (a DualShock's touchpad and motion sensors): grabbed too, so
+    // Android reads none of the pad's nodes while SDL drives it, never polled.
+    int sibling_fds[MAX_SIBLINGS];
+    int sibling_count;
+    // The paths of every node held above (grab_fd's and the siblings'): the daemon hides them itself.
+    char held_paths[MAX_SIBLINGS + 1][64];
+    int held_count;
+    char input_driver[48];
+    char open_pad[768];  // the pad SDL holds, as a --scan line: a scan cannot open it while we do
 };
+
+// A state with nothing open and every option at its default.
+static void init_state(struct mirror_state *s) {
+    memset(s, 0, sizeof(*s));
+    mouse_init(&s->mouse);
+    s->source_fd = -1;
+    s->target_fd = -1;
+    s->grab_fd = -1;
+    s->sibling_count = 0;
+    s->held_count = 0;
+    snprintf(s->input_driver, sizeof(s->input_driver), "kernel");
+    s->control_fd = -1;
+    s->heartbeat_fd = -1;
+    s->activation_buzz = 1;
+    s->rumble = 1;
+    s->rumble_strength = 100;
+    s->kill_app_trigger = TRIGGER_DEFAULT_KILL_APP;
+    s->mouse_trigger = TRIGGER_DEFAULT_MOUSE;
+    s->back_trigger = TRIGGER_DEFAULT_BACK;
+    s->pad.fd = -1;
+    s->pad.buzz_id = -1;
+    s->sink.fd = -1;
+}
+
+// The options in force, as a config: what a document that names nothing would leave them at.
+static void running_config(const struct mirror_state *s, struct config *out) {
+    memset(out, 0, sizeof(*out));
+    out->home_as_back = s->home_as_back;
+    out->combo_hold_kill_app = s->combo_hold_kill_app;
+    out->virtual_mouse = s->virtual_mouse;
+    out->activation_buzz = s->activation_buzz;
+    out->rumble = s->rumble;
+    out->rumble_strength = s->rumble_strength;
+    out->kill_app_trigger = s->kill_app_trigger;
+    out->mouse_trigger = s->mouse_trigger;
+    out->back_trigger = s->back_trigger;
+    out->generation = s->config_generation;
+}
 
 // Stamp the heartbeat by rewriting the held-open file in place. The watchdog on the app side only
 // checks that the file is non-empty and its mtime is recent, and a write updates mtime — so this is
@@ -424,8 +493,11 @@ static void write_heartbeat(struct mirror_state *s) {
     // Line 1 stays exactly the timestamp: the app judges liveness by this file's mtime and
     // non-emptiness, and nothing appended below may disturb that. Line 2 carries the generation of
     // the config actually in force, which is how a reload is acknowledged.
-    char stamp[64];
-    int length = snprintf(stamp, sizeof(stamp), "%lld\ngeneration %lld\n", now_ms(), s->config_generation);
+    char stamp[1024];
+    int length = snprintf(stamp, sizeof(stamp), "%lld\ngeneration %lld\nrumble %s\ninput %s\n%s", now_ms(),
+                          s->config_generation, rumble_state_name(s->rumble_state),
+                          s->input_driver[0] != '\0' ? s->input_driver : "kernel",
+                          s->sdl_active ? s->open_pad : "");
     if (length <= 0 || (size_t)length >= sizeof(stamp)) {
         return;
     }
@@ -472,6 +544,30 @@ static void release_target_holds(struct mirror_state *s) {
     emit_event(s->target_fd, EV_SYN, SYN_REPORT, 0);
 }
 
+// Every target axis written back to its rest, and every key the node reports down released. The
+// target is the handheld's own pad node and the kernel keeps the last value written to it: a run
+// that died with a trigger held, or a pad pulled out mid-press, leaves it held, and the next run
+// (which assumes rest) would leave Android seeing L2/R2 down until the first press of each.
+static void reset_target(struct mirror_state *s) {
+    unsigned char keys[KEY_CNT / 8 + 1];
+    memset(keys, 0, sizeof(keys));
+    if (ioctl(s->target_fd, EVIOCGKEY(sizeof(keys)), keys) >= 0) {
+        for (int code = 0; code < KEY_CNT; code++) {
+            if (keys[code / 8] & (1 << (code % 8))) {
+                emit_event(s->target_fd, EV_KEY, (unsigned short)code, 0);
+            }
+        }
+    }
+    for (int code = 0; code < ABS_CNT; code++) {
+        const struct axis_range *axis = &s->target_axes[code];
+        if (axis->present) {
+            emit_event(s->target_fd, EV_ABS, (unsigned short)code, axis->rest);
+            s->abs_last[code] = axis->rest;
+        }
+    }
+    emit_event(s->target_fd, EV_SYN, SYN_REPORT, 0);
+}
+
 // Hand control to the pointer, then quiesce the target — in that order, because a pointer that fails
 // to come up leaves us in gamepad mode with everything still forwarding, and releasing the user's
 // held buttons on the way to not changing anything would be a visible glitch for no reason.
@@ -495,11 +591,22 @@ static int compute_loop_timeout(const struct mirror_state *s) {
     // loop 83 times a second for frames that emitted nothing.
     if (s->mouse.mode && mouse_wants_frames(&s->mouse, now_ms())) {
         timeout_ms = (int)MOUSE_FRAME_INTERVAL_MS;
-    } else if (s->combo_hold_kill_app && s->select_pressed && s->start_pressed && !s->combo_triggered) {
+    } else if (s->combo_hold_kill_app && hold_combo_pending(&s->kill_combo)) {
         timeout_ms = 50;
     }
-    if (s->virtual_mouse && s->select_pressed && s->thumbr_pressed && !s->mouse_combo_triggered && timeout_ms > 50) {
+    if (s->virtual_mouse && hold_combo_pending(&s->mouse_combo) && timeout_ms > 50) {
         timeout_ms = 50;
+    }
+    // A rumble on a usbfs pad has no kernel timer to end it: wake up when its stop is due.
+    long long due = motor_out_due(&s->pad);
+    if (due != 0) {
+        long long wait = due - now_ms();
+        if (wait < 0) {
+            wait = 0;
+        }
+        if (wait < timeout_ms) {
+            timeout_ms = (int)wait;
+        }
     }
     return timeout_ms;
 }
@@ -533,6 +640,90 @@ static void release_mapping_holds(struct mirror_state *s) {
     }
 }
 
+// Take the sink down and give the user's setting back.
+static void rumble_stop(struct mirror_state *s) {
+    if (rumble_sink_active(&s->sink)) {
+        rumble_sink_destroy(&s->sink);
+        vibrate_setting_restore(s->rumble_state_path);
+    }
+}
+
+// Everything that drives the pad goes away on exit: SDL (which holds the pad), the sink, the pad
+// output, and last the vibration setting. Last because it is the slow one (`settings` starts a
+// JVM) and the stop command follows TERM with KILL: whatever is still owed when that lands waits for
+// the next heal, and a pad left without its driver is the costlier loss. The setting's record stays
+// on disk until the restore succeeds, so a heal can always finish it.
+// Hand the pad back: SDL closes it (reattaching a kernel driver it detached from a USB pad), and a
+// clean stop settles the USB record, which only a crash leaves for the heal.
+static void sdl_source_stop(struct mirror_state *s) {
+    if (!s->sdl_active) {
+        return;
+    }
+    // The read end of SDL's event pipe goes first: a thread blocked writing into a full pipe then
+    // fails with EPIPE (it takes no signals) instead of holding the join, and the run, forever.
+    if (s->source_fd >= 0) {
+        close(s->source_fd);
+        s->source_fd = -1;
+    }
+    sdl->stop();
+    s->sdl_active = 0;
+    if (s->sdl_usb && s->usb_state_path != NULL) {
+        unlink(s->usb_state_path);
+    }
+    s->sdl_usb = 0;
+}
+
+static void shutdown_outputs(struct mirror_state *s) {
+    // SDL first: it is what holds the pad, and stopping it is what frees it.
+    sdl_source_stop(s);
+    int restore = rumble_sink_active(&s->sink);
+    if (restore) {
+        rumble_sink_destroy(&s->sink);
+    }
+    pad_out_close(&s->pad);
+    if (restore) {
+        vibrate_setting_restore(s->rumble_state_path);
+    }
+}
+
+/*
+ * Bring rumble to what the config asks for. Failure anywhere only costs the rumble: the sink is not
+ * made, or is taken down, and the mirror goes on as before.
+ */
+static void rumble_sync(struct mirror_state *s) {
+    if (!s->rumble_started) {
+        return;
+    }
+    if (!pad_out_ready(&s->pad)) {
+        rumble_stop(s);
+        s->rumble_state = RUMBLE_NO_FF;
+        return;
+    }
+    if (!s->rumble) {
+        rumble_stop(s);
+        s->rumble_state = RUMBLE_OFF;
+        return;
+    }
+    if (rumble_sink_active(&s->sink)) {
+        s->rumble_state = RUMBLE_OK;
+        return;
+    }
+    // The setting is recorded and switched only once the sink exists: Android routing vibrations to
+    // input devices with no device there to take them would silence the handheld for nothing.
+    if (rumble_sink_create(&s->sink, &s->pad) != 0) {
+        s->rumble_state = RUMBLE_OFF;
+        return;
+    }
+    if (vibrate_setting_save(s->rumble_state_path) != 0) {
+        fprintf(stderr, "rumble: setting unavailable; rumble off\n");
+        rumble_sink_destroy(&s->sink);
+        vibrate_setting_restore(s->rumble_state_path);
+        s->rumble_state = RUMBLE_OFF;
+        return;
+    }
+    s->rumble_state = RUMBLE_OK;
+}
+
 /*
  * Adopt a freshly parsed config.
  *
@@ -548,26 +739,47 @@ static void apply_config(struct mirror_state *s, const struct config *next) {
         if (s->mouse.mode) {
             leave_mouse_mode(s);
         }
-        s->mouse_combo_triggered = 0;
-        s->mouse_combo_pressed_at_ms = 0;
     }
+    // Drop a hold in progress when its switch flips either way. The buttons are tracked even while the
+    // action is off, so without this turning it on could inherit a stale, already-expired timer.
     if (s->combo_hold_kill_app != next->combo_hold_kill_app) {
-        // Drop a hold in progress either way. Turning it off: re-enabling later must not inherit a
-        // stale, already-expired timer. Turning it on: Select and Start are tracked even while the
-        // combo is off, so both may already read as held with no timer ever armed for them.
-        s->combo_triggered = 0;
-        s->combo_pressed_at_ms = 0;
+        hold_combo_disarm(&s->kill_combo);
     }
-    if (!s->virtual_mouse && next->virtual_mouse) {
-        // Same reason as above, for Select+R3.
-        s->mouse_combo_triggered = 0;
-        s->mouse_combo_pressed_at_ms = 0;
+    if (s->virtual_mouse != next->virtual_mouse) {
+        hold_combo_disarm(&s->mouse_combo);
     }
+    // New buttons: which of the old ones were down says nothing about them.
+    if (!trigger_same(&s->kill_app_trigger, &next->kill_app_trigger)) {
+        hold_combo_reset(&s->kill_combo);
+    }
+    if (!trigger_same(&s->mouse_trigger, &next->mouse_trigger)) {
+        hold_combo_reset(&s->mouse_combo);
+    }
+    if (!trigger_same(&s->back_trigger, &next->back_trigger)) {
+        // Only the modifier: a press already swallowed still owes its release (see tap_combo).
+        s->back_combo.first_held = 0;
+    }
+    s->kill_app_trigger = next->kill_app_trigger;
+    s->mouse_trigger = next->mouse_trigger;
+    s->back_trigger = next->back_trigger;
 
     s->home_as_back = next->home_as_back;
     s->combo_hold_kill_app = next->combo_hold_kill_app;
     s->virtual_mouse = next->virtual_mouse;
+    s->activation_buzz = next->activation_buzz;
     s->config_generation = next->generation;
+    if (s->rumble != next->rumble) {
+        s->rumble = next->rumble;
+        rumble_sync(s);
+    }
+    if (s->rumble_strength != next->rumble_strength) {
+        s->rumble_strength = next->rumble_strength;
+        pad_out_set_strength(&s->pad, s->rumble_strength);
+        // A sample of the new strength, so the user can choose it by feel.
+        if (s->rumble && s->rumble_started) {
+            pad_out_rumble(&s->pad, 0xffff, 0xffff, 250);
+        }
+    }
 
     // Most reloads are a toggle and carry the very table already in force. Loading it again would
     // still wipe the drive state, so a trigger held as a button would lose the press it is holding
@@ -589,9 +801,11 @@ enum control_command {
     CONTROL_RELOAD,
     CONTROL_CAPTURE_BUTTON,
     CONTROL_CAPTURE_STICK,
+    CONTROL_CAPTURE_CHORD,
     CONTROL_CAPTURE_OFF,
     CONTROL_MONITOR_ON,
     CONTROL_MONITOR_OFF,
+    CONTROL_RUMBLE_TEST,
 };
 
 static enum control_command drain_control(int fd) {
@@ -611,6 +825,8 @@ static enum control_command drain_control(int fd) {
             command = CONTROL_CAPTURE_BUTTON;
         } else if (strstr(buffer, "capture stick") != NULL) {
             command = CONTROL_CAPTURE_STICK;
+        } else if (strstr(buffer, "capture chord") != NULL) {
+            command = CONTROL_CAPTURE_CHORD;
         } else if (strstr(buffer, "capture off") != NULL) {
             command = CONTROL_CAPTURE_OFF;
         } else if (strstr(buffer, "monitor on") != NULL) {
@@ -619,19 +835,19 @@ static enum control_command drain_control(int fd) {
             command = CONTROL_MONITOR_OFF;
         } else if (strstr(buffer, "reload") != NULL) {
             command = CONTROL_RELOAD;
+        } else if (strstr(buffer, "rumble test") != NULL) {
+            command = CONTROL_RUMBLE_TEST;
         }
     }
     return command;
 }
 
-// Flip mouse mode if Select+R3 has been held past the threshold. Checked every loop because the hold
+// Flip mouse mode if its combo has been held past the threshold. Checked every loop because the hold
 // may complete on a poll timeout with no new event.
 static void maybe_toggle_mouse_mode(struct mirror_state *s) {
-    if (!s->virtual_mouse || !s->select_pressed || !s->thumbr_pressed || s->mouse_combo_triggered ||
-        s->mouse_combo_pressed_at_ms == 0 || now_ms() - s->mouse_combo_pressed_at_ms < MOUSE_TOGGLE_HOLD_MS) {
+    if (!s->virtual_mouse || !hold_combo_due(&s->mouse_combo, MOUSE_TOGGLE_HOLD_MS, now_ms())) {
         return;
     }
-    s->mouse_combo_triggered = 1;
     if (!s->mouse.mode) {
         enter_mouse_mode(s);
     } else {
@@ -641,41 +857,17 @@ static void maybe_toggle_mouse_mode(struct mirror_state *s) {
 
 // Fire the kill-app combo once it has been held long enough. Checked on EVERY loop, events or not: it
 // used to run only on a poll timeout, so a pad streaming events — a jittery stick, a resting thumb, a
-// noisy Bluetooth link — never gave it a quiet moment and the combo never fired. A zero timestamp
-// means no hold was ever armed (see apply_config and reset_combos), and never counts as an old one.
+// noisy Bluetooth link — never gave it a quiet moment and the combo never fired.
 static void maybe_fire_kill_combo(struct mirror_state *s) {
-    if (s->combo_hold_kill_app && s->select_pressed && s->start_pressed && !s->combo_triggered &&
-        s->combo_pressed_at_ms != 0 && now_ms() - s->combo_pressed_at_ms >= COMBO_HOLD_KILL_APP_MS) {
+    if (s->combo_hold_kill_app && hold_combo_due(&s->kill_combo, COMBO_HOLD_KILL_APP_MS, now_ms())) {
         force_stop_foreground_app();
-        s->combo_triggered = 1;
     }
 }
 
-// Track Select/Start/R3 press state (read by both combos) and (re)arm the mouse-toggle hold. Only a
-// combo key's own press may (re)arm the timer, so another button pressed while both are held can't
-// reset an in-progress hold. Called for every EV_KEY event.
-static void update_combo_tracking(struct mirror_state *s, const struct input_event *ev) {
-    if (is_select_button(ev->code)) {
-        if (ev->value == 1) s->select_pressed = 1;
-        else if (ev->value == 0) s->select_pressed = 0;
-    } else if (is_start_button(ev->code)) {
-        if (ev->value == 1) s->start_pressed = 1;
-        else if (ev->value == 0) s->start_pressed = 0;
-    } else if (ev->code == BTN_THUMBR) {
-        if (ev->value == 1) s->thumbr_pressed = 1;
-        else if (ev->value == 0) s->thumbr_pressed = 0;
-    }
-
-    if (s->virtual_mouse) {
-        int is_mouse_combo_key = is_select_button(ev->code) || ev->code == BTN_THUMBR;
-        if (is_mouse_combo_key && ev->value == 1 && s->select_pressed && s->thumbr_pressed) {
-            s->mouse_combo_pressed_at_ms = now_ms();
-            s->mouse_combo_triggered = 0;
-        }
-        if (ev->value == 0 && (!s->select_pressed || !s->thumbr_pressed)) {
-            s->mouse_combo_triggered = 0;
-        }
-    }
+static void feed_hold_combos(struct mirror_state *s, const struct input_event *ev) {
+    long long now = now_ms();
+    hold_combo_feed(&s->kill_combo, &s->kill_app_trigger, ev, now);
+    hold_combo_feed(&s->mouse_combo, &s->mouse_trigger, ev, now);
 }
 
 // Forget every combo key and hold. Used around a capture step: the step swallows events before the
@@ -683,62 +875,19 @@ static void update_combo_tracking(struct mirror_state *s, const struct input_eve
 // later Start alone would complete Select+Start. Failing closed is the safe side: a key still held
 // when the step ends simply has to be pressed again to count.
 static void reset_combos(struct mirror_state *s) {
-    s->select_pressed = 0;
-    s->start_pressed = 0;
-    s->thumbr_pressed = 0;
-    s->combo_triggered = 0;
-    s->combo_pressed_at_ms = 0;
-    s->mouse_combo_triggered = 0;
-    s->mouse_combo_pressed_at_ms = 0;
+    hold_combo_reset(&s->kill_combo);
+    hold_combo_reset(&s->mouse_combo);
+    tap_combo_reset(&s->back_combo);
 }
 
-// Home-as-Back: swallow the Home button entirely (press, repeat and release) so the target never
-// sees a Home-down without its up, and inject Back once, on the release of a short press. A long
-// hold (powering the pad off) sends nothing. Returns 1 if the event was consumed (must not be
-// forwarded).
-static int handle_home_as_back(struct mirror_state *s, const struct input_event *ev) {
-    if (ev->type != EV_KEY || !is_home_button(ev->code)) {
-        return 0;
+// Send Back on a tap of its trigger. Returns 1 if the event was consumed (must not be forwarded).
+static int handle_back(struct mirror_state *s, const struct input_event *ev) {
+    enum tap_result result = tap_combo_feed(&s->back_combo, &s->back_trigger, s->home_as_back, ev,
+                                            now_ms(), HOME_AS_BACK_MAX_PRESS_MS);
+    if (result == TAP_FIRE) {
+        run_command("input keyevent 4");
     }
-    // Keep swallowing a press we already swallowed even if the setting was turned off mid-hold: the
-    // target never saw that key go down, so letting its release through would be a release out of
-    // nowhere. The press finishes under the rules it started with.
-    if (!s->home_as_back && !s->home_swallowed) {
-        return 0;
-    }
-    // The mirror image: a press the target already saw (the setting came on mid-hold) must reach
-    // the target's release too, or Home stays stuck down there.
-    if (!s->home_swallowed && ev->value != 1) {
-        return 0;
-    }
-    if (ev->value == 1) {
-        s->home_swallowed = 1;
-        s->home_pressed_at_ms = now_ms();
-    } else if (ev->value == 0) {
-        int short_press = now_ms() - s->home_pressed_at_ms < HOME_AS_BACK_MAX_PRESS_MS;
-        s->home_swallowed = 0;
-        if (short_press) {
-            run_command("input keyevent 4");
-        }
-    }
-    return 1;
-}
-
-// Advance the Select+Start "close app" combo on a Select/Start event.
-static void handle_kill_combo_event(struct mirror_state *s, const struct input_event *ev) {
-    if (!s->combo_hold_kill_app || ev->type != EV_KEY ||
-        !(is_select_button(ev->code) || is_start_button(ev->code))) {
-        return;
-    }
-    // Only arms the hold; maybe_fire_kill_combo decides when it has lasted long enough.
-    if (ev->value == 1 && s->select_pressed && s->start_pressed) {
-        s->combo_pressed_at_ms = now_ms();
-        s->combo_triggered = 0;
-    }
-    if (ev->value == 0 && !s->select_pressed && !s->start_pressed) {
-        s->combo_triggered = 0;
-        s->combo_pressed_at_ms = 0;
-    }
+    return result != TAP_PASS;
 }
 
 // Forward one event to the target: apply the Nintendo face-button swap, record what the target now
@@ -777,34 +926,484 @@ static int forward_event(struct mirror_state *s, const struct input_event *ev) {
     return 0;
 }
 
+// Everything one batch of source events does: the capture step, the combos, Back, the
+// pointer, and forwarding. Shared by the evdev and usbfs sources. Returns -1 when the target can no
+// longer be written, which ends the run.
+static int process_events(struct mirror_state *s, struct input_event *events, size_t event_count) {
+    for (size_t i = 0; i < event_count; i++) {
+        struct input_event *event = &events[i];
+
+        // The pointer keeps its own view of the sticks current in every mode. Tracked only while
+        // it was up, a stick still deflected when it went down (R3 is half of the toggle combo,
+        // and pressing it moves the stick) was remembered that way, and the next time the pointer
+        // came up it scrolled or drifted on its own until that stick was touched.
+        mouse_observe(&s->mouse, event);
+
+        // Capture first and alone: while the wizard has a step open the controller drives the
+        // wizard and nothing else — not the combos, not the mouse, and above all not the target.
+        if (capture_feed(&s->capture, event, s->source_axes, s->abs_neutral, now_ms())) {
+            continue;
+        }
+
+        // Follow the hold combos' buttons regardless of which feature is enabled.
+        if (event->type == EV_KEY) {
+            feed_hold_combos(s, event);
+        }
+
+        if (handle_back(s, event)) {
+            continue;
+        }
+
+        if (s->mouse.mode) {
+            // The pointer reports back what it cannot do itself. R1 asks for the notification
+            // shade because a mouse has no way to drag it down; the commands are idempotent
+            // enough that a stale view of it just costs the user one extra press.
+            if (mouse_handle_event(&s->mouse, event) == MOUSE_ACTION_TOGGLE_SHADE) {
+                run_command(s->shade_open ? "cmd statusbar collapse"
+                                          : "cmd statusbar expand-notifications");
+                s->shade_open = !s->shade_open;
+            }
+            continue;
+        }
+
+        if (forward_event(s, event) != 0) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+// "usb:BUS:DEV:IFACE" names a pad to read over usbfs. Returns 0 and fills the numbers, or -1 for
+// anything else (an evdev path included).
+static int parse_usb_source(const char *source, int *bus, int *dev, int *iface) {
+    if (source == NULL || strncmp(source, "usb:", 4) != 0) {
+        return -1;
+    }
+    int values[3];
+    const char *p = source + 4;
+    for (int i = 0; i < 3; i++) {
+        if (*p < '0' || *p > '9') {
+            return -1;
+        }
+        long value = 0;
+        while (*p >= '0' && *p <= '9') {
+            value = value * 10 + (*p - '0');
+            if (value > 1000) {
+                return -1;
+            }
+            p++;
+        }
+        values[i] = (int)value;
+        if (i < 2) {
+            if (*p != ':') {
+                return -1;
+            }
+            p++;
+        }
+    }
+    if (*p != '\0' || values[0] < 1 || values[0] > 255 || values[1] < 1 || values[1] > 127 ||
+        values[2] > 31) {
+        return -1;
+    }
+    *bus = values[0];
+    *dev = values[1];
+    *iface = values[2];
+    return 0;
+}
+
+// The pad output of an SDL source: SDL plays a rumble for the length it is given, and the motor
+// output still sends the stop when it is due, so an effect stopped early stops at once.
+static int sdl_motor_send(void *ctx, unsigned short strong, unsigned short weak, unsigned short duration_ms) {
+    (void)ctx;
+    return sdl->rumble(strong, weak, duration_ms);
+}
+
+static int sdl_out_open(struct pad_out *o) {
+    return motor_out_open(o, sdl_motor_send, NULL, NULL);
+}
+
+// Drain every event the source has queued in one read(): an evdev node, or the SDL thread's pipe,
+// which carries the same struct input_event batches. Returns -1 when the run must end (the source
+// is gone, or the target cannot be written), else 0.
+//
+// The mode is decided once per batch (maybe_toggle_mouse_mode in the loop); a batch spans
+// microseconds, far below the 500ms toggle hold, so processing it under a single mode matches the old
+// event-at-a-time loop.
+static int source_read(struct mirror_state *s) {
+    struct input_event events[EVENT_BATCH_SIZE];
+    ssize_t bytes_read = read(s->source_fd, events, sizeof(events));
+    if (bytes_read == 0) {
+        fprintf(stderr, "source closed\n");
+        return -1;
+    }
+    if (bytes_read < 0) {
+        if (errno == EINTR || errno == EAGAIN) {
+            return 0;
+        }
+        fprintf(stderr, "Read error from the source: %s\n", strerror(errno));
+        return -1;
+    }
+    size_t event_count = (size_t)bytes_read / sizeof(struct input_event);
+    if (event_count == 0) {
+        fprintf(stderr, "Short read from the source: %zd bytes\n", bytes_read);
+        return 0;
+    }
+    if (process_events(s, events, event_count) != 0) {
+        fprintf(stderr, "Write error to the target: %s\n", strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+
+enum input_driver { INPUT_DRIVER_AUTO, INPUT_DRIVER_SDL, INPUT_DRIVER_KERNEL };
+
+// How long SDL may take to open a pad (its driver's handshake included) before the kernel takes it.
+static const int SDL_OPEN_TIMEOUT_MS = 3000;
+
+// --input-driver: auto (SDL when it has a driver for the pad, else the kernel) and sdl behave alike
+// for now: both fall back to the kernel. kernel never starts SDL.
+static int parse_input_driver(const char *value, int *out) {
+    if (strcmp(value, "auto") == 0) {
+        *out = INPUT_DRIVER_AUTO;
+    } else if (strcmp(value, "sdl") == 0) {
+        *out = INPUT_DRIVER_SDL;
+    } else if (strcmp(value, "kernel") == 0) {
+        *out = INPUT_DRIVER_KERNEL;
+    } else {
+        return -1;
+    }
+    return 0;
+}
+
+// Append the nodes the daemon holds to the --hide-node list, each once and only while there is room.
+// The daemon hides its own nodes itself: the app could only name them once Android listed them,
+// one at a time, and each new name restarted the mirror.
+static void add_held_nodes(const char **paths, int *count, int max, char (*held)[64], int held_count) {
+    for (int i = 0; i < held_count; i++) {
+        int seen = 0;
+        for (int j = 0; j < *count && !seen; j++) {
+            seen = strcmp(paths[j], held[i]) == 0;
+        }
+        if (!seen && *count < max) {
+            paths[(*count)++] = held[i];
+        }
+    }
+}
+
+// Everything open_source opened, closed again on a start that goes no further.
+static void close_source(struct mirror_state *s) {
+    if (s->sdl_active) {
+        sdl_source_stop(s);
+    }
+    if (s->source_fd >= 0) {
+        close(s->source_fd);
+        s->source_fd = -1;
+    }
+    if (s->grab_fd >= 0) {
+        close(s->grab_fd);
+        s->grab_fd = -1;
+    }
+    for (int i = 0; i < s->sibling_count; i++) {
+        close(s->sibling_fds[i]);
+    }
+    s->sibling_count = 0;
+}
+
+// `node` when it is one of the nodes in `owned` (the daemon holds it, so it may be hidden whatever its
+// vendor), else `fallback`, the source's own.
+static dev_t own_rdev_for(const dev_t *owned, int count, dev_t node, dev_t fallback) {
+    for (int i = 0; i < count; i++) {
+        if (owned[i] == node) {
+            return node;
+        }
+    }
+    return fallback;
+}
+
+// "sdl:<path>#<n>", as the scan lists a pad: SDL's device path and the pad's order there (0-15).
+static int parse_sdl_source(const char *source, char *path, size_t path_size, int *index) {
+    if (strncmp(source, "sdl:", 4) != 0) {
+        return -1;
+    }
+    const char *rest = source + 4;
+    const char *hash = strrchr(rest, '#');
+    if (hash == NULL || hash == rest || (size_t)(hash - rest) >= path_size) {
+        return -1;
+    }
+    const char *digits = hash + 1;
+    int value = 0;
+    if (*digits == '\0' || strlen(digits) > 2) {
+        return -1;
+    }
+    for (const char *p = digits; *p != '\0'; p++) {
+        if (*p < '0' || *p > '9') {
+            return -1;
+        }
+        value = value * 10 + (*p - '0');
+    }
+    if (value > 15) {
+        return -1;
+    }
+    memcpy(path, rest, (size_t)(hash - rest));
+    path[hash - rest] = '\0';
+    *index = value;
+    return 0;
+}
+
+/*
+ * Try to have SDL read the source: an evdev node through its pad's hidraw node, a "usb:" source
+ * through libusb. Returns 0 with `source_fd` set to SDL's event pipe, or -1 when the kernel is to
+ * read it (driver "kernel", no HIDAPI device behind the source, or SDL did not open it in time).
+ *
+ * A USB interface is recorded BEFORE SDL starts, because SDL detaches its kernel driver: a KILL
+ * from then on leaves the record the heal uses to give the pad back.
+ */
+static int choose_sdl(struct mirror_state *s, const char *source_path, const char *sysfs_root, int driver) {
+    snprintf(s->input_driver, sizeof(s->input_driver), "kernel");
+    s->open_pad[0] = '\0';
+    if (driver == INPUT_DRIVER_KERNEL) {
+        return -1;
+    }
+    char path[256];
+    int index = -1;
+    int bus = 0, dev = 0, iface = 0;
+    int usb = parse_usb_source(source_path, &bus, &dev, &iface) == 0;
+    if (parse_sdl_source(source_path, path, sizeof(path), &index) == 0) {
+        // Named as the scan listed it. A libusb device is recorded like a usb: source.
+        usb = sdl_usb_numbers(sysfs_root, path, &bus, &dev, &iface) == 0;
+        if (usb && usb_state_write(s->usb_state_path, bus, dev, iface) != 0) {
+            fprintf(stderr, "sdl: cannot record the USB pad; not handing it to SDL\n");
+            return -1;
+        }
+    } else if (usb) {
+        if (sdl_resolve_usb(sysfs_root, bus, dev, iface, path, sizeof(path)) != 0) {
+            return -1;
+        }
+        if (usb_state_write(s->usb_state_path, bus, dev, iface) != 0) {
+            fprintf(stderr, "sdl: cannot record the USB pad; not handing it to SDL\n");
+            return -1;
+        }
+    } else {
+        const char *name = strrchr(source_path, '/');
+        name = name != NULL ? name + 1 : source_path;
+        if (sdl_resolve_evdev(sysfs_root, name, path, sizeof(path)) != 0) {
+            return -1;  // no hidraw node: not a pad SDL has a HIDAPI driver for
+        }
+    }
+    struct sdl_info info;
+    memset(&info, 0, sizeof(info));
+    int fd = sdl->start(path, index, SDL_OPEN_TIMEOUT_MS, &info);
+    if (fd < 0) {
+        // start() has stopped SDL already, so a detached driver is back: the record is settled.
+        if (usb && s->usb_state_path != NULL) {
+            unlink(s->usb_state_path);
+        }
+        fprintf(stderr, "sdl: did not open %s; the kernel driver reads %s\n", path, source_path);
+        return -1;
+    }
+    s->source_fd = fd;
+    s->sdl_active = 1;
+    s->sdl_usb = usb;
+    s->sdl_can_rumble = info.can_rumble;
+    snprintf(s->input_driver, sizeof(s->input_driver), "sdl %s", info.driver);
+    char syspath[256] = "";
+    if (sdl_syspath(sysfs_root, path, syspath, sizeof(syspath)) != 0) {
+        syspath[0] = '\0';
+    }
+    if (sdl_scan_format(&info, path, info.n, syspath, s->open_pad, sizeof(s->open_pad)) < 0) {
+        s->open_pad[0] = '\0';
+    }
+    fprintf(stderr, "sdl: reading %s through %s (%s, %04x:%04x)\n", source_path, path, info.driver,
+            info.vendor, info.product);
+    return 0;
+}
+
+/*
+ * Open the source: through SDL when it has a driver for the pad, else the evdev node itself. Returns
+ * 0 with `source_fd` set (and, under SDL, `grab_fd` the evdev node it keeps), or -1 having said why.
+ *
+ * A "usb:" or "sdl:" source has no kernel path: the first is a pad no kernel driver here reads (or
+ * reads without rumble), the second a pad as SDL listed it. Without SDL the run ends with "no
+ * driver" and the supervisor holds, as for any start that fails.
+ */
+static int open_source(struct mirror_state *s, const char *source_path, const char *sysfs_root, int driver) {
+    int bus = 0, dev = 0, iface = 0, index = 0;
+    char sdl_path[256];
+    const int usb = parse_usb_source(source_path, &bus, &dev, &iface) == 0;
+    const int named = parse_sdl_source(source_path, sdl_path, sizeof(sdl_path), &index) == 0;
+    if (usb || named) {
+        // A claim a crashed daemon left is handed back to the kernel first, so this one starts clean.
+        usb_heal_from_state(s->usb_state_path);
+    }
+    if (choose_sdl(s, source_path, sysfs_root, driver) == 0) {
+        if (usb) {
+            return 0;
+        }
+        if (named) {
+            // The pad's own evdev nodes, if the firmware left them: held like an evdev source's, so
+            // Android never reads the pad twice (its kernel driver may even misread the reports
+            // SDL's driver switches it to) and --hide-node may hide them. Optional: a republished
+            // pad has none, and its twin is hidden by vendor.
+            char events[MAX_SIBLINGS + 1][64];
+            const char *base = strncmp(sdl_path, "/dev/", 5) == 0 ? sdl_path + 5 : NULL;
+            int found = base != NULL ? sdl_resolve_hidraw_evdevs(sysfs_root, base, events, MAX_SIBLINGS + 1) : 0;
+            for (int i = 0; i < found; i++) {
+                int fd = open(events[i], O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+                if (fd < 0) {
+                    fprintf(stderr, "sdl: cannot hold %s (%s); the run goes on without it\n", events[i], strerror(errno));
+                    continue;
+                }
+                memcpy(s->held_paths[s->held_count++], events[i], sizeof(events[i]));
+                if (s->grab_fd < 0) {
+                    s->grab_fd = fd;
+                } else {
+                    s->sibling_fds[s->sibling_count++] = fd;
+                }
+            }
+            return 0;
+        }
+        // The pad's evdev node stays ours: grabbed and hidden, so Android never sees it twice.
+        s->grab_fd = open(source_path, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+        if (s->grab_fd < 0) {
+            fprintf(stderr, "Failed to open source %s: %s\n", source_path, strerror(errno));
+            sdl_source_stop(s);
+            return -1;
+        }
+        return 0;
+    }
+    if (usb || named || strncmp(source_path, "sdl:", 4) == 0) {
+        fprintf(stderr, "no driver for %s: SDL did not open it\n", source_path);
+        return -1;
+    }
+    s->source_fd = open(source_path, O_RDONLY | O_CLOEXEC);
+    if (s->source_fd < 0) {
+        fprintf(stderr, "Failed to open source %s: %s\n", source_path, strerror(errno));
+        return -1;
+    }
+    return 0;
+}
+
+#define POLL_SLOTS 4
+
+// Where each watched fd sits in the poll set; -1 when it is not watched.
+struct poll_index {
+    int source;
+    int grab;
+    int control;
+    int sink;
+};
+
+// The fds the loop waits on: the source (and, under SDL, the evdev node it keeps grabbed), the
+// control fifo, and the rumble sink. Rebuilt every pass, so a reload never drops the source.
+static int build_poll_set(const struct mirror_state *s, struct pollfd *fds, struct poll_index *at) {
+    memset(fds, 0, sizeof(*fds) * POLL_SLOTS);
+    at->grab = at->control = at->sink = -1;
+    int count = 0;
+    fds[count].fd = s->source_fd;
+    fds[count].events = POLLIN;
+    at->source = count++;
+    if (s->grab_fd >= 0) {
+        fds[count].fd = s->grab_fd;
+        fds[count].events = POLLIN;
+        at->grab = count++;
+    }
+    if (s->control_fd >= 0) {
+        fds[count].fd = s->control_fd;
+        fds[count].events = POLLIN;
+        at->control = count++;
+    }
+    if (rumble_sink_active(&s->sink)) {
+        fds[count].fd = s->sink.fd;
+        fds[count].events = POLLIN;
+        at->sink = count++;
+    }
+    return count;
+}
+
+// How long a scan lets SDL's drivers finish their handshakes before it lists the pads.
+static const int SCAN_SETTLE_MS = 1000;
+
+static void print_scanned_pad(const struct sdl_info *info, const char *path, int n, void *ctx) {
+    (void)ctx;
+    if (!sdl_scan_wants(info, path)) {
+        return;
+    }
+    char syspath[256] = "";
+    if (sdl_syspath("/sys", path, syspath, sizeof(syspath)) != 0) {
+        syspath[0] = '\0';
+    }
+    char line[768];
+    if (sdl_scan_format(info, path, n, syspath, line, sizeof(line)) > 0) {
+        fputs(line, stdout);
+    }
+}
+
+// --scan [--skip PATH]: list the pads SDL can drive (see sdl_scan.h), leaving PATH, the pad a
+// running mirror reads, unopened.
+static int run_scan(int argc, char **argv) {
+    const char *skip = NULL;
+    for (int i = 2; i < argc; i++) {
+        if (strcmp(argv[i], "--skip") == 0 && i + 1 < argc) {
+            skip = argv[++i];
+        } else {
+            fprintf(stderr, "--scan: unknown argument %s\n", argv[i]);
+            return EXIT_FAILURE;
+        }
+    }
+    int scanned = sdl->scan(SCAN_SETTLE_MS, skip, print_scanned_pad, NULL);
+    fflush(stdout);
+    return scanned == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}
+
+// Put back what a crashed session left behind: hidden nodes first (a pad missing from every game is
+// the worse loss), then a USB pad it took from its kernel driver, then the vibration setting. Any of
+// the files may be absent.
+static int heal(const char *hidden_state_path, const char *rumble_state_path, const char *usb_state_path) {
+    restore_from_state_file(hidden_state_path);
+    usb_heal_from_state(usb_state_path);
+    return vibrate_setting_restore(rumble_state_path) == 0 ? 0 : -1;
+}
+
 int main(int argc, char **argv) {
-    // Heal mode (no mirroring): restore nodes a crashed session left hidden, then exit. Invoked as
-    // `input_mirror --heal --hidden-state-file PATH`. Detected up front so the source/target
-    // positional args aren't required.
+    // Scan mode (no mirroring): list the pads SDL can drive, see sdl_scan.h.
+    if (argc >= 2 && strcmp(argv[1], "--scan") == 0) {
+        return run_scan(argc, argv);
+    }
+
+    // Heal mode (no mirroring): restore nodes a crashed session left hidden and the vibration
+    // setting it changed, then exit. Invoked as
+    // `input_mirror --heal [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH]`. Detected up front
+    // so the source/target positional args aren't required.
     {
-        int heal = 0;
+        int healing = 0;
         const char *state = NULL;
+        const char *rumble_state = NULL;
+        const char *usb_state = NULL;
         for (int i = 1; i < argc; i++) {
             if (strcmp(argv[i], "--heal") == 0) {
-                heal = 1;
+                healing = 1;
             } else if (strcmp(argv[i], "--hidden-state-file") == 0 && i + 1 < argc) {
                 state = argv[++i];
+            } else if (strcmp(argv[i], "--rumble-state-file") == 0 && i + 1 < argc) {
+                rumble_state = argv[++i];
+            } else if (strcmp(argv[i], "--usb-state-file") == 0 && i + 1 < argc) {
+                usb_state = argv[++i];
             }
         }
-        if (heal) {
+        if (healing) {
             // A heal takes milliseconds, but its middle — a node staged outside /dev/input and not yet
             // linked in — must not be cut short: the app stops every input_mirror by name, a heal
             // included. Ignoring the polite signals lets it finish; SIGKILL still ends it.
             signal(SIGTERM, SIG_IGN);
             signal(SIGINT, SIG_IGN);
             signal(SIGHUP, SIG_IGN);
-            restore_from_state_file(state);
+            heal(state, rumble_state, usb_state);
             return EXIT_SUCCESS;
         }
     }
 
     if (argc < 3) {
-        fprintf(stderr, "Usage: %s /dev/input/eventSOURCE /dev/input/eventTARGET [--home-as-back] [--combo-hold-kill-app] [--virtual-mouse] [--nintendo-layout] [--hide-node PATH]... [--hidden-state-file PATH] [--config-file PATH] [--control-fifo PATH] [--capture-file PATH] [--pid-file PATH] [--heartbeat-file PATH]\n       %s --heal --hidden-state-file PATH\n", argv[0], argv[0]);
+        fprintf(stderr, "Usage: %s /dev/input/eventSOURCE /dev/input/eventTARGET [--home-as-back] [--combo-hold-kill-app] [--virtual-mouse] [--nintendo-layout] [--hide-node PATH]... [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH] [--input-driver auto|sdl|kernel] [--config-file PATH] [--control-fifo PATH] [--capture-file PATH] [--pid-file PATH] [--heartbeat-file PATH]\n       %s --heal [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH]\n       %s --scan [--skip PATH]\n", argv[0], argv[0], argv[0]);
         return EXIT_FAILURE;
     }
 
@@ -813,6 +1412,8 @@ int main(int argc, char **argv) {
     const char *pid_file_path = NULL;
     const char *heartbeat_file_path = NULL;
     const char *hidden_state_path = NULL;
+    const char *rumble_state_path = NULL;
+    const char *usb_state_path = NULL;
     const char *config_path = NULL;
     const char *control_fifo_path = NULL;
     const char *capture_file_path = NULL;
@@ -820,6 +1421,7 @@ int main(int argc, char **argv) {
     int combo_hold_kill_app = 0;
     int virtual_mouse = 0;
     int nintendo_layout = 0;
+    int input_driver = INPUT_DRIVER_AUTO;
     const char *hide_paths[MAX_HIDE_NODES];
     int hide_count = 0;
 
@@ -831,6 +1433,24 @@ int main(int argc, char **argv) {
 
         if (strcmp(argv[index], "--hidden-state-file") == 0 && index + 1 < argc) {
             hidden_state_path = argv[++index];
+            continue;
+        }
+
+        if (strcmp(argv[index], "--rumble-state-file") == 0 && index + 1 < argc) {
+            rumble_state_path = argv[++index];
+            continue;
+        }
+
+        if (strcmp(argv[index], "--usb-state-file") == 0 && index + 1 < argc) {
+            usb_state_path = argv[++index];
+            continue;
+        }
+
+        if (strcmp(argv[index], "--input-driver") == 0 && index + 1 < argc) {
+            if (parse_input_driver(argv[++index], &input_driver) != 0) {
+                fprintf(stderr, "Unknown input driver: %s\n", argv[index]);
+                return EXIT_FAILURE;
+            }
             continue;
         }
 
@@ -894,11 +1514,10 @@ int main(int argc, char **argv) {
     signal(SIGCHLD, SIG_IGN);
 
     struct mirror_state s;
-    memset(&s, 0, sizeof(s));
-    mouse_init(&s.mouse);
-    s.control_fd = -1;
-    s.heartbeat_fd = -1;
+    init_state(&s);
     s.heartbeat_file_path = heartbeat_file_path;
+    s.rumble_state_path = rumble_state_path;
+    s.usb_state_path = usb_state_path;
     s.home_as_back = home_as_back;
     s.combo_hold_kill_app = combo_hold_kill_app;
     s.virtual_mouse = virtual_mouse;
@@ -906,16 +1525,31 @@ int main(int argc, char **argv) {
     s.capture.first_axis = -1;
     s.capture.log_path = capture_file_path;
 
-    s.source_fd = open(source_path, O_RDONLY | O_CLOEXEC);
-    if (s.source_fd < 0) {
-        fprintf(stderr, "Failed to open source %s: %s\n", source_path, strerror(errno));
+    // Announced before the source opens: SDL's handshake can take seconds, and an app that sees no
+    // pid file and no heartbeat by then takes the start for failed and launches another daemon.
+    write_pid_file(pid_file_path);
+    write_heartbeat(&s);
+
+    if (strncmp(source_path, "sdl:", 4) == 0) {
+        // An sdl: source holds every node of its pad, found by name now: a node a crashed session
+        // left hidden must be back first, or it is missed and left for Android to read.
+        restore_from_state_file(hidden_state_path);
+    }
+    if (open_source(&s, source_path, "/sys", input_driver) != 0) {
         return EXIT_FAILURE;
     }
+    if (!keep_running) {
+        // Stopped while the pad was opening: leave now, before anything is grabbed or hidden.
+        close_source(&s);
+        return EXIT_SUCCESS;
+    }
+    // The node to grab and hide as our own source: the evdev source, or the node SDL's pad keeps.
+    const int grab_target = s.sdl_active ? s.grab_fd : s.source_fd;
 
     s.target_fd = open(target_path, O_RDWR | O_CLOEXEC);
     if (s.target_fd < 0) {
         fprintf(stderr, "Failed to open target %s: %s\n", target_path, strerror(errno));
-        close(s.source_fd);
+        close_source(&s);
         return EXIT_FAILURE;
     }
 
@@ -931,27 +1565,31 @@ int main(int argc, char **argv) {
     //
     // The travel is what lets a remapped axis be rescaled between controllers that disagree about
     // their ranges (a trigger reporting 0..255 into one expecting -32767..32767, say).
-    mouse_bind_source_axes(&s.mouse, s.source_fd);
-    query_axis_ranges(s.source_fd, s.source_axes);
+    if (s.sdl_active) {
+        // SDL's gamepad API has one travel for every pad: the one sdl_map writes.
+        sdl_axis_ranges(s.source_axes);
+        mouse_bind_axis_ranges(&s.mouse, s.source_axes);
+    } else {
+        mouse_bind_source_axes(&s.mouse, s.source_fd);
+        query_axis_ranges(s.source_fd, s.source_axes);
+    }
     query_axis_ranges(s.target_fd, s.target_axes);
+    settle_target_rest(s.target_axes);
     for (int code = 0; code < ABS_CNT; code++) {
         // The capture step measures deflection from the SOURCE's rest; the target side starts out
         // believing its own rest, which is what release_target_holds puts it back to.
         s.abs_neutral[code] = s.source_axes[code].rest;
         s.abs_last[code] = s.target_axes[code].rest;
     }
+    reset_target(&s);
 
     // A config file, when present, is the authority; the command-line flags are only what to start
     // from if it is missing or unreadable. Reading it here also means a daemon restarted for an
     // unrelated reason (a reconnect, a crash) comes back with whatever the user last chose rather
     // than with the flags of whichever launch happened to create it.
     if (config_path != NULL) {
-        struct config from_flags = {
-            .home_as_back = s.home_as_back,
-            .combo_hold_kill_app = s.combo_hold_kill_app,
-            .virtual_mouse = s.virtual_mouse,
-            .generation = 0,
-        };
+        struct config from_flags;
+        running_config(&s, &from_flags);
         struct config initial = from_flags;
         if (parse_config(config_path, &from_flags, &initial) == 0) {
             apply_config(&s, &initial);
@@ -965,18 +1603,23 @@ int main(int argc, char **argv) {
     // Created once and kept for the whole session, so it has long been enumerated when it is needed.
     mouse_create_touch_device(&s.mouse);
 
-    if (ioctl(s.source_fd, EVIOCGRAB, 1) < 0) {
+    // A USB interface SDL holds is already ours alone; an evdev node needs the grab.
+    if (grab_target >= 0 && ioctl(grab_target, EVIOCGRAB, 1) < 0) {
         fprintf(stderr, "Failed to grab source %s: %s\n", source_path, strerror(errno));
         mouse_destroy(&s.mouse);
         if (s.control_fd >= 0) {
             close(s.control_fd);
         }
         close(s.target_fd);
-        close(s.source_fd);
+        close_source(&s);
         return EXIT_FAILURE;
     }
+    for (int i = 0; i < s.sibling_count; i++) {
+        if (ioctl(s.sibling_fds[i], EVIOCGRAB, 1) < 0) {
+            fprintf(stderr, "sdl: cannot grab a node of the pad: %s\n", strerror(errno));
+        }
+    }
 
-    write_pid_file(pid_file_path);
     write_heartbeat(&s);
 
     // Heal anything a previous crashed session left hidden before we hide this session's set —
@@ -991,15 +1634,48 @@ int main(int argc, char **argv) {
     // The grabbed source's device number: a node carrying it is our own source by construction, so it
     // may be hidden whatever its vendor (see hide_node).
     struct stat source_st;
-    dev_t source_rdev = fstat(s.source_fd, &source_st) == 0 ? source_st.st_rdev : 0;
+    const int rdev_fd = s.sdl_active ? s.grab_fd : s.source_fd;
+    dev_t source_rdev = rdev_fd >= 0 && fstat(rdev_fd, &source_st) == 0 ? source_st.st_rdev : 0;
     // The target carries the hide vendor by definition, so the vendor check alone would let it go:
     // it is named here to be refused outright.
     struct stat target_st;
     dev_t target_rdev = fstat(s.target_fd, &target_st) == 0 ? target_st.st_rdev : 0;
+    add_held_nodes(hide_paths, &hide_count, MAX_HIDE_NODES, s.held_paths, s.held_count);
+    // Under SDL, every node of the pad we hold counts as our own.
+    dev_t owned[MAX_SIBLINGS + 1];
+    int owned_count = 0;
+    for (int i = 0; i < s.sibling_count; i++) {
+        struct stat st;
+        if (fstat(s.sibling_fds[i], &st) == 0) {
+            owned[owned_count++] = st.st_rdev;
+        }
+    }
     for (int i = 0; i < hide_count; i++) {
-        hide_node(hide_paths[i], &hidden[i], hide_vendor, source_rdev, target_rdev);
+        struct stat node_st;
+        dev_t own = source_rdev;
+        if (stat(hide_paths[i], &node_st) == 0) {
+            own = own_rdev_for(owned, owned_count, node_st.st_rdev, source_rdev);
+        }
+        hide_node(hide_paths[i], &hidden[i], hide_vendor, own, target_rdev);
     }
     write_hidden_state(hidden_state_path, hidden, hide_count);
+
+    // Rumble is a bonus on top of the mirror: a pad we cannot drive just gets none.
+    int pad_opened;
+    if (s.sdl_active) {
+        pad_opened = s.sdl_can_rumble ? sdl_out_open(&s.pad) : -1;
+    } else {
+        pad_opened = pad_out_open(&s.pad, s.source_fd);
+    }
+    pad_out_set_strength(&s.pad, s.rumble_strength);
+    if (pad_opened == 0 && s.activation_buzz) {
+        pad_out_rumble(&s.pad, 0x8000, 0x8000, 250);
+    }
+    // A setting a previous daemon left switched on is recorded in the state file still, and
+    // rumble_sync keeps that record rather than writing its own over it.
+    s.rumble_started = 1;
+    rumble_sync(&s);
+    write_heartbeat(&s);
 
     while (keep_running) {
         int timeout_ms = compute_loop_timeout(&s);
@@ -1028,18 +1704,11 @@ int main(int argc, char **argv) {
         // Watch the source and the control fifo together. Adding the fifo here rather than checking
         // it on a timer is what keeps a settings change effectively instant while leaving the grab,
         // and the forwarding path, completely untouched.
-        struct pollfd fds[2];
-        memset(fds, 0, sizeof(fds));
-        fds[0].fd = s.source_fd;
-        fds[0].events = POLLIN;
-        int poll_count = 1;
-        int control_index = -1;
-        if (s.control_fd >= 0) {
-            fds[1].fd = s.control_fd;
-            fds[1].events = POLLIN;
-            control_index = 1;
-            poll_count = 2;
-        }
+        struct pollfd fds[POLL_SLOTS];
+        struct poll_index at;
+        int poll_count = build_poll_set(&s, fds, &at);
+        const int control_index = at.control;
+        const int sink_index = at.sink;
 
         int poll_result = poll(fds, (nfds_t)poll_count, timeout_ms);
         if (poll_result < 0) {
@@ -1049,6 +1718,17 @@ int main(int argc, char **argv) {
             fprintf(stderr, "Poll error from %s: %s\n", source_path, strerror(errno));
             break;
         }
+
+        if (sink_index >= 0 && fds[sink_index].revents != 0) {
+            if (rumble_sink_handle(&s.sink) != 0) {
+                fprintf(stderr, "rumble: sink failed; rumble off\n");
+                rumble_stop(&s);
+                s.rumble_state = RUMBLE_OFF;
+            }
+        }
+
+        // A usbfs rumble ends here, not in a kernel timer.
+        motor_out_tick(&s.pad, now_ms());
 
         // Both holds may complete with or without a new event, so check them on every loop.
         maybe_toggle_mouse_mode(&s);
@@ -1066,21 +1746,23 @@ int main(int argc, char **argv) {
         } else if (command == CONTROL_CAPTURE_STICK) {
             capture_begin(&s.capture, CAPTURE_STICK, now_ms());
             reset_combos(&s);
+        } else if (command == CONTROL_CAPTURE_CHORD) {
+            capture_begin(&s.capture, CAPTURE_CHORD, now_ms());
+            reset_combos(&s);
         } else if (command == CONTROL_CAPTURE_OFF) {
             capture_end(&s.capture);
             reset_combos(&s);
         } else if (command == CONTROL_MONITOR_ON) {
             monitor_begin(&s.capture, now_ms());
+            monitor_ranges(&s.capture, s.target_axes, s.abs_last);
         } else if (command == CONTROL_MONITOR_OFF) {
             monitor_end(&s.capture);
+        } else if (command == CONTROL_RUMBLE_TEST) {
+            pad_out_rumble(&s.pad, 0xffff, 0xffff, 500);
         }
         if (command == CONTROL_RELOAD) {
-            struct config running = {
-                .home_as_back = s.home_as_back,
-                .combo_hold_kill_app = s.combo_hold_kill_app,
-                .virtual_mouse = s.virtual_mouse,
-                .generation = s.config_generation,
-            };
+            struct config running;
+            running_config(&s, &running);
             struct config next = running;
             if (parse_config(config_path, &running, &next) == 0) {
                 apply_config(&s, &next);
@@ -1100,83 +1782,31 @@ int main(int argc, char **argv) {
         // worst possible answer: the user sees "on" and the pad does nothing. Leaving through the
         // normal shutdown puts the hidden node back and lets the supervisor start a fresh daemon on
         // whatever node the controller comes back as.
-        if (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+        if (fds[at.source].revents & (POLLERR | POLLHUP | POLLNVAL)) {
             fprintf(stderr, "source %s went away (revents 0x%x); shutting down\n",
-                    source_path, fds[0].revents);
+                    source_path, fds[at.source].revents);
             break;
         }
-
-        if (!(fds[0].revents & POLLIN)) {
-            continue;
-        }
-
-        // Drain every event the source has queued in one read(). The mode is decided once per
-        // batch (maybe_toggle_mouse_mode above); a batch spans microseconds, far below the 500ms
-        // toggle hold, so processing it under a single mode matches the old event-at-a-time loop.
-        struct input_event events[EVENT_BATCH_SIZE];
-        ssize_t bytes_read = read(s.source_fd, events, sizeof(events));
-        if (bytes_read == 0) {
-            break;
-        }
-        if (bytes_read < 0) {
-            if (errno == EINTR) {
-                continue;
-            }
-            fprintf(stderr, "Read error from %s: %s\n", source_path, strerror(errno));
-            break;
-        }
-        size_t event_count = (size_t)bytes_read / sizeof(struct input_event);
-        if (event_count == 0) {
-            fprintf(stderr, "Short read from %s: %zd bytes\n", source_path, bytes_read);
-            continue;
-        }
-
-        int fatal_write_error = 0;
-        for (size_t i = 0; i < event_count; i++) {
-            struct input_event *event = &events[i];
-
-            // The pointer keeps its own view of the sticks current in every mode. Tracked only while
-            // it was up, a stick still deflected when it went down (R3 is half of the toggle combo,
-            // and pressing it moves the stick) was remembered that way, and the next time the pointer
-            // came up it scrolled or drifted on its own until that stick was touched.
-            mouse_observe(&s.mouse, event);
-
-            // Capture first and alone: while the wizard has a step open the controller drives the
-            // wizard and nothing else — not the combos, not the mouse, and above all not the target.
-            if (capture_feed(&s.capture, event, s.source_axes, s.abs_neutral, now_ms())) {
-                continue;
-            }
-
-            // Track Select/Start/R3 for both combos, regardless of which feature is enabled.
-            if (event->type == EV_KEY) {
-                update_combo_tracking(&s, event);
-            }
-
-            if (handle_home_as_back(&s, event)) {
-                continue;
-            }
-
-            handle_kill_combo_event(&s, event);
-
-            if (s.mouse.mode) {
-                // The pointer reports back what it cannot do itself. R1 asks for the notification
-                // shade because a mouse has no way to drag it down; the commands are idempotent
-                // enough that a stale view of it just costs the user one extra press.
-                if (mouse_handle_event(&s.mouse, event) == MOUSE_ACTION_TOGGLE_SHADE) {
-                    run_command(s.shade_open ? "cmd statusbar collapse"
-                                              : "cmd statusbar expand-notifications");
-                    s.shade_open = !s.shade_open;
-                }
-                continue;
-            }
-
-            if (forward_event(&s, event) != 0) {
-                fprintf(stderr, "Write error to %s: %s\n", target_path, strerror(errno));
-                fatal_write_error = 1;
+        if (at.grab >= 0) {
+            // The node SDL's pad keeps: its events are already coming through SDL. Drop them, and
+            // treat its loss like the source's.
+            if (fds[at.grab].revents & (POLLERR | POLLHUP | POLLNVAL)) {
+                fprintf(stderr, "source %s went away (revents 0x%x); shutting down\n",
+                        source_path, fds[at.grab].revents);
                 break;
             }
+            if (fds[at.grab].revents & POLLIN) {
+                struct input_event dropped[EVENT_BATCH_SIZE];
+                while (read(s.grab_fd, dropped, sizeof(dropped)) > 0) {
+                }
+            }
         }
-        if (fatal_write_error) {
+
+        if (!(fds[at.source].revents & POLLIN)) {
+            continue;
+        }
+
+        if (source_read(&s) != 0) {
             break;
         }
     }
@@ -1196,8 +1826,20 @@ int main(int argc, char **argv) {
         }
     }
 
-    if (ioctl(s.source_fd, EVIOCGRAB, 0) < 0) {
+    // Nothing the mirror held stays held on the handheld's pad once it is gone.
+    release_target_holds(&s);
+    // Then the pad's outputs, the USB claim, and the vibration setting, in that order.
+    shutdown_outputs(&s);
+
+    if (grab_target >= 0 && ioctl(grab_target, EVIOCGRAB, 0) < 0) {
         fprintf(stderr, "Failed to release source %s: %s\n", source_path, strerror(errno));
+    }
+    if (s.grab_fd >= 0) {
+        close(s.grab_fd);
+    }
+    for (int i = 0; i < s.sibling_count; i++) {
+        ioctl(s.sibling_fds[i], EVIOCGRAB, 0);
+        close(s.sibling_fds[i]);
     }
 
     // Shut mouse mode down the same way the user's own toggle does. Destroying the pointer device
@@ -1213,7 +1855,9 @@ int main(int argc, char **argv) {
         close(s.control_fd);
     }
     close(s.target_fd);
-    close(s.source_fd);
+    if (s.source_fd >= 0) {
+        close(s.source_fd);
+    }
     // Remove only files that are still ours. The app starts a replacement after waiting a bounded
     // time for us to go; if we outlived that wait, these paths may already belong to the new daemon,
     // and deleting its heartbeat would have its own watchdog shut it down five seconds later.

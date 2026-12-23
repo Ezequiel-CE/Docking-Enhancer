@@ -30,8 +30,13 @@ class MirrorStartAnnouncer {
     }
 
     /** The notice to show now, if any, given whether the mirror is running at the end of a tick. */
-    fun next(mirrorRunning: Boolean): Notice? {
+    fun next(mirrorRunning: Boolean, daemonAnswered: Boolean = mirrorRunning): Notice? {
         if (mirrorRunning) {
+            // Running only by the starting grace: wait for the daemon's own heartbeat, which it
+            // writes moments before it buzzes the controller, so the notice and the buzz coincide.
+            if (launched && !shownOn && !daemonAnswered) {
+                return null
+            }
             val announce = launched && !shownOn
             launched = false
             if (!announce) {
