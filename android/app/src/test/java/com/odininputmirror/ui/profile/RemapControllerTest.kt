@@ -172,6 +172,7 @@ class RemapControllerTest {
         @Volatile var bumps = 0
         override fun getSettings() = MirrorSettings()
         override fun saveStarted(request: MirrorStartRequest, startedAt: Long) = Unit
+        override fun addStartedHideNodes(nodes: List<String>) = Unit
         override fun setExpectedRunning(expectedRunning: Boolean) = Unit
         override fun setHomeAsBackEnabled(enabled: Boolean) = Unit
         override fun setComboHoldKillAppEnabled(enabled: Boolean) = Unit

@@ -1457,6 +1457,30 @@ class AndroidInputDeviceRepositoryTest {
         assertEquals("2dc8:310a/sn/E4AA8FA3BA", listed[1].stableId)
     }
 
+    // The scan lists an Xbox One pad its kernel driver still holds. Reading it through SDL is what gives
+    // it rumble, so it takes the place of the twin Android lists, which is the node to hide.
+    @Test
+    fun aScannedXboxOnePadReplacesTheTwinOfItsKernelPad() {
+        val real = procEntry("Microsoft Xbox One S pad", BUS_USB, 0x045e, 0x02ea)
+            .copy(sysfs = "$hub/1-1.2/1-1.2:1.0/input/input98")
+        val twin = procEntry("Microsoft Xbox One S pad", BUS_USB, ODIN_VENDOR, 0x0111)
+        val twinDevice = ControllerDevice(
+            name = twin.name, path = twin.path, guid = "twin", controllerNumber = 2, hideNodePath = twin.path,
+        )
+        val line = sdlLine(
+            "sdl:1-1.2:1.0#0", "045e:02ea", "030000005e040000ea02000001036800", "", "xboxone", "/sys$hub/1-1.2",
+            "Xbox One S Controller",
+        )
+
+        val listed = repository.withSdlPads(
+            listOf(odinPad, twinDevice), repository.sdlPadsFrom(line, null, listOf(real, twin)), listOf(real, twin),
+        )
+
+        assertEquals(listOf("/dev/input/event2", "sdl:1-1.2:1.0#0"), listed.map { it.path })
+        assertEquals("045e:02ea/port/1-1.2:1.0", listed[1].stableId)
+        assertEquals(twin.path, listed[1].hideNodePath)
+    }
+
     // Android lists the firmware's twin a few seconds after /proc has it. Read from /proc, the node to
     // hide is known on the first tick, so the mirror never starts without it and restarts to add it.
     @Test

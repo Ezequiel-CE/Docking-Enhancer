@@ -914,8 +914,22 @@ class MirrorUseCaseTest {
     }
 
     @Test
-    fun aNodeToHideThatTheRunningMirrorWasNotGivenRestartsIt() {
-        // The firmware twinned the pad after the mirror started: the new twin must be hidden too.
+    fun aNodeToHideThatTheRunningMirrorWasNotGivenIsHiddenLive() {
+        // The firmware twinned the pad after the mirror started: the new twin must be hidden too, and
+        // a restart for it would cut the game off seconds after plugging the pad.
+        val decision = ResolveAutoMirrorDecisionUseCase()(
+            dockActive = true,
+            devices = listOf(localController(), externalController(hideNodePath = "/dev/input/event12")),
+            settings = restartableSettings(),
+            mirrorRunning = true,
+            appliedGeneration = 0L,
+        )
+
+        assertEquals(AutoMirrorDecision.HideNodes(listOf("/dev/input/event12")), decision)
+    }
+
+    @Test
+    fun aLateNodeWaitsForADaemonThatHasNotReportedYet() {
         val decision = ResolveAutoMirrorDecisionUseCase()(
             dockActive = true,
             devices = listOf(localController(), externalController(hideNodePath = "/dev/input/event12")),
@@ -923,8 +937,22 @@ class MirrorUseCaseTest {
             mirrorRunning = true,
         )
 
-        assertTrue(decision is AutoMirrorDecision.Restart)
-        assertEquals(listOf("/dev/input/event12"), (decision as AutoMirrorDecision.Restart).request.hideNodes)
+        assertEquals(AutoMirrorDecision.Running, decision)
+    }
+
+    @Test
+    fun lateNodesAreRecordedOnlyOnceTheDaemonWasTold() {
+        val process = FakeMirrorProcessRepository(running = true)
+        val settings = FakeMirrorSettingsRepository(MirrorSettings(startedHideNodes = listOf("/dev/input/event9")))
+        val hide = HideLateNodesUseCase(process, settings)
+
+        process.hideDelivered = false
+        assertFalse(hide(listOf("/dev/input/event12")))
+        assertEquals(listOf("/dev/input/event9"), settings.state.startedHideNodes)
+
+        process.hideDelivered = true
+        assertTrue(hide(listOf("/dev/input/event12")))
+        assertEquals(listOf("/dev/input/event9", "/dev/input/event12"), settings.state.startedHideNodes)
     }
 
     @Test
@@ -1098,6 +1126,9 @@ private class FakeMirrorProcessRepository(
         return reloadDelivered
     }
 
+    var hideDelivered = true
+    override fun hideNodes(nodes: List<String>): Boolean = hideDelivered
+
     override fun appliedConfigGeneration(): Long? = reportedGeneration
 
     val captureCommands = mutableListOf<String>()
@@ -1135,6 +1166,10 @@ private class FakeMirrorSettingsRepository(
             expectedRunning = true,
             startedAt = startedAt,
         )
+    }
+
+    override fun addStartedHideNodes(nodes: List<String>) {
+        state = state.copy(startedHideNodes = state.startedHideNodes + nodes)
     }
 
     override fun setExpectedRunning(expectedRunning: Boolean) {

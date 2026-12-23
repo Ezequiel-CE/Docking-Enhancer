@@ -114,14 +114,19 @@
   the Odin, but it describes the pad rather than the firmware: it misfires when a firmware clones the
   real pad's bits and still translates its codes, and when a pad's own bits happen to equal the
   template. Revisit if a measurement contradicts the chosen rule.
+- **Measured 2026-12-23, and it contradicts the rule:** the Odin's twin of a Hori Switch pad
+  (0f0d:0092, posed by the Pico) has the internal pad's bits and still sends the pad's own, untranslated
+  codes. It costs nothing today, since SDL reads that pad and the twin is only hidden; it would matter
+  for a pad SDL has no driver for.
 - **GameSir in Switch mode has no working ZL/ZR** (measured 2026-12-17, USB): every input report carries
   `0x80` in all three button bytes, ZL and ZR read as held at rest, and pressing them changes nothing
   in the report. Same on a PC's gamepad tester, so it is the pad, not SDL or the daemon. The daemon's
   rest reset keeps them from reaching Android as held; there is nothing to forward.
-- **GameSir over Bluetooth:** `known_pads` in `sdl_map.c` fingerprints the GameSir by its USB-mode
-  name CRC (PS4 mode) and version 0x0179 (Switch mode). Over Bluetooth either may differ, and the pad
-  would fall back to "PS4 Controller" without the Select quirk. Check with `input_mirror --scan` and
-  the pad paired over Bluetooth in each mode; add the guids it prints.
+- **GameSir over Bluetooth:** `known_pads` in `sdl_map.c` tells the GameSir from the pad it passes as by
+  its USB version, 0x0179. (The GUID's name CRC cannot: SDL renames every 054c:09cc "PS4 Controller", so
+  a real DualShock 4 has the same one.) SDL reports version 0 for every Bluetooth pad, so there the
+  GameSir falls back to "PS4 Controller" without the Select quirk. Telling it apart would take its
+  Bluetooth name: read it with the pad paired in PS4 mode.
 - **Retroid Pocket 6:** the rule assumes its twin's bits equal its built-in pad's (2022:3001). Confirm
   with a `/proc/bus/input/devices` dump taken with an external pad connected.
 

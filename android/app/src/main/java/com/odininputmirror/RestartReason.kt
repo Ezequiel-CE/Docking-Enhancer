@@ -14,7 +14,6 @@ internal fun restartReason(running: MirrorSettings, request: MirrorStartRequest)
         if (running.sourceGuid != request.sourceGuid) add("source guid ${running.sourceGuid} -> ${request.sourceGuid}")
         if (running.target != request.target) add("target ${running.target} -> ${request.target}")
         if (running.targetGuid != request.targetGuid) add("target guid ${running.targetGuid} -> ${request.targetGuid}")
-        request.hideNodes.filterNot { it in running.startedHideNodes }.forEach { add("node $it not hidden") }
     }
     return changes.ifEmpty { listOf("daemon binary updated") }.joinToString(", ")
 }

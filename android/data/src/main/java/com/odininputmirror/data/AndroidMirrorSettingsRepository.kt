@@ -55,6 +55,11 @@ class AndroidMirrorSettingsRepository(context: Context) : MirrorSettingsReposito
             .apply()
     }
 
+    override fun addStartedHideNodes(nodes: List<String>) {
+        val hidden = (getSettings().startedHideNodes + nodes).distinct()
+        prefs.edit().putString(KEY_STARTED_HIDE_NODES, hidden.joinToString("\n")).apply()
+    }
+
     override fun setExpectedRunning(expectedRunning: Boolean) {
         prefs.edit().putBoolean(KEY_EXPECTED_RUNNING, expectedRunning).apply()
     }

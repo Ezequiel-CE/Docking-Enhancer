@@ -45,21 +45,21 @@ void sdl_map_init(struct sdl_map_state *st) {
     memset(st, 0, sizeof(*st));
 }
 
-// Pads known by their GUID: vendor and product, plus the name CRC or the device version that tells
-// them from the pad they pass as (NULL: any). As the GUID spells them, little-endian hex.
+// Pads known by their GUID: vendor and product, plus the device version that tells them from the pad
+// they pass as (NULL: any). As the GUID spells them, little-endian hex. The GUID's name CRC is no help:
+// SDL renames every pad with a known vendor and product, so a copy and the real one share it.
 static const struct {
-    const char *crc, *vendor, *product, *version;
+    const char *vendor, *product, *version;
     int quirks;
     const char *brand;
 } known_pads[] = {
-    // GameSir in PS4 mode, as "Performance Designed Products Controller" 054c:09cc: its Select-place
-    // button is the touchpad click and its Capture is Share.
-    {"8fe5", "4c05", "cc09", NULL, SDLM_QUIRK_TOUCHPAD_IS_SELECT, "GameSir"},
-    // GameSir in Switch mode: named "Pro Controller" like a real one, so only its device version,
-    // 0x0179 as in PS4 mode, sets it apart.
-    {NULL, "7e05", "0920", "7901", 0, "GameSir"},
+    // GameSir in PS4 mode, as a DualShock 4 (054c:09cc) of version 0x0179, where the real one says
+    // 0x0100: its Select-place button is the touchpad click and its Capture is Share.
+    {"4c05", "cc09", "7901", SDLM_QUIRK_TOUCHPAD_IS_SELECT, "GameSir"},
+    // GameSir in Switch mode, as a Pro Controller: the same version sets it apart.
+    {"7e05", "0920", "7901", 0, "GameSir"},
     // GameSir under its own vendor id (Xbox mode): a bare "Controller" by name, whatever the model.
-    {NULL, "3735", NULL, NULL, 0, "GameSir"},
+    {"3735", NULL, NULL, 0, "GameSir"},
 };
 
 static int known_pad(const char *guid) {
@@ -67,8 +67,7 @@ static int known_pad(const char *guid) {
         return -1;
     }
     for (size_t i = 0; i < sizeof(known_pads) / sizeof(known_pads[0]); i++) {
-        if ((known_pads[i].crc == NULL || strncmp(guid + 4, known_pads[i].crc, 4) == 0) &&
-            strncmp(guid + 8, known_pads[i].vendor, 4) == 0 &&
+        if (strncmp(guid + 8, known_pads[i].vendor, 4) == 0 &&
             (known_pads[i].product == NULL || strncmp(guid + 16, known_pads[i].product, 4) == 0) &&
             (known_pads[i].version == NULL || strncmp(guid + 24, known_pads[i].version, 4) == 0)) {
             return (int)i;

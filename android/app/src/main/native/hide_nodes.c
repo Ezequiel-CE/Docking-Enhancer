@@ -25,6 +25,22 @@ int count_active_hidden(const struct hidden_node *nodes, int count) {
     return active;
 }
 
+int hide_slot_for(const struct hidden_node *nodes, int *count, const char *path) {
+    int settled = -1;
+    for (int i = 0; i < *count; i++) {
+        if (strcmp(nodes[i].path, path) == 0) {
+            return i;
+        }
+        if (!nodes[i].active && settled < 0) {
+            settled = i;
+        }
+    }
+    if (settled >= 0) {
+        return settled;
+    }
+    return *count < MAX_HIDE_NODES ? (*count)++ : -1;
+}
+
 // Unlink a /dev/input node so Android's EventHub drops it from the device list (it watches
 // /dev/input for IN_DELETE) — WITHOUT disturbing any process that already holds an open fd on it
 // (POSIX: unlink removes the name, not the open description). The mirror never reads these nodes;

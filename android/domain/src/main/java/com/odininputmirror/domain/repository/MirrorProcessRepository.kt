@@ -49,6 +49,12 @@ interface MirrorProcessRepository {
     fun applyLiveSettings(settings: MirrorSettings, mapping: ControllerMapping): Boolean
 
     /**
+     * Have the running daemon hide [nodes] as well, without a restart. Returns whether the request was
+     * delivered. Defaults to false for backends that cannot.
+     */
+    fun hideNodes(nodes: List<String>): Boolean = false
+
+    /**
      * Generation of the config the running daemon has adopted, or null when it cannot be read — no
      * fresh heartbeat, or a daemon predating the ack. Null is what sends callers back to the restart
      * path instead of leaving a toggle silently unapplied.

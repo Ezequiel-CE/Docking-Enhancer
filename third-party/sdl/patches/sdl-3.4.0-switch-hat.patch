@@ -1,0 +1,15 @@
+diff --git a/src/joystick/hidapi/SDL_hidapi_switch.c b/src/joystick/hidapi/SDL_hidapi_switch.c
+--- a/src/joystick/hidapi/SDL_hidapi_switch.c
++++ b/src/joystick/hidapi/SDL_hidapi_switch.c
+@@ -1542,6 +1542,11 @@
+     ctx->m_nMaxWriteAttempts = GetMaxWriteAttempts(device);
+     ctx->m_bSyncWrite = true;
+ 
++    // Docking Enhancer: a last hat of 0 is up, so a pad that reports only changes had its first up
++    // taken for no change. 8 is centred.
++    ctx->m_lastInputOnlyState.ucStickHat = 8;
++    ctx->m_lastSimpleState.ucStickHat = 8;
++
+     // Find out whether or not we can send output reports
+     ctx->m_bInputOnly = SDL_IsJoystickNintendoSwitchProInputOnly(device->vendor_id, device->product_id);
+     if (!ctx->m_bInputOnly) {

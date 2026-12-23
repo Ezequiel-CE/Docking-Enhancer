@@ -92,6 +92,7 @@ internal const val CAPTURE_OFF_COMMAND = "capture off\n"
 internal const val MONITOR_ON_COMMAND = "monitor on\n"
 internal const val MONITOR_OFF_COMMAND = "monitor off\n"
 internal const val RUMBLE_TEST_COMMAND = "rumble test\n"
+internal const val HIDE_COMMAND = "hide "
 // Give the daemon time to run its cleanup on SIGTERM before escalating to SIGKILL: restore hidden
 // nodes, destroy its uinput devices, hand a claimed USB pad back to its driver, and put the
 // vibration setting back. That last step runs `settings`, which starts a JVM (a few hundred ms), so
