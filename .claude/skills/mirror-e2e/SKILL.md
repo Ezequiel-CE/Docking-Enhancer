@@ -65,9 +65,10 @@ path.
 | T17 axis rescale | A pad read from its raw HID node (0..255 axes) reaching the target unscaled: buttons work, sticks and triggers look dead. |
 | T18 layout bridge | An xpad or DualShock read from its own node (right stick on RX/RY, triggers on Z/RZ) reaching a HID-layout pad code for code: right stick dead, triggers driving the right stick. |
 | T19 monitor | The live test view showing nothing, or the mirror going dead while it is open: `monitor on` must echo what reaches the target AND keep forwarding, and `monitor off` must stop the echo. |
-| T20 game rumble | Game vibration not reaching the external pad, the handheld still vibrating (setting not switched), the sink classed as a gamepad, the user's `vibrate_input_devices` not given back exactly (clean stop, live toggle off, or `--heal` after SIGKILL), or a pad without force feedback stopping the mirror. Also the 150 ms activation buzz and its `activation_buzz` switch. |
+| T20 game rumble | Game vibration not reaching the external pad, the handheld still vibrating (setting not switched), the sink classed as a gamepad, the user's `vibrate_input_devices` not given back exactly (clean stop, live toggle off, or `--heal` after SIGKILL), or a pad without force feedback stopping the mirror. Also the 150 ms activation buzz and its `activation_buzz` switch, and the user's strength (50% halves it, 0% is silence). |
 | T21 SDL fallback | A pad SDL has no driver for (no hidraw, no USB interface) not starting, or starting late: `auto` and `sdl` must both fall back to the kernel path within the 3 s bound and forward as before. |
 | T22 scan | `--scan` failing, or listing an evdev node or a firmware pad: the app builds its controller list from it. |
+| T23 custom combos | The buttons the user chose for Back or mouse mode not taking effect live, or the old ones still firing. |
 
 ## Real controllers, simulated: `pads.sh`
 

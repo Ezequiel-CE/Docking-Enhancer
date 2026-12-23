@@ -989,7 +989,28 @@ else
         bad "la vibracion no llego al pad [$(tr '\n' ';' < $FFLOG)]"
     fi
 
-    rumble_config 2 false true
+    # The user's strength scales what the game asked for, live: half, then nothing at all.
+    FULL=$(sed -n 's/^upload [0-9]* \([0-9]*\) [0-9]* 300$/\1/p' $FFLOG | tail -n 1)
+    strength_config() {
+        printf '{ "generation": %s, "rumble": true, "rumble_strength": %s }\n' "$1" "$2" > $RCFG.tmp
+        mv $RCFG.tmp $RCFG
+        timeout 2 sh -c "echo reload > $RFIFO"
+        sleep 1
+        : > $FFLOG
+        cmd vibrator_manager synced -f oneshot 310 >/dev/null 2>&1
+        sleep 1
+        sed -n 's/^upload [0-9]* \([0-9]*\) \([0-9]*\) 310$/\1/p' $FFLOG | tail -n 1
+    }
+    HALF=$(strength_config 2 50)
+    if [ -n "$FULL" ] && [ -n "$HALF" ] && [ "$HALF" -ge $((FULL / 2 - 2)) ] && [ "$HALF" -le $((FULL / 2 + 2)) ]; then
+        ok "fuerza al 50%: la vibracion llega a la mitad ($FULL -> $HALF)"
+    else
+        bad "fuerza al 50%: esperaba la mitad de [$FULL] y llego [$HALF]"
+    fi
+    NONE=$(strength_config 3 0)
+    if [ -z "$NONE" ] || [ "$NONE" = "0" ]; then ok "fuerza al 0%: no vibra"; else bad "fuerza al 0%: llego [$NONE]"; fi
+
+    rumble_config 4 false true
     timeout 2 sh -c "echo reload > $RFIFO"
     sleep 1.5
     if sink_listed; then bad "rumble off en vivo no saco el sink"; else ok "rumble off en vivo saca el sink"; fi
@@ -997,7 +1018,7 @@ else
     if [ "$(rumble_line)" = "off" ]; then ok "heartbeat: rumble off"; else bad "heartbeat dice rumble [$(rumble_line)]"; fi
     if [ "$(mirror_pid)" = "$PID_BEFORE" ]; then ok "sin reiniciar el daemon"; else bad "el daemon se reinicio"; fi
 
-    rumble_config 3 true true
+    printf '{ "generation": 5, "rumble": true, "rumble_strength": 100 }\n' > $RCFG.tmp && mv $RCFG.tmp $RCFG
     timeout 2 sh -c "echo reload > $RFIFO"
     sleep 1.5
     if sink_listed && [ "$(vib)" = "1" ]; then ok "rumble on en vivo lo vuelve a poner"; else bad "rumble on en vivo no volvio [$(vib)]"; fi
@@ -1012,7 +1033,7 @@ stop_mirror
 
 # Hard kill: the setting stays at 1 until --heal, which needs nothing hidden to run.
 settings delete system vibrate_input_devices
-rumble_config 4 true false
+rumble_config 6 true false
 start_rumble
 if [ -z "$(mirror_pid)" ]; then
     bad "el daemon arranco para el test de heal del ajuste"
@@ -1105,6 +1126,74 @@ if [ "$T22_EXIT" -eq 0 ]; then ok "scan: sale 0"; else bad "scan: salio $T22_EXI
 if grep -q "/dev/input/" $TMP/t22.txt; then bad "scan: lista un nodo evdev"; else ok "scan: ningun nodo evdev"; fi
 if grep -q "	2020:" $TMP/t22.txt; then bad "scan: lista un pad del firmware"; else ok "scan: ningun pad del firmware"; fi
 if grep -qv "^pad	sdl:" $TMP/t22.txt; then bad "scan: una linea fuera de formato"; else ok "scan: solo lineas pad"; fi
+
+# --- T23: custom combos --------------------------------------------------------------------------
+# The buttons for Back and for mouse mode as the user chose them in Settings, arriving live. The old
+# buttons have to go back to being plain buttons: a Home that still acted as Back would be a combo
+# the user cannot see anywhere.
+
+echo ""
+echo "=== T23: los combos usan los botones elegidos ==="
+
+CFG=$TMP/t23.json
+FIFO=$TMP/t23.ctl
+mkfifo $FIFO
+combo_config() {
+    printf '{ "generation": %s, "home_as_back": true, "virtual_mouse": true, "triggers": { "back": %s, "mouse": %s } }\n' \
+        "$1" "$2" "$3" > $CFG.tmp
+    mv $CFG.tmp $CFG
+}
+focused() { dumpsys window 2>/dev/null | grep -m1 mCurrentFocus; }
+in_settings() { focused | grep -q com.android.settings; }
+open_settings() {
+    am start -a android.settings.SETTINGS > /dev/null 2>&1
+    i=0
+    while ! in_settings && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
+    sleep 0.5
+}
+
+combo_config 1 "[316]" "[314, 318]"
+start_mirror "$SRC" "$DST" --config-file $CFG --control-fifo $FIFO --heartbeat-file $HEART
+if [ -z "$(mirror_pid)" ]; then
+    bad "el daemon arranco para el test de combos"
+else
+    sleep 0.8
+    combo_config 2 "[304]" "[310, 311]"
+    timeout 2 sh -c "echo reload > $FIFO"
+    sleep 1
+
+    open_settings
+    if in_settings; then
+        getevent -lt "$DST" > $TMP/t23.txt 2>&1 &
+        CAP=$!
+        sleep 0.4
+        press_source 316
+        sleep 1.5
+        # A press Back consumes never reaches the target. Android takes this one to the launcher, as any
+        # Home, so Settings has to be brought back.
+        expect_contains $TMP/t23.txt "BTN_MODE" "Home ya no hace Back: llega al target"
+        open_settings
+        press_source 304
+        sleep 2
+        if in_settings; then bad "el boton elegido no hizo Back"; else ok "el boton elegido hace Back"; fi
+        kill $CAP 2>/dev/null
+        if grep -q "BTN_GAMEPAD" $TMP/t23.txt; then bad "y ademas llega al target"; else ok "y no llega al target"; fi
+    else
+        bad "no pude abrir Ajustes para probar Back (pantalla apagada?) [$(focused)]"
+    fi
+
+    hold_mouse_combo
+    if [ -z "$(mouse_node)" ]; then ok "Select+R3 ya no abre el raton"; else bad "Select+R3 sigue abriendo el raton"; fi
+    echo "key 310 1" >&3; echo "syn" >&3
+    echo "key 311 1" >&3; echo "syn" >&3
+    sleep 0.9
+    echo "key 311 0" >&3; echo "syn" >&3
+    echo "key 310 0" >&3; echo "syn" >&3
+    sleep 0.4
+    if [ -n "$(mouse_node)" ]; then ok "L1+R1 lo abre"; else bad "L1+R1 no abre el raton"; fi
+fi
+stop_mirror
+rm -f $CFG $FIFO $TMP/t23.txt
 
 # --- teardown ------------------------------------------------------------------------------------
 
