@@ -47,7 +47,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.odininputmirror.domain.model.PadFamily
 import com.odininputmirror.domain.model.SlotIcon
-import com.odininputmirror.ui.profile.padName
+import com.odininputmirror.ui.profile.ControlGlyph
 import com.odininputmirror.ui.theme.Palette
 
 /** Anything the controller can land on: it fills and gets a thick orange edge while it is there. */
@@ -166,17 +166,17 @@ internal fun KeyCaps(names: List<String>, dim: Boolean = false) {
     }
 }
 
-/** The bottom line: what the controller's buttons do here. */
+/** The bottom line: what the confirm and back buttons do here, each drawn as it is on a [family] pad. */
 @Composable
-internal fun Hints(vararg hints: Pair<String, String>) {
+internal fun Hints(family: PadFamily, confirm: String, back: String = "Back") {
     Row(
         modifier = Modifier.height(36.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(32.dp),
     ) {
-        hints.forEach { (key, does) ->
+        listOf(SlotIcon.A to confirm, SlotIcon.B to back).forEach { (button, does) ->
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                KeyCap(key)
+                ControlGlyph(button, 32.dp, family)
                 Text(does, color = Palette.textSecondary, fontSize = 18.sp)
             }
         }
@@ -190,10 +190,6 @@ internal fun FootNote(text: String) {
         Text(text, color = Palette.textSecondary, fontSize = 18.sp)
     }
 }
-
-/** What the confirm button is printed as on this controller. */
-internal val PadFamily.confirmKey: String get() = padName(SlotIcon.A, this)
-internal val PadFamily.backKey: String get() = padName(SlotIcon.B, this)
 
 @Composable
 internal fun ScreenTitle(text: String, trailing: @Composable RowScope.() -> Unit = {}) {

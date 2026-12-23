@@ -57,8 +57,6 @@ import com.odininputmirror.ui.FocusScreen
 import com.odininputmirror.ui.FootNote
 import com.odininputmirror.ui.Hints
 import com.odininputmirror.ui.ScreenTitle
-import com.odininputmirror.ui.backKey
-import com.odininputmirror.ui.confirmKey
 import com.odininputmirror.ui.theme.Palette
 
 /** Everything the mapping screens can ask for. */
@@ -260,7 +258,7 @@ private fun ButtonsScreen(
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-            Hints(family.confirmKey to if (onRow) "Change what it does" else "Select", family.backKey to "Back")
+            Hints(family, if (onRow) "Change what it does" else "Select")
             Text(
                 test.message ?: note.orEmpty(),
                 modifier = Modifier.weight(1f),
@@ -397,7 +395,7 @@ private fun PickScreen(
                 }
             }
         }
-        Hints(family.confirmKey to "Choose", family.backKey to "Back")
+        Hints(family, "Choose")
     }
 }
 
@@ -454,7 +452,7 @@ private fun PresetsScreen(
                 }
             }
         }
-        Hints(family.confirmKey to "Use it", family.backKey to "Back")
+        Hints(family, "Use it")
     }
 }
 
@@ -476,7 +474,7 @@ private fun ConfirmScreen(
             // The safe answer holds the focus: this is one press away from losing the user's work.
             AppButton("Cancel", onCancel, Modifier.focusRequester(focus), quiet = true)
         }
-        Hints(family.confirmKey to "Select", family.backKey to "Back")
+        Hints(family, "Select")
     }
 }
 

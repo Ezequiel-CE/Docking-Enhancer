@@ -138,7 +138,7 @@ private fun ChooseScreen(
             }
             if (note != null) Text(note, color = Palette.textSecondary, fontSize = 18.sp)
         }
-        Hints(family.confirmKey to "Use this one", family.backKey to "Back")
+        Hints(family, "Use this one")
     }
 }
 

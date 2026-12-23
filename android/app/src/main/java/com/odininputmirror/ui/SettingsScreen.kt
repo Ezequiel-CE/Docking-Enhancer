@@ -140,7 +140,7 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, family: PadFamily, onC
                 )
             }
         }
-        Hints(family.confirmKey to "Select", family.backKey to "Back")
+        Hints(family, "Select")
     }
 }
 

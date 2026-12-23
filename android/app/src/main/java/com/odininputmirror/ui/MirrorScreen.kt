@@ -295,12 +295,13 @@ private fun HomeScreen(
 
         val family = state.externalDevice?.family ?: PadFamily.XBOX
         Hints(
-            family.confirmKey to when (hint) {
+            family,
+            confirm = when (hint) {
                 Hint.SWITCH -> "Turn on or off"
                 Hint.SELECT -> "Select"
                 Hint.FAVORITE -> if (state.hasFavoriteExternal) "Remove favorite" else "Make favorite"
             },
-            family.backKey to "Exit",
+            back = "Exit",
         )
     }
 }
