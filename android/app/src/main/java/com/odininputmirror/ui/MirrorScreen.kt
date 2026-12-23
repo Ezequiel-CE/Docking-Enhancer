@@ -178,20 +178,25 @@ private fun HomeScreen(
     val console = remember { ConsoleName.of(Build.MODEL) }
     val doors = remember { Door.entries.associateWith { FocusRequester() } }
     val tiles = remember { FocusRequester() }
+    val mirrorSwitch = remember { FocusRequester() }
     var hint by remember { mutableStateOf(Hint.SWITCH) }
     // Kept until the focus has landed: every retry must aim at the same place.
     var returning by remember { mutableStateOf(cameFrom) }
 
     FocusScreen(
         key = Unit,
-        anchor = { attempt ->
+        anchor = anchor@{ attempt ->
+            // What is asked of the user is only known once the controllers are.
+            if (state.loading && returning == null && attempt < 10) return@anchor
             // What the user most likely wants: back where they came from, else the one thing asked of
             // them, else the options.
             val wanted = listOfNotNull(
-                returning.takeIf { attempt < 10 },
-                Door.CONSOLE.takeIf { !state.loading && !state.consoleFound },
-                Door.PAD.takeIf { !state.padConnected && !state.hasFavoriteExternal },
-            ).map(doors::getValue) + tiles
+                returning.takeIf { attempt < 10 }?.let(doors::getValue),
+                mirrorSwitch.takeIf { !state.loading && !state.autoMirrorEnabled },
+                doors.getValue(Door.CONSOLE).takeIf { !state.loading && !state.consoleFound },
+                doors.getValue(Door.PAD).takeIf { !state.padConnected && !state.hasFavoriteExternal },
+                tiles,
+            )
             wanted.any { runCatching { it.requestFocus() }.isSuccess }
         },
     ) {
@@ -210,7 +215,7 @@ private fun HomeScreen(
                 // The ViewModel ignores presses while busy; disabling it would drop the focus.
                 onClick = { viewModel.toggleAutoMirrorEnabled(!state.autoMirrorEnabled) },
                 shape = CircleShape,
-                modifier = Modifier.height(52.dp).switchState(state.autoMirrorEnabled),
+                modifier = Modifier.height(52.dp).focusRequester(mirrorSwitch).switchState(state.autoMirrorEnabled),
                 edge = BorderStroke(2.dp, Palette.border),
                 role = Role.Switch,
                 onFocus = { landed(Hint.SWITCH) },
