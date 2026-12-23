@@ -154,7 +154,10 @@ static size_t ps5_next(const struct pad_state *s, uint8_t out[PAD_PACKET_MAX]) {
 }
 
 static void ps5_out(const uint8_t *p, size_t len) {
-    if (len >= 5 && p[0] == 0x02 && (p[1] & 3)) pad_on_rumble(p[4], p[3]);
+    if (len < 5 || p[0] != 0x02) return;
+    // Rumble lasts while its bit stays set: SDL stops it by leaving the bit out, Linux by sending zeros.
+    bool on = p[1] & 3;
+    pad_on_rumble(on ? p[4] : 0, on ? p[3] : 0);
 }
 
 static const uint8_t *ps5_feature(uint8_t id, size_t *len) {

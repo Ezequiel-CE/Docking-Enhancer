@@ -1,5 +1,6 @@
 #include "pad_net.h"
 
+#include "lwip/etharp.h"
 #include "lwip/pbuf.h"
 #include "lwip/udp.h"
 #include "pico/cyw43_arch.h"
@@ -11,6 +12,36 @@
 static bool radio;
 static bool joined;
 static uint64_t next_join;
+
+// The radio can stop hearing the network without reporting the link down, and the pad would be out of
+// reach until unplugged. So the router is asked something every few seconds, and silence means rejoining.
+#define ASK_EVERY_US 5000000
+#define SILENCE_US 20000000
+static uint64_t next_ask, last_heard;
+static netif_input_fn deliver;
+
+static err_t on_frame(struct pbuf *p, struct netif *netif) {
+    last_heard = time_us_64();
+    return deliver(p, netif);
+}
+
+static void check_silence(uint64_t now) {
+    struct netif *netif = &cyw43_state.netif[CYW43_ITF_STA];
+    if (netif->input != on_frame) {
+        deliver = netif->input;
+        netif->input = on_frame;
+        last_heard = now;
+    }
+    if (now >= next_ask) {
+        next_ask = now + ASK_EVERY_US;
+        etharp_request(netif, netif_ip4_gw(netif));
+    }
+    if (now - last_heard >= SILENCE_US) {
+        last_heard = now;
+        cyw43_wifi_leave(&cyw43_state, CYW43_ITF_STA);
+        cyw43_cb_tcpip_set_link_down(&cyw43_state, CYW43_ITF_STA);
+    }
+}
 
 static void on_datagram(void *arg, struct udp_pcb *pcb, struct pbuf *p, const ip_addr_t *from, u16_t port) {
     (void)arg;
@@ -49,8 +80,10 @@ void pad_net_poll(void) {
     if (up != joined) {
         joined = up;
         cyw43_arch_gpio_put(CYW43_WL_GPIO_LED_PIN, up);
-        next_join = time_us_64() + JOIN_TIMEOUT_US;
+        next_join = time_us_64() + (up ? JOIN_TIMEOUT_US : 0);
+        last_heard = time_us_64();
     }
+    if (up) check_silence(time_us_64());
     if (!up && time_us_64() >= next_join) {
         next_join = time_us_64() + JOIN_TIMEOUT_US;
         cyw43_arch_wifi_connect_async(wifi_ssid, wifi_password,
