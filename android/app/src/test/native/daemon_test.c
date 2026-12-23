@@ -792,6 +792,78 @@ static void test_config_activation_buzz_default_on(void) {
     unlink(path);
 }
 
+// The user's strength scales every effect the pad gets; an untouched pad plays them as they came.
+static void test_pad_out_strength_scales_effects(void) {
+    struct pad_out o;
+    fake_pad(&o);
+    pad_out_set_strength(&o, 50);
+    CHECK(pad_out_rumble(&o, 0xffff, 0x8000, 150) == 0);
+    CHECK(fake_uploaded.u.rumble.strong_magnitude == 0x7fff);
+    CHECK(fake_uploaded.u.rumble.weak_magnitude == 0x4000);
+    pad_out_set_strength(&o, 0);
+    CHECK(pad_out_rumble(&o, 0xffff, 0x8000, 150) == 0);
+    CHECK(fake_uploaded.u.rumble.strong_magnitude == 0);
+    CHECK(fake_uploaded.u.rumble.weak_magnitude == 0);
+    pad_out_set_strength(&o, 100);
+    CHECK(pad_out_rumble(&o, 0xffff, 0x8000, 150) == 0);
+    CHECK(fake_uploaded.u.rumble.strong_magnitude == 0xffff);
+}
+
+static void test_config_rumble_strength(void) {
+    struct mirror_state s;
+    init_state(&s);
+    CHECK(s.rumble_strength == 100);
+    struct config running;
+    running_config(&s, &running);
+    char path[] = "/tmp/config_strengthXXXXXX";
+    int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    close(fd);
+    struct config next = running;
+    write_config(path, "{\"generation\": 3, \"rumble\": true}");
+    CHECK(parse_config(path, &running, &next) == 0);
+    CHECK(next.rumble_strength == 100);
+    write_config(path, "{\"generation\": 4, \"rumble_strength\": 40}");
+    CHECK(parse_config(path, &running, &next) == 0);
+    CHECK(next.rumble_strength == 40);
+    write_config(path, "{\"generation\": 5, \"rumble_strength\": 900}");
+    CHECK(parse_config(path, &running, &next) == 0);
+    CHECK(next.rumble_strength == 100);
+    write_config(path, "{\"generation\": 6, \"rumble_strength\": -5}");
+    CHECK(parse_config(path, &running, &next) == 0);
+    CHECK(next.rumble_strength == 0);
+    unlink(path);
+}
+
+// A new strength is felt at once: the pad plays a sample of it. Any other change stays silent.
+static void test_config_new_strength_plays_a_sample(void) {
+    struct mirror_state s;
+    init_state(&s);
+    fake_pad(&s.pad);
+    struct config next;
+    running_config(&s, &next);
+    next.rumble_strength = 50;
+    apply_config(&s, &next);
+    CHECK(fake_plays == 0);  // the mirror is not up yet
+
+    s.rumble_started = 1;
+    running_config(&s, &next);
+    next.home_as_back = 1;
+    apply_config(&s, &next);
+    CHECK(fake_plays == 0);
+
+    next.rumble_strength = 20;
+    apply_config(&s, &next);
+    CHECK(fake_plays == 1);
+    CHECK(fake_uploaded.u.rumble.strong_magnitude == 0xffff * 20 / 100);
+
+    next.rumble = 0;  // no sink to take down, and nothing to play while rumble is off
+    apply_config(&s, &next);
+    next.rumble_strength = 80;
+    apply_config(&s, &next);
+    CHECK(fake_plays == 1);
+}
+
 // ---- rumble sink ------------------------------------------------------------------------------
 
 static void test_ff_map_roundtrip(void) {
@@ -2381,6 +2453,9 @@ int main(void) {
         {"pad_out scan reads sysfs", test_pad_out_scan_reads_sysfs},
         {"pad_out rumble uploads and plays", test_pad_out_rumble_uploads_and_plays},
         {"config activation_buzz default on", test_config_activation_buzz_default_on},
+        {"pad_out strength scales effects", test_pad_out_strength_scales_effects},
+        {"config rumble_strength", test_config_rumble_strength},
+        {"config new strength plays a sample", test_config_new_strength_plays_a_sample},
         {"ff map roundtrip", test_ff_map_roundtrip},
         {"ff map out of range", test_ff_map_out_of_range},
         {"ff map full rejects upload", test_ff_map_full_rejects_upload},

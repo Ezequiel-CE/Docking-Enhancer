@@ -237,6 +237,14 @@ int pad_out_ready(const struct pad_out *o) {
     return o != NULL && o->upload != NULL && o->play != NULL && o->erase != NULL;
 }
 
+void pad_out_set_strength(struct pad_out *o, int percent) {
+    o->cut_percent = 100 - percent;
+}
+
+static unsigned short scaled(unsigned short magnitude, int percent) {
+    return (unsigned short)((unsigned)magnitude * (unsigned)percent / 100);
+}
+
 int pad_out_upload(struct pad_out *o, const struct ff_effect *effect, int real_id) {
     if (!pad_out_ready(o) || effect == NULL) {
         errno = ENODEV;
@@ -244,6 +252,11 @@ int pad_out_upload(struct pad_out *o, const struct ff_effect *effect, int real_i
     }
     struct ff_effect copy = *effect;
     copy.id = (short)real_id;
+    // The sink announces FF_RUMBLE alone, so no other kind of effect reaches this.
+    if (copy.type == FF_RUMBLE) {
+        copy.u.rumble.strong_magnitude = scaled(copy.u.rumble.strong_magnitude, 100 - o->cut_percent);
+        copy.u.rumble.weak_magnitude = scaled(copy.u.rumble.weak_magnitude, 100 - o->cut_percent);
+    }
     int result = o->upload(o, &copy);
     if (result != 0) {
         fprintf(stderr, "rumble: upload failed: %s\n", strerror(-result));

@@ -43,6 +43,7 @@ int ff_bitmap_has_bit(const char *hex, int bit);
 struct pad_out {
     int fd;       // the private node, or -1
     int buzz_id;  // the device's id for the activation buzz effect, or -1
+    int cut_percent;  // how much to take off every effect's magnitude; 0 plays them as they come
     // Each returns 0, or a negative errno. upload fills effect->id when it was -1.
     int (*upload)(struct pad_out *o, struct ff_effect *effect);
     int (*play)(struct pad_out *o, int id, int count);
@@ -59,6 +60,12 @@ int pad_out_open(struct pad_out *o, int source_fd);
 
 /** Whether `o` is open for output. */
 int pad_out_ready(const struct pad_out *o);
+
+/**
+ * Play every effect uploaded from now on at `percent` (0 to 100) of its magnitude. Opening a pad puts
+ * it back at 100.
+ */
+void pad_out_set_strength(struct pad_out *o, int percent);
 
 /** Upload `effect` under the device id `real_id` (-1 = new). Returns the device's id, or -1 with errno. */
 int pad_out_upload(struct pad_out *o, const struct ff_effect *effect, int real_id);

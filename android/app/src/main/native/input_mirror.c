@@ -378,6 +378,7 @@ struct mirror_state {
     // Game rumble: the sink Android vibrates, replayed onto `pad`. Only touched once the mirror is
     // committed (rumble_started), so a config read at startup never creates a sink early.
     int rumble;
+    int rumble_strength;
     int rumble_started;
     enum rumble_state rumble_state;
     struct rumble_sink sink;
@@ -419,6 +420,7 @@ static void init_state(struct mirror_state *s) {
     s->heartbeat_fd = -1;
     s->activation_buzz = 1;
     s->rumble = 1;
+    s->rumble_strength = 100;
     s->kill_app_trigger = TRIGGER_DEFAULT_KILL_APP;
     s->mouse_trigger = TRIGGER_DEFAULT_MOUSE;
     s->back_trigger = TRIGGER_DEFAULT_BACK;
@@ -435,6 +437,7 @@ static void running_config(const struct mirror_state *s, struct config *out) {
     out->virtual_mouse = s->virtual_mouse;
     out->activation_buzz = s->activation_buzz;
     out->rumble = s->rumble;
+    out->rumble_strength = s->rumble_strength;
     out->kill_app_trigger = s->kill_app_trigger;
     out->mouse_trigger = s->mouse_trigger;
     out->back_trigger = s->back_trigger;
@@ -768,6 +771,14 @@ static void apply_config(struct mirror_state *s, const struct config *next) {
     if (s->rumble != next->rumble) {
         s->rumble = next->rumble;
         rumble_sync(s);
+    }
+    if (s->rumble_strength != next->rumble_strength) {
+        s->rumble_strength = next->rumble_strength;
+        pad_out_set_strength(&s->pad, s->rumble_strength);
+        // A sample of the new strength, so the user can choose it by feel.
+        if (s->rumble && s->rumble_started) {
+            pad_out_rumble(&s->pad, 0xffff, 0xffff, 250);
+        }
     }
 
     // Most reloads are a toggle and carry the very table already in force. Loading it again would
@@ -1653,6 +1664,7 @@ int main(int argc, char **argv) {
     } else {
         pad_opened = pad_out_open(&s.pad, s.source_fd);
     }
+    pad_out_set_strength(&s.pad, s.rumble_strength);
     if (pad_opened == 0 && s.activation_buzz) {
         pad_out_rumble(&s.pad, 0x8000, 0x8000, 250);
     }

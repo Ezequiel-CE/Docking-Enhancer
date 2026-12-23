@@ -151,6 +151,7 @@ record says `null`), and exits.
   "combo_hold_kill_app": false,
   "virtual_mouse": false,
   "rumble": true,
+  "rumble_strength": 100,
   "activation_buzz": true,
   "triggers": { "kill_app": [314, 315], "mouse": [314, 318], "back": [316] },
   "mapping": {
@@ -165,6 +166,9 @@ its running value; a missing `bindings` clears the mapping (see Known limitation
 button, `1` a whole axis and `2` one half of an axis, codes are evdev `KEY_*`/`ABS_*` numbers, and dir
 is `1` or `-1` (ignored for buttons). A row with an unknown kind or an out-of-range code is dropped
 on its own.
+
+`rumble_strength` is a percentage (clamped to 0-100) applied to every vibration the pad gets, the
+activation buzz included. Changing it on a running daemon plays a short sample at the new strength.
 
 `triggers` names the buttons behind each shortcut, as the pad's own codes (before any remap). `kill_app`
 and `mouse` take exactly two buttons, `back` one or two. A missing block or action keeps its running

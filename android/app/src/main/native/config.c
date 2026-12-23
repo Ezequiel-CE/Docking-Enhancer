@@ -249,6 +249,8 @@ int parse_config(const char *path, const struct config *current, struct config *
     out->virtual_mouse = json_bool(buffer, "virtual_mouse", current->virtual_mouse);
     out->activation_buzz = json_bool(buffer, "activation_buzz", current->activation_buzz);
     out->rumble = json_bool(buffer, "rumble", current->rumble);
+    long long strength = json_number(buffer, "rumble_strength", current->rumble_strength);
+    out->rumble_strength = strength < 0 ? 0 : strength > 100 ? 100 : (int)strength;
     parse_trigger(buffer, "kill_app", 2, &current->kill_app_trigger, &TRIGGER_DEFAULT_KILL_APP, &out->kill_app_trigger);
     parse_trigger(buffer, "mouse", 2, &current->mouse_trigger, &TRIGGER_DEFAULT_MOUSE, &out->mouse_trigger);
     parse_trigger(buffer, "back", 1, &current->back_trigger, &TRIGGER_DEFAULT_BACK, &out->back_trigger);

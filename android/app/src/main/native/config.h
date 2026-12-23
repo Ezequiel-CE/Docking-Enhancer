@@ -53,6 +53,8 @@ struct config {
     int activation_buzz;
     // Game vibration goes to the external pad (through the rumble sink) instead of the handheld.
     int rumble;
+    // How hard it plays there, 0 to 100 percent of what the game asked for.
+    int rumble_strength;
     // What fires each shortcut. Always usable: a list that makes no sense reads as the default.
     struct trigger kill_app_trigger;
     struct trigger mouse_trigger;
