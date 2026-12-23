@@ -1,53 +1,81 @@
 // A Pico 2 W that poses as a wired Xbox 360 pad, to test the app with a real USB pad.
-// BOOTSEL is button A. A rumble order is answered with a short press of A, so a test needs nobody
-// at the board.
+// The PC drives it over WiFi with pad.py. BOOTSEL is button A, for a check without a PC.
+#include <stdio.h>
 #include <string.h>
 
 #include "bootsel_button.h"
+#include "pad_command.h"
+#include "pad_net.h"
 #include "pico/stdlib.h"
 #include "pico/unique_id.h"
 #include "tusb.h"
 #include "xinput_driver.h"
 
 #define BUTTON_POLL_US 10000
-#define ECHO_DELAY_US 500000
-#define ECHO_PRESS_US 100000
 
-static bool owes_rest;      // a new connection starts with every control at rest
-static uint64_t echo_from;  // 0 when no echo is pending
-static struct xinput_state sent;
+static bool owes_rest;  // a new connection starts with every control at rest
+static bool unplugged;
+static struct xinput_state ordered, sent;
+static uint32_t last_seq;
+static bool any_order;
+static struct { uint8_t strong, weak; unsigned long orders; } rumble;
 
 void tud_mount_cb(void) {
     owes_rest = true;
-    echo_from = 0;
+    ordered = (struct xinput_state){0};
+    rumble.strong = rumble.weak = 0;
 }
 
 void xinput_on_rumble(uint8_t strong, uint8_t weak) {
-    if ((strong || weak) && echo_from == 0) echo_from = time_us_64() + ECHO_DELAY_US;
+    rumble.strong = strong;
+    rumble.weak = weak;
+    rumble.orders++;
 }
 
-static bool echo_pressed(uint64_t now) {
-    if (echo_from == 0 || now < echo_from) return false;
-    if (now < echo_from + ECHO_PRESS_US) return true;
-    echo_from = 0;
-    return false;
+void pad_net_on_order(const char *text, char *answer, size_t size) {
+    struct pad_command c;
+    if (!pad_command_parse(text, &c)) {
+        snprintf(answer, size, "0 error");
+        return;
+    }
+    if (!any_order || pad_command_is_newer(c.seq, last_seq)) {
+        any_order = true;
+        last_seq = c.seq;
+        if (c.order == ORDER_STATE) {
+            ordered = c.state;
+        } else if (c.order == ORDER_UNPLUG) {
+            unplugged = true;
+            tud_disconnect();
+        } else if (c.order == ORDER_PLUG) {
+            unplugged = false;
+            tud_connect();
+        }
+    }
+    const char *usb = unplugged ? "unplugged" : tud_ready() ? "ready" : "waiting";
+    snprintf(answer, size, "%lu ok usb=%s rumble=%u,%u orders=%lu", (unsigned long)c.seq, usb,
+             rumble.strong, rumble.weak, rumble.orders);
 }
 
 int main(void) {
+    pad_net_init();
     tusb_init();
     bool button = false;
     uint64_t next_poll = 0;
     while (true) {
         tud_task();
+        pad_net_poll();
         uint64_t now = time_us_64();
         if (now >= next_poll) {
             next_poll = now + BUTTON_POLL_US;
             button = get_bootsel_button();
-            if (button && tud_suspended()) tud_remote_wakeup();
+            if (button && !unplugged && tud_suspended()) tud_remote_wakeup();
         }
+        if (unplugged) continue;
         struct xinput_state want = {0};
-        bool echo = echo_pressed(now);
-        if (!owes_rest && (button || echo)) want.buttons = XB_A;
+        if (!owes_rest) {
+            want = ordered;
+            if (button) want.buttons |= XB_A;
+        }
         if ((owes_rest || memcmp(&want, &sent, sizeof want) != 0) && xinput_send(&want)) {
             sent = want;
             owes_rest = false;

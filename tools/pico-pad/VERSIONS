@@ -1,9 +1,13 @@
 # What builds the Pico test pad. scripts/build-pico-pad.ps1 downloads each archive and refuses one whose
 # SHA-256 differs. Changing a line here is the deliberate act of updating a dependency.
-# TinyUSB is the commit pico-sdk pins as a submodule, which GitHub leaves out of source archives.
+# TinyUSB, cyw43-driver and lwIP are the commits pico-sdk pins as submodules, which GitHub leaves out of
+# source archives.
 #
 # name	url	sha256	directory inside the archive
 pico-sdk	https://github.com/raspberrypi/pico-sdk/archive/refs/tags/2.3.1.tar.gz	38d315b7091985134721cd3bb6a9656f0ef8462ec8dc7b62d5886bc7a9d275a2	pico-sdk-2.3.1
 tinyusb	https://github.com/hathach/tinyusb/archive/86ad6e56c1700e85f1c5678607a762cfe3aa2f47.tar.gz	9f43fd2a745e2543a42ac79b99774c24155e6ef1e0d2ae3cb16ed4ffacf5c517	tinyusb-86ad6e56c1700e85f1c5678607a762cfe3aa2f47
 toolchain	https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel/arm-gnu-toolchain-15.2.rel1-mingw-w64-x86_64-arm-none-eabi.zip	7936cac895611023ffb22a64b8e426098c7104cb689778c1894572ca840b9ece	.
 picotool	https://github.com/raspberrypi/pico-sdk-tools/releases/download/v2.3.1-0/picotool-2.3.1-x64-win.zip	68730be0813f8f35be2cca147cf7f1572662d5dcf0f5ba468e02a6dd9e85db2b	picotool
+cyw43-driver	https://github.com/georgerobotics/cyw43-driver/archive/055d64274b014dd7b1c2fc94d26e8a18face7124.tar.gz	43de020475e71d56e4fe966958e5ca52d10143d3a507859760481943ceebd56a	cyw43-driver-055d64274b014dd7b1c2fc94d26e8a18face7124
+lwip	https://github.com/lwip-tcpip/lwip/archive/77dcd25a72509eb83f72b033d219b1d40cd8eb95.tar.gz	85a09ebe68c260d4876e800220588e5a0b624266c994cc25da978210c2813f14	lwip-77dcd25a72509eb83f72b033d219b1d40cd8eb95
+pioasm	https://github.com/raspberrypi/pico-sdk-tools/releases/download/v2.3.1-0/pico-sdk-tools-2.3.1-x64-win.zip	c5d18dae371eb088da61a038ccf56a23fbd19171a319461efebeae1646c06ade	pioasm
