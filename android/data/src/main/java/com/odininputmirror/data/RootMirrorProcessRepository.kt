@@ -209,6 +209,9 @@ internal class RootMirrorProcessRepository(
         return sendCommand(files.ensureControlFifo(), RELOAD_COMMAND)
     }
 
+    override fun hideNodes(nodes: List<String>): Boolean =
+        sendCommand(files.ensureControlFifo(), nodes.joinToString("") { "$HIDE_COMMAND$it\n" })
+
     override fun beginCapture(kind: CaptureKind): Boolean {
         val command = when (kind) {
             CaptureKind.BUTTON -> CAPTURE_BUTTON_COMMAND

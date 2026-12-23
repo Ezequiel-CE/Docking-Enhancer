@@ -262,6 +262,23 @@ class RootMirrorProcessRepositoryTest {
     }
 
     @Test
+    fun lateNodesGoToTheDaemonOneLineEach() {
+        var sent = ""
+        val live = RootMirrorProcessRepository(
+            mirrorSettingsRepository = settings,
+            files = files,
+            shell = shell,
+            nowMillis = { now },
+            procRoot = procRoot,
+            sendCommand = { _, command -> sent = command; true },
+        )
+
+        assertTrue(live.hideNodes(listOf("/dev/input/event12", "/dev/input/event3")))
+        assertEquals("hide /dev/input/event12\nhide /dev/input/event3\n", sent)
+        assertTrue(shell.executed.isEmpty())
+    }
+
+    @Test
     fun applyLiveSettingsRewritesTheConfigAndAsksForAReload() {
         var poked: File? = null
         val reloading = RootMirrorProcessRepository(
@@ -599,6 +616,10 @@ private class FakeSettingsRepository(
             expectedRunning = true,
             startedAt = startedAt,
         )
+    }
+
+    override fun addStartedHideNodes(nodes: List<String>) {
+        state = state.copy(startedHideNodes = state.startedHideNodes + nodes)
     }
 
     override fun setExpectedRunning(expectedRunning: Boolean) {

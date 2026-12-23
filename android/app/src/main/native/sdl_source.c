@@ -39,6 +39,12 @@ _Static_assert((int)SDLM_AXIS_RIGHT_TRIGGER == (int)SDL_GAMEPAD_AXIS_RIGHT_TRIGG
 // A pipe write of at most PIPE_BUF bytes is atomic, so the loop never reads half a batch.
 #define BATCH_MAX 64
 
+// Added by our SDL patch: SDL has listed the device at `path` and none of its drivers takes it.
+extern bool HIDAPI_IsPathWithoutDriver(const char *path);
+// Also ours: the index-th Xbox pad SDL would drive, had the scan not left it to its kernel driver.
+extern bool HIDAPI_GetHeldPad(int index, const char **path, const char **name, SDL_GUID *guid, Uint16 *vendor,
+                              Uint16 *product, SDL_GamepadType *type);
+
 struct rumble_cmd {
     unsigned short strong, weak, duration_ms;
 };
@@ -163,13 +169,28 @@ static void flush(struct input_event *batch, int *count) {
     *count = 0;
 }
 
-static void drain_commands(SDL_Gamepad *pad) {
+// 1 when the pad was asked to rumble or to stop.
+static int drain_commands(SDL_Gamepad *pad) {
     struct rumble_cmd cmd;
+    int any = 0;
     while (read(st.cmd_r, &cmd, sizeof(cmd)) == (ssize_t)sizeof(cmd)) {
+        any = 1;
         if (pad != NULL && !SDL_RumbleGamepad(pad, cmd.strong, cmd.weak, cmd.duration_ms)) {
             fprintf(stderr, "sdl: rumble %u/%u for %u ms failed: %s\n", cmd.strong, cmd.weak, cmd.duration_ms,
                     SDL_GetError());
         }
+    }
+    return any;
+}
+
+// SDL sends a Switch pad one rumble packet every 30 ms at most and keeps a stop that comes sooner for
+// a later update. Closing drops it, and the pad would go on shaking with nobody left to stop it.
+static void end_rumble(SDL_Gamepad *pad) {
+    SDL_RumbleGamepad(pad, 0, 0, 0);
+    long long until = now_ms() + 50;
+    while (now_ms() < until) {
+        SDL_UpdateGamepads();
+        SDL_Delay(5);
     }
 }
 
@@ -212,6 +233,11 @@ static void *thread_main(void *unused) {
             }
             break;
         }
+        // SDL never offers a device to its drivers again, so waiting out the bound would only keep a
+        // plain HID pad dead for its first seconds: the kernel can have it now.
+        if (HIDAPI_IsPathWithoutDriver(st.path)) {
+            break;
+        }
         SDL_Delay(20);
     }
     if (pad == NULL) {
@@ -231,6 +257,7 @@ static void *thread_main(void *unused) {
     sdl_map_set_quirks(&map, sdl_map_quirks_for_guid(st.info.guid));
     struct input_event batch[BATCH_MAX + 1];
     int count = 0;
+    int rumbled = 0;
     long long last_input = now_ms();
     while (!st.quit) {
         // SDL's own wait polls every millisecond while a pad is open, whatever the pad does. Pumped
@@ -275,10 +302,13 @@ static void *thread_main(void *unused) {
             have = SDL_PollEvent(&e);
         }
         flush(batch, &count);
-        drain_commands(pad);
+        rumbled |= drain_commands(pad);
     }
 
     if (pad != NULL) {
+        if (rumbled) {
+            end_rumble(pad);
+        }
         SDL_CloseGamepad(pad);  // a libusb pad gets its kernel driver back here
     }
     SDL_Quit();
@@ -385,6 +415,24 @@ static int type_can_rumble(SDL_GamepadType type) {
     return type != SDL_GAMEPAD_TYPE_UNKNOWN && type != SDL_GAMEPAD_TYPE_STANDARD;
 }
 
+static void emit_scanned(const char *path, int n, SDL_GamepadType type, SDL_GUID guid, Uint16 vendor, Uint16 product,
+                         const char *name, sdl_scan_emit emit, void *ctx) {
+    struct sdl_info info;
+    memset(&info, 0, sizeof(info));
+    SDL_GUIDToString(guid, info.guid, sizeof(info.guid));
+    copy_str(info.driver, sizeof(info.driver), SDL_GetGamepadStringForType(type));
+    if (info.driver[0] == '\0') {
+        copy_str(info.driver, sizeof(info.driver), "standard");
+    }
+    info.vendor = vendor;
+    info.product = product;
+    sdl_map_display_name(info.guid, info.vendor, info.driver, name, info.name, sizeof(info.name));
+    hid_serial_for_path(path, info.serial, sizeof(info.serial));
+    info.can_rumble = type_can_rumble(type);
+    info.n = n;
+    emit(&info, path, n, ctx);
+}
+
 static int sdl_scan(int settle_ms, const char *skip, sdl_scan_emit emit, void *ctx) {
     if (st.running) {
         return -1;
@@ -431,24 +479,20 @@ static int sdl_scan(int settle_ms, const char *skip, sdl_scan_emit emit, void *c
 
         // Listed without opening: opening a pad runs its driver's setup (report mode, lights, player
         // LED), and a pad Android is using directly must come out of a scan the way it went in.
-        struct sdl_info info;
-        memset(&info, 0, sizeof(info));
-        SDL_GamepadType type = SDL_GetGamepadTypeForID(ids[i]);
-        SDL_GUIDToString(SDL_GetGamepadGUIDForID(ids[i]), info.guid, sizeof(info.guid));
-        copy_str(info.driver, sizeof(info.driver), SDL_GetGamepadStringForType(type));
-        if (info.driver[0] == '\0') {
-            copy_str(info.driver, sizeof(info.driver), "standard");
-        }
-        info.vendor = SDL_GetGamepadVendorForID(ids[i]);
-        info.product = SDL_GetGamepadProductForID(ids[i]);
-        sdl_map_display_name(info.guid, info.vendor, info.driver, SDL_GetGamepadNameForID(ids[i]), info.name,
-                             sizeof(info.name));
-        hid_serial_for_path(path, info.serial, sizeof(info.serial));
-        info.can_rumble = type_can_rumble(type);
-        info.n = n;
-        emit(&info, path, n, ctx);
+        emit_scanned(path, n, SDL_GetGamepadTypeForID(ids[i]), SDL_GetGamepadGUIDForID(ids[i]),
+                     SDL_GetGamepadVendorForID(ids[i]), SDL_GetGamepadProductForID(ids[i]),
+                     SDL_GetGamepadNameForID(ids[i]), emit, ctx);
     }
     SDL_free(ids);
+    // The USB Xbox pads left to their kernel driver never became gamepads, but the mirror can take
+    // them: listed under the very source and guid it reports once it has, so its start changes nothing.
+    const char *path, *name;
+    SDL_GUID guid;
+    Uint16 vendor, product;
+    SDL_GamepadType type;
+    for (int i = 0; HIDAPI_GetHeldPad(i, &path, &name, &guid, &vendor, &product, &type); i++) {
+        emit_scanned(path, 0, type, guid, vendor, product, name, emit, ctx);
+    }
     SDL_Quit();
     return 0;
 }

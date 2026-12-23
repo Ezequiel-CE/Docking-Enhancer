@@ -304,6 +304,7 @@ class MappingWizardControllerTest {
         @Volatile var bumps = 0
         override fun getSettings() = MirrorSettings(source = "/dev/input/event9")
         override fun saveStarted(request: MirrorStartRequest, startedAt: Long) = Unit
+        override fun addStartedHideNodes(nodes: List<String>) = Unit
         override fun setExpectedRunning(expectedRunning: Boolean) = Unit
         override fun setHomeAsBackEnabled(enabled: Boolean) = Unit
         override fun setComboHoldKillAppEnabled(enabled: Boolean) = Unit

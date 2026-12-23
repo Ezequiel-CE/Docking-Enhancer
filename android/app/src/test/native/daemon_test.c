@@ -526,9 +526,9 @@ static void control_parses_monitor_commands(void) {
     CHECK(pipe(fds) == 0);
     fcntl(fds[0], F_SETFL, O_NONBLOCK);
     (void)!write(fds[1], "monitor on\n", 11);
-    CHECK(drain_control(fds[0]) == CONTROL_MONITOR_ON);
+    CHECK(drain_control(fds[0], NULL) == CONTROL_MONITOR_ON);
     (void)!write(fds[1], "monitor off\n", 12);
-    CHECK(drain_control(fds[0]) == CONTROL_MONITOR_OFF);
+    CHECK(drain_control(fds[0], NULL) == CONTROL_MONITOR_OFF);
     close(fds[0]);
     close(fds[1]);
 }
@@ -538,12 +538,50 @@ static void control_parses_rumble_test(void) {
     CHECK(pipe(fds) == 0);
     fcntl(fds[0], F_SETFL, O_NONBLOCK);
     (void)!write(fds[1], "rumble test\n", 12);
-    CHECK(drain_control(fds[0]) == CONTROL_RUMBLE_TEST);
+    CHECK(drain_control(fds[0], NULL) == CONTROL_RUMBLE_TEST);
     // A new config that arrived with it must not be lost to it.
     (void)!write(fds[1], "reload\nrumble test\n", 19);
-    CHECK(drain_control(fds[0]) == CONTROL_RELOAD);
+    CHECK(drain_control(fds[0], NULL) == CONTROL_RELOAD);
     close(fds[0]);
     close(fds[1]);
+}
+
+// A twin the firmware publishes after the start is hidden live. The path travels beside the command, so
+// a setting pushed at the same moment is not lost to it.
+static void control_parses_hide(void) {
+    int fds[2];
+    CHECK(pipe(fds) == 0);
+    fcntl(fds[0], F_SETFL, O_NONBLOCK);
+    struct late_hides late;
+    (void)!write(fds[1], "hide /dev/input/event12\nreload\nhide /dev/input/event3\n", 54);
+    CHECK(drain_control(fds[0], &late) == CONTROL_RELOAD);
+    CHECK(late.count == 2);
+    CHECK(strcmp(late.paths[0], "/dev/input/event12") == 0 && strcmp(late.paths[1], "/dev/input/event3") == 0);
+    CHECK(drain_control(fds[0], &late) == CONTROL_NONE && late.count == 0);
+    // Only an evdev node can be asked for.
+    (void)!write(fds[1], "hide /data/x\nhide \n", 19);
+    CHECK(drain_control(fds[0], &late) == CONTROL_NONE && late.count == 0);
+    close(fds[0]);
+    close(fds[1]);
+}
+
+// Where a late hide is recorded: over the same path's own record, else in a settled slot, else at the end.
+static void late_hide_picks_its_slot(void) {
+    struct hidden_node nodes[MAX_HIDE_NODES];
+    memset(nodes, 0, sizeof(nodes));
+    int count = 0;
+    CHECK(hide_slot_for(nodes, &count, "/dev/input/event5") == 0 && count == 1);
+    snprintf(nodes[0].path, sizeof(nodes[0].path), "/dev/input/event5");
+    nodes[0].active = 1;
+    CHECK(hide_slot_for(nodes, &count, "/dev/input/event5") == 0 && count == 1);
+    CHECK(hide_slot_for(nodes, &count, "/dev/input/event6") == 1 && count == 2);
+    CHECK(hide_slot_for(nodes, &count, "/dev/input/event7") == 1 && count == 2);  // the last one never took
+    for (int i = 0; i < MAX_HIDE_NODES; i++) {
+        snprintf(nodes[i].path, sizeof(nodes[i].path), "/dev/input/event%d", 20 + i);
+        nodes[i].active = 1;
+    }
+    count = MAX_HIDE_NODES;
+    CHECK(hide_slot_for(nodes, &count, "/dev/input/event7") == -1);
 }
 
 static int home(struct mirror_state *s, int value) {
@@ -1349,13 +1387,14 @@ static void test_sdl_map_drops_touchpad(void) {
 
 // The GameSir in PS4 mode passes as a DualShock 4 (054c:09cc) but prints its buttons otherwise: the
 // one in Select's place sends the touchpad click, and Capture sends Share. Only that pad is swapped,
-// told apart by the name CRC in its GUID ("Performance Designed Products Controller"); a real
-// DualShock keeps Share as Select and its touchpad click dropped.
+// told apart by the device version in its GUID (0x0179): SDL names every pad with these ids "PS4
+// Controller", so the name CRC is the same for all. A real DualShock (measured: 0x0100) keeps Share as
+// Select and its touchpad click dropped.
 static void test_sdl_map_gamesir_ps4_swaps_select_and_capture(void) {
     CHECK(sdl_map_quirks_for_guid("03008fe54c050000cc09000079016800") == SDLM_QUIRK_TOUCHPAD_IS_SELECT);
-    CHECK(sdl_map_quirks_for_guid("05008fe54c050000cc09000000006800") == SDLM_QUIRK_TOUCHPAD_IS_SELECT);  // over BT
-    CHECK(sdl_map_quirks_for_guid("03001d2b4c050000cc09000079016800") == 0);  // a real DualShock 4
-    CHECK(sdl_map_quirks_for_guid("03008fe55e0400008e02000014010000") == 0);  // same CRC, other pad
+    CHECK(sdl_map_quirks_for_guid("03008fe54c050000cc09000000016800") == 0);  // a real DualShock 4
+    CHECK(sdl_map_quirks_for_guid("05008fe54c050000cc09000000016800") == 0);  // ... over Bluetooth
+    CHECK(sdl_map_quirks_for_guid("03008fe55e0400008e02000014010000") == 0);  // same CRC, other ids
     CHECK(sdl_map_quirks_for_guid("") == 0 && sdl_map_quirks_for_guid(NULL) == 0);
 
     struct sdl_map_state st;
@@ -1390,7 +1429,7 @@ static void test_sdl_map_display_name(void) {
     sdl_map_display_name("0300d71f7e0500000920000010020000", 0x057e, "switchpro", "Nintendo Switch Pro Controller", name,
                          sizeof(name));
     CHECK(strcmp(name, "Nintendo Switch Pro Controller") == 0);
-    sdl_map_display_name("03001d2b4c050000cc09000079016800", 0x054c, "ps4", "PS4 Controller", name, sizeof(name));
+    sdl_map_display_name("03008fe54c050000cc09000000016800", 0x054c, "ps4", "PS4 Controller", name, sizeof(name));
     CHECK(strcmp(name, "PS4 Controller") == 0);
     sdl_map_display_name("030000005e0400008e02000014010000", 0x045e, "xbox360", "Xbox 360 Controller", name, sizeof(name));
     CHECK(strcmp(name, "Xbox 360 Controller") == 0);
@@ -2445,7 +2484,7 @@ static void test_control_parses_capture_chord(void) {
     CHECK(pipe(fds) == 0);
     fcntl(fds[0], F_SETFL, O_NONBLOCK);
     (void)!write(fds[1], "capture chord\n", 14);
-    CHECK(drain_control(fds[0]) == CONTROL_CAPTURE_CHORD);
+    CHECK(drain_control(fds[0], NULL) == CONTROL_CAPTURE_CHORD);
     close(fds[0]);
     close(fds[1]);
 }
@@ -2475,6 +2514,8 @@ int main(void) {
         {"monitor expires and yields to capture", monitor_expires_and_yields_to_capture},
         {"control parses monitor commands", control_parses_monitor_commands},
         {"control parses rumble test", control_parses_rumble_test},
+        {"control parses hide", control_parses_hide},
+        {"late hide picks its slot", late_hide_picks_its_slot},
         {"a short home press sends back", a_short_home_press_sends_back},
         {"a long home hold sends nothing", a_long_home_hold_sends_nothing},
         {"home passes through when the setting is off", home_passes_through_when_the_setting_is_off},

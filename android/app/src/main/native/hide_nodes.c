@@ -25,6 +25,22 @@ int count_active_hidden(const struct hidden_node *nodes, int count) {
     return active;
 }
 
+int hide_slot_for(const struct hidden_node *nodes, int *count, const char *path) {
+    int settled = -1;
+    for (int i = 0; i < *count; i++) {
+        if (strcmp(nodes[i].path, path) == 0) {
+            return i;
+        }
+        if (!nodes[i].active && settled < 0) {
+            settled = i;
+        }
+    }
+    if (settled >= 0) {
+        return settled;
+    }
+    return *count < MAX_HIDE_NODES ? (*count)++ : -1;
+}
+
 // Unlink a /dev/input node so Android's EventHub drops it from the device list (it watches
 // /dev/input for IN_DELETE) — WITHOUT disturbing any process that already holds an open fd on it
 // (POSIX: unlink removes the name, not the open description). The mirror never reads these nodes;
@@ -120,10 +136,28 @@ static int read_event_identity(const char *event_dir, char *name, size_t name_si
     return 0;
 }
 
+// The N of the inputN behind an event node's sysfs directory, or -1. The kernel counts up, so of two
+// devices the higher one was created later.
+static int input_number(const char *event_dir) {
+    char path[320];
+    char target[512];
+    snprintf(path, sizeof(path), "%s/device", event_dir);
+    ssize_t len = readlink(path, target, sizeof(target) - 1);
+    if (len <= 0) {
+        return -1;
+    }
+    target[len] = '\0';
+    const char *last = strrchr(target, '/');
+    int number;
+    return sscanf(last != NULL ? last + 1 : target, "input%d", &number) == 1 ? number : -1;
+}
+
 // Whether the node for `rdev` is a REAL pad the firmware has since republished. The daemon may hide
 // a pad's real node when the firmware left it untwinned; if the firmware twinned it in the meantime
 // it deletes the real node itself, and recreating it would list the pad twice. A twin is a device
-// with the same name, the handheld's twin vendor, and its own node present in /dev/input. Without a
+// with the same name, the handheld's twin vendor, its own node present in /dev/input, and created
+// after the pad: the built-in pad has the first three when an Xbox pad is paired over Bluetooth, since
+// both are called "Xbox Wireless Controller", but it was there before. Without a
 // recorded twin vendor there is nothing to compare against, and the node is simply restored.
 static int superseded_by_twin(dev_t rdev, unsigned int twin_vendor) {
     if (twin_vendor == 0) {
@@ -152,7 +186,8 @@ static int superseded_by_twin(dev_t rdev, unsigned int twin_vendor) {
         char name[256];
         unsigned int vendor = 0;
         if (read_event_identity(event_dir, name, sizeof(name), &vendor) != 0 ||
-            vendor != twin_vendor || strcmp(name, own_name) != 0) {
+            vendor != twin_vendor || strcmp(name, own_name) != 0 ||
+            input_number(event_dir) < input_number(own_dir)) {
             continue;
         }
         char node[300];

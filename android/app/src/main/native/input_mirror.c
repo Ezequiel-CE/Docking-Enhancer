@@ -808,9 +808,32 @@ enum control_command {
     CONTROL_RUMBLE_TEST,
 };
 
-static enum control_command drain_control(int fd) {
-    char buffer[256];
+// The nodes "hide <node>" lines asked for: a firmware twin that appeared after the start.
+struct late_hides {
+    char paths[MAX_HIDE_NODES][64];
+    int count;
+};
+
+static void collect_hides(const char *buffer, struct late_hides *late) {
+    static const char word[] = "hide /dev/input/event";
+    for (const char *at = strstr(buffer, word); at != NULL; at = strstr(at + 1, word)) {
+        const char *path = at + 5;
+        size_t length = strcspn(path, "\n");
+        if (late->count < MAX_HIDE_NODES && length < sizeof(late->paths[0])) {
+            memcpy(late->paths[late->count], path, length);
+            late->paths[late->count++][length] = '\0';
+        }
+    }
+}
+
+// `late` (NULL to ignore them) gets the nodes to hide, which come beside the command: neither replaces
+// the other when both arrive between polls.
+static enum control_command drain_control(int fd, struct late_hides *late) {
+    char buffer[1024];
     enum control_command command = CONTROL_NONE;
+    if (late != NULL) {
+        late->count = 0;
+    }
 
     for (;;) {
         ssize_t got = read(fd, buffer, sizeof(buffer) - 1);
@@ -818,6 +841,9 @@ static enum control_command drain_control(int fd) {
             break;
         }
         buffer[got] = '\0';
+        if (late != NULL) {
+            collect_hides(buffer, late);
+        }
         // A command is a short word written in one call, and a write below PIPE_BUF is atomic, so a
         // command never arrives split across two reads. Where several arrived between polls the last
         // one read wins, which is the state the app most recently asked for.
@@ -1118,6 +1144,16 @@ static dev_t own_rdev_for(const dev_t *owned, int count, dev_t node, dev_t fallb
         }
     }
     return fallback;
+}
+
+static void hide_checked(const char *path, struct hidden_node *slot, unsigned short vendor, const dev_t *owned,
+                         int owned_count, dev_t source_rdev, dev_t target_rdev) {
+    struct stat st;
+    dev_t own = source_rdev;
+    if (stat(path, &st) == 0) {
+        own = own_rdev_for(owned, owned_count, st.st_rdev, source_rdev);
+    }
+    hide_node(path, slot, vendor, own, target_rdev);
 }
 
 // "sdl:<path>#<n>", as the scan lists a pad: SDL's device path and the pad's order there (0-15).
@@ -1651,12 +1687,7 @@ int main(int argc, char **argv) {
         }
     }
     for (int i = 0; i < hide_count; i++) {
-        struct stat node_st;
-        dev_t own = source_rdev;
-        if (stat(hide_paths[i], &node_st) == 0) {
-            own = own_rdev_for(owned, owned_count, node_st.st_rdev, source_rdev);
-        }
-        hide_node(hide_paths[i], &hidden[i], hide_vendor, own, target_rdev);
+        hide_checked(hide_paths[i], &hidden[i], hide_vendor, owned, owned_count, source_rdev, target_rdev);
     }
     write_hidden_state(hidden_state_path, hidden, hide_count);
 
@@ -1738,7 +1769,21 @@ int main(int argc, char **argv) {
         // under the config the user has already asked for, never under the one they just replaced.
         enum control_command command = CONTROL_NONE;
         if (control_index >= 0 && (fds[control_index].revents & POLLIN)) {
-            command = drain_control(s.control_fd);
+            struct late_hides late;
+            command = drain_control(s.control_fd, &late);
+            for (int i = 0; i < late.count; i++) {
+                // Already hidden and not back: hiding it again would only lose its record.
+                int slot = access(late.paths[i], F_OK) == 0 ? hide_slot_for(hidden, &hide_count, late.paths[i]) : -1;
+                if (slot < 0) {
+                    fprintf(stderr, "hide: nothing to do for %s\n", late.paths[i]);
+                    continue;
+                }
+                hide_checked(late.paths[i], &hidden[slot], hide_vendor, owned, owned_count, source_rdev, target_rdev);
+                fprintf(stderr, "hide: %s %s\n", late.paths[i], hidden[slot].active ? "hidden live" : "not hidden");
+            }
+            if (late.count > 0) {
+                write_hidden_state(hidden_state_path, hidden, hide_count);
+            }
         }
         if (command == CONTROL_CAPTURE_BUTTON) {
             capture_begin(&s.capture, CAPTURE_BUTTON, now_ms());

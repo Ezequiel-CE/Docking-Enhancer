@@ -69,15 +69,19 @@ class ResolveAutoMirrorDecisionUseCase {
         val sameMirror = settings.sourceGuid == external.guid &&
             settings.targetGuid == local.guid &&
             settings.source == external.path &&
-            settings.target == local.path &&
-            // Only a node that should be hidden and was not is a reason to restart. The reverse — a
-            // node hidden at start that is no longer asked for — is usually that very node, now out
-            // of /dev because we hid it.
-            request.hideNodes.all { it in settings.startedHideNodes }
+            settings.target == local.path
         // A daemon left over from before an app update is the right mirror running the wrong code:
         // whatever the update fixed in it would only arrive at the next dock. Restarting costs the
         // second of visible controller a restart always does, once per update.
         if (mirrorRunning && sameMirror && runningBinaryCurrent) {
+            // The firmware publishes its twin of a pad seconds after the pad, often once the mirror is
+            // already reading it. The daemon hides it live: a restart would cut the game off. The
+            // reverse, a hidden node no longer asked for, is usually that very node, now out of /dev.
+            // A daemon that has not reported yet may not be listening, so it waits a tick.
+            val late = request.hideNodes.filterNot { it in settings.startedHideNodes }
+            if (late.isNotEmpty() && appliedGeneration != null) {
+                return AutoMirrorDecision.HideNodes(late)
+            }
             // The daemon re-reads its options on demand now, so a changed toggle needs a push, not a
             // restart — which is what spares the user the second of visible controller that
             // releasing the exclusive grab costs.
@@ -116,6 +120,9 @@ sealed class AutoMirrorDecision {
      * config instead of restarting it.
      */
     object ApplyLiveSettings : AutoMirrorDecision()
+
+    /** The right mirror is running, and these nodes of its pad appeared after it started. */
+    data class HideNodes(val nodes: List<String>) : AutoMirrorDecision()
     data class Start(val request: MirrorStartRequest) : AutoMirrorDecision()
     data class Restart(val request: MirrorStartRequest) : AutoMirrorDecision()
 }

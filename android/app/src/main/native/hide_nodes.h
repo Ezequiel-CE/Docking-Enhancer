@@ -41,6 +41,10 @@ int count_active_hidden(const struct hidden_node *nodes, int count);
 void hide_node(const char *path, struct hidden_node *slot, unsigned short expected_vendor, dev_t own_rdev,
                dev_t target_rdev);
 
+// The slot to record a node hidden after the start in: the one already naming `path`, else one that is
+// settled or never took, else a new one (advancing `count`). -1 when all are owed a restore.
+int hide_slot_for(const struct hidden_node *nodes, int *count, const char *path);
+
 // Make a character node for input device `rdev` at `path`, labelled like a real /dev/input node
 // (root:input, 0666, u:object_r:input_device:s0). Returns 0 once the node exists, -1 otherwise.
 int make_input_node(const char *path, dev_t rdev);

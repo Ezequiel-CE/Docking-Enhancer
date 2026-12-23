@@ -10,6 +10,7 @@
 #   - the target is at rest when the mirror starts: sticks centred, triggers at their minimum;
 #   - every control the profile describes lands on the right target code, in the right direction;
 #   - a control held when the mirror stops is released on the target;
+#   - a pad SDL has no driver for is mirrored at once from its own node, twin or no twin;
 #   - unplugging it stops the mirror cleanly, with the twin back and nothing left hidden;
 #   - a fast unplug/replug, and a mode switch (the pad leaving and coming back as another), each
 #     leave a pad the next start mirrors.
@@ -242,6 +243,23 @@ for PROF in $LIST; do
     if [ -s $TMP/hidden.state ]; then bad "$ID: al parar quedo algo oculto ($(cat $TMP/hidden.state))"; else ok "$ID: al parar no queda nada oculto"; fi
     [ -n "$TWIN" ] && { if [ -e "$TWIN" ]; then ok "$ID: el gemelo vuelve al parar"; else bad "$ID: el gemelo no volvio"; fi; }
 
+    # A pad SDL has no driver for, read from its own node: what the app does when the firmware makes no
+    # twin (a second pad, say). SDL is tried first and must give it up at once, not after its 3 s bound,
+    # during which every press is lost. With a twin the firmware deletes that node, so it is made again
+    # aside, under its own name (the daemon finds the hidraw node by it).
+    if [ "$WANT_SCAN" = "none" ] && [ -n "$OWN" ]; then
+        EV=$(basename "$OWN")
+        DEVNO=$(cat /sys/class/input/$EV/dev | tr ':' ' ')
+        su -c "mkdir -p /dev/e2e-pads && rm -f /dev/e2e-pads/$EV && mknod /dev/e2e-pads/$EV c $DEVNO"
+        echo "abs 9 16000" >&4; echo "syn" >&4
+        sleep 0.2
+        start_mirror "/dev/e2e-pads/$EV" ""
+        i=0; while [ "$(target_value 0009)" != "0" ] && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+        if [ "$i" -lt 15 ]; then ok "$ID: sin gemelo, el mirror queda listo en $((i * 100)) ms"; else bad "$ID: sin gemelo, el mirror tardo $((i * 100)) ms en quedar listo"; fi
+        stop_mirror
+        su -c "rm -rf /dev/e2e-pads"
+    fi
+
     # Unplugged while mirroring: the mirror stops by itself, cleanly.
     start_mirror "$SOURCE" "$HIDE"
     sleep 1.5
@@ -296,6 +314,7 @@ fi
 echo ""
 echo "=== teardown ==="
 stop_mirror
+su -c "rm -rf /dev/e2e-pads"
 exec 4>&-
 sleep 0.3
 cp $TMP/mirror.log $P/e2e-pads-mirror.log 2>/dev/null

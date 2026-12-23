@@ -1,0 +1,69 @@
+diff --git a/src/joystick/hidapi/SDL_hidapijoystick.c b/src/joystick/hidapi/SDL_hidapijoystick.c
+index eb377b6..1b6571f 100644
+--- a/src/joystick/hidapi/SDL_hidapijoystick.c
++++ b/src/joystick/hidapi/SDL_hidapijoystick.c
+@@ -508,6 +508,7 @@ static void HIDAPI_SetupDeviceDriver(SDL_HIDAPI_Device *device, bool *removed) S
+         }
+ 
+         device->driver = HIDAPI_GetDeviceDriver(device);
++        device->no_driver = (device->driver == NULL);
+ 
+         // Initialize the device, which may cause a connected event
+         if (device->driver && !device->driver->InitDevice(device)) {
+@@ -519,6 +520,8 @@ static void HIDAPI_SetupDeviceDriver(SDL_HIDAPI_Device *device, bool *removed) S
+             SDL_hid_close(device->dev);
+             device->dev = NULL;
+         }
++    } else {
++        device->no_driver = true;
+     }
+ }
+ 
+@@ -1275,6 +1278,24 @@ bool HIDAPI_IsDeviceTypePresent(SDL_GamepadType type)
+     return result;
+ }
+ 
++bool HIDAPI_IsPathWithoutDriver(const char *path)
++{
++    SDL_HIDAPI_Device *device;
++    bool result = false;
++
++    SDL_LockJoysticks();
++    for (device = SDL_HIDAPI_devices; device; device = device->next) {
++        if (device->path && SDL_strcmp(device->path, path) == 0) {
++            result = device->no_driver;
++            if (!result) {
++                break;
++            }
++        }
++    }
++    SDL_UnlockJoysticks();
++    return result;
++}
++
+ bool HIDAPI_IsDevicePresent(Uint16 vendor_id, Uint16 product_id, Uint16 version, const char *name)
+ {
+     SDL_HIDAPI_Device *device;
+diff --git a/src/joystick/hidapi/SDL_hidapijoystick_c.h b/src/joystick/hidapi/SDL_hidapijoystick_c.h
+index 12d87fc..01eedd1 100644
+--- a/src/joystick/hidapi/SDL_hidapijoystick_c.h
++++ b/src/joystick/hidapi/SDL_hidapijoystick_c.h
+@@ -114,6 +114,7 @@ typedef struct SDL_HIDAPI_Device
+     // Used to flag devices that failed open
+     // This can happen on Windows with Bluetooth devices that have turned off
+     bool broken;
++    bool no_driver; // Docking Enhancer: every driver has turned this device down
+ 
+     struct SDL_HIDAPI_Device *parent;
+     int num_children;
+@@ -182,6 +183,10 @@ extern bool HIDAPI_IsDeviceTypePresent(SDL_GamepadType type);
+ // Return true if a HID device is present and supported as a joystick
+ extern bool HIDAPI_IsDevicePresent(Uint16 vendor_id, Uint16 product_id, Uint16 version, const char *name);
+ 
++// Docking Enhancer: true once SDL has listed the device at this path and no driver takes it, so there
++// is no point in waiting for a joystick. False while it is not listed, or when a driver claimed it.
++extern bool HIDAPI_IsPathWithoutDriver(const char *path);
++
+ // Return the name of a connected device, which should be freed with SDL_free(), or NULL if it's not available
+ extern char *HIDAPI_GetDeviceProductName(Uint16 vendor_id, Uint16 product_id);
+ 

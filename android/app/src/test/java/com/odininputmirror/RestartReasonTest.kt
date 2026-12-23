@@ -29,11 +29,12 @@ class RestartReasonTest {
             "source sdl:/dev/hidraw1#0 -> sdl:/dev/hidraw0#0, source guid aaa -> bbb",
             restartReason(running, same.copy(source = "sdl:/dev/hidraw0#0", sourceGuid = "bbb")),
         )
-        assertEquals("node /dev/input/event12 not hidden", restartReason(running, same.copy(hideNodes = listOf("/dev/input/event12"))))
     }
 
     @Test
     fun nothingChangedMeansTheBinaryDid() {
         assertEquals("daemon binary updated", restartReason(running, same))
+        // A node to hide is never why: the running daemon takes a new one live.
+        assertEquals("daemon binary updated", restartReason(running, same.copy(hideNodes = listOf("/dev/input/event12"))))
     }
 }

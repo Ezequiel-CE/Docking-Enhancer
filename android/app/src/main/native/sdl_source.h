@@ -37,7 +37,8 @@ struct sdl_ops {
     // Safe to call when nothing was started.
     void (*stop)(void);
     // Starts SDL, lets its drivers settle for `settle_ms`, and reports every gamepad it has. A USB pad
-    // a kernel driver holds is left to it (never detached: Android would see it unplugged), and
+    // a kernel driver holds is left to it (never detached: Android would see it unplugged) and still
+    // reported when SDL has a driver for it, and
     // `skip` (NULL for none) is a device path another process reads and the scan must not open.
     // 0, or -1 when SDL could not start. Not while start() holds SDL.
     int (*scan)(int settle_ms, const char *skip, sdl_scan_emit emit, void *ctx);

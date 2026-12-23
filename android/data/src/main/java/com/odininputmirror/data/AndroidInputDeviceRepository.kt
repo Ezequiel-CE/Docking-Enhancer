@@ -110,7 +110,7 @@ internal class AndroidInputDeviceRepository(
         } ?: return null
         val twin = entries.firstOrNull { entry ->
             handheld.isFirmwareVendor(entry.vendorId) &&
-                handheld.builtInProfile(entry.vendorId, entry.productId)?.builtInIdIsReserved != true &&
+                !handheld.isSurelyBuiltIn(entry.vendorId, entry.productId) &&
                 entry.name.equals(real.name, ignoreCase = true) &&
                 pairedRealEntry(entry, entries)?.path == real.path
         } ?: return null
@@ -245,7 +245,7 @@ internal class AndroidInputDeviceRepository(
         // shows up after the start restarts the mirror.
         for (entry in procEntries) {
             if (!handheld.isFirmwareVendor(entry.vendorId) ||
-                handheld.builtInProfile(entry.vendorId, entry.productId)?.builtInIdIsReserved == true
+                handheld.isSurelyBuiltIn(entry.vendorId, entry.productId)
             ) {
                 continue
             }
@@ -532,7 +532,7 @@ internal class AndroidInputDeviceRepository(
         val twins = entries
             .filter {
                 handheld.isFirmwareVendor(it.vendorId) &&
-                    handheld.builtInProfile(it.vendorId, it.productId)?.builtInIdIsReserved != true &&
+                    !handheld.isSurelyBuiltIn(it.vendorId, it.productId) &&
                     it.name.lowercase() == name
             }
             .sortedBy { it.inputNumber }
@@ -562,7 +562,7 @@ internal class AndroidInputDeviceRepository(
         // A reserved built-in id is never given to a twin by any listed handheld, so the candidate
         // carrying one is that built-in pad even if this /proc read raced its entry.
         val candidateHasDistinctInternalId = HANDHELD_PROFILES.any {
-            it.builtInIdIsReserved && it.matchesBuiltInPad(candidate.vendorId, candidate.productId)
+            it.reservesForBuiltInPad(candidate.vendorId, candidate.productId)
         }
         val candidates = entries.filter { entry ->
             if (entry.path in taken || !pathExists(entry.path)) {
@@ -571,7 +571,7 @@ internal class AndroidInputDeviceRepository(
 
             val sameIds = entry.vendorId == candidate.vendorId && entry.productId == candidate.productId
             // A reserved built-in ID identifies its node even when an external pad shares its name.
-            if (candidateHasDistinctInternalId || entry.builtInProfile()?.builtInIdIsReserved == true) {
+            if (candidateHasDistinctInternalId || handheld.isSurelyBuiltIn(entry.vendorId, entry.productId)) {
                 return@filter sameIds
             }
 
@@ -601,7 +601,7 @@ internal class AndroidInputDeviceRepository(
             ?.let { entry ->
                 val profile = entry.builtInProfile()
                 val isInternal = profile != null &&
-                    (profile.builtInIdIsReserved || entry.name.lowercase() !in mirroredNames)
+                    (handheld.isSurelyBuiltIn(entry.vendorId, entry.productId) || entry.name.lowercase() !in mirroredNames)
                 ControllerDevice(
                     name = entry.name,
                     path = entry.path,
@@ -634,7 +634,7 @@ internal class AndroidInputDeviceRepository(
         }
         val twins = entries.filter { entry ->
             handheld.isFirmwareVendor(entry.vendorId) &&
-                handheld.builtInProfile(entry.vendorId, entry.productId)?.builtInIdIsReserved != true &&
+                !handheld.isSurelyBuiltIn(entry.vendorId, entry.productId) &&
                 entry.name.lowercase() == normalizedName
         }
         twins.firstOrNull { pathExists(it.path) }?.let { return it.path }

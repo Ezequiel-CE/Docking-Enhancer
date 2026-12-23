@@ -8,6 +8,9 @@ import com.odininputmirror.domain.model.MirrorStartRequest
 interface MirrorSettingsRepository {
     fun getSettings(): MirrorSettings
     fun saveStarted(request: MirrorStartRequest, startedAt: Long)
+
+    /** Record [nodes] as hidden by the running mirror too, besides those it started with. */
+    fun addStartedHideNodes(nodes: List<String>)
     fun setExpectedRunning(expectedRunning: Boolean)
     fun setHomeAsBackEnabled(enabled: Boolean)
     fun setComboHoldKillAppEnabled(enabled: Boolean)

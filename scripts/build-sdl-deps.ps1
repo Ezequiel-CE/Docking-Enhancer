@@ -73,7 +73,8 @@ foreach ($name in $Deps.Keys) {
     # Each archive into its own empty directory: downloaded content never lands beside our scripts.
     $dest = Join-Path $Src $name
     New-Item -ItemType Directory -Force -Path $dest | Out-Null
-    & tar.exe -xf $archive -C $dest
+    # Windows' own tar by path: from Git Bash, a bare tar.exe is GNU tar, which takes "C:" for a host.
+    & "$env:SystemRoot\System32\tar.exe" -xf $archive -C $dest
     if ($LASTEXITCODE -ne 0) { throw "Could not extract $archive" }
     $d.Path = Join-Path $dest $d.Dir
 }

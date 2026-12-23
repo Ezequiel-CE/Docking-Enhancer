@@ -203,12 +203,13 @@ class InputMirrorSupervisorService : Service() {
                 // list for setup). Undocked with the UI hidden, this is the one privileged PServer
                 // call per tick that nobody reads — skip it so a pocketed handheld isn't spawning a
                 // subprocess every idle tick. The undocked decision uses an empty list regardless.
-                val allDevices = if (dockActive || MirrorStateStore.uiVisible) {
-                    graph.inputDeviceRepository.getConnectedControllers()
-                } else {
-                    emptyList()
+                val (allDevices, mirrorRunning) = readWithMirrorState(graph.processRepository::isRunning) {
+                    if (dockActive || MirrorStateStore.uiVisible) {
+                        graph.inputDeviceRepository.getConnectedControllers()
+                    } else {
+                        emptyList()
+                    }
                 }
-                val mirrorRunning = graph.processRepository.isRunning()
                 startGate.observe(now, mirrorRunning)
                 // Apart from the mirror's own work: a console option that fails must not cost the mirror.
                 val reallyDocked = graph.realDockStateRepository.isDockActive()
@@ -314,6 +315,15 @@ class InputMirrorSupervisorService : Service() {
                         sleepMs = SUPERVISOR_INTERVAL_MS
                     }
                     AutoMirrorDecision.Running -> {
+                        updateSupervisorState(SupervisorState.Active)
+                        sleepMs = SUPERVISOR_INTERVAL_MS
+                    }
+                    is AutoMirrorDecision.HideNodes -> {
+                        if (!runCatching { graph.hideLateNodes(decision.nodes) }.getOrDefault(false)) {
+                            // Deaf on its control channel, as below: the next tick starts a clean one.
+                            AppLog.w(TAG, "Could not have the daemon hide ${decision.nodes}; restarting it")
+                            runCatching { graph.stopMirror() }
+                        }
                         updateSupervisorState(SupervisorState.Active)
                         sleepMs = SUPERVISOR_INTERVAL_MS
                     }

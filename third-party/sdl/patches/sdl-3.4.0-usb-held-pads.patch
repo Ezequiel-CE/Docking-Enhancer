@@ -1,0 +1,52 @@
+diff --git a/src/joystick/hidapi/SDL_hidapijoystick.c b/src/joystick/hidapi/SDL_hidapijoystick.c
+--- a/src/joystick/hidapi/SDL_hidapijoystick.c
++++ b/src/joystick/hidapi/SDL_hidapijoystick.c
+@@ -1357,6 +1357,34 @@
+     return result;
+ }
+ 
++bool HIDAPI_GetHeldPad(int index, const char **path, const char **name, SDL_GUID *guid, Uint16 *vendor, Uint16 *product, SDL_GamepadType *type)
++{
++    SDL_HIDAPI_Device *device;
++    bool result = false;
++
++    SDL_LockJoysticks();
++    for (device = SDL_HIDAPI_devices; device; device = device->next) {
++        // Wanted by a driver, and never opened. Protocol 129 is the 360 wireless receiver, which is
++        // there with no pad in the room.
++        if (device->driver || device->no_driver || device->interface_protocol == 129 ||
++            (device->type != SDL_GAMEPAD_TYPE_XBOX360 && device->type != SDL_GAMEPAD_TYPE_XBOXONE)) {
++            continue;
++        }
++        if (index-- == 0) {
++            *path = device->path;
++            *name = device->name;
++            *guid = device->guid;
++            *vendor = device->vendor_id;
++            *product = device->product_id;
++            *type = device->type;
++            result = true;
++            break;
++        }
++    }
++    SDL_UnlockJoysticks();
++    return result;
++}
++
+ char *HIDAPI_GetDeviceProductName(Uint16 vendor_id, Uint16 product_id)
+ {
+     SDL_HIDAPI_Device *device;
+diff --git a/src/joystick/hidapi/SDL_hidapijoystick_c.h b/src/joystick/hidapi/SDL_hidapijoystick_c.h
+--- a/src/joystick/hidapi/SDL_hidapijoystick_c.h
++++ b/src/joystick/hidapi/SDL_hidapijoystick_c.h
+@@ -187,6 +187,10 @@
+ // is no point in waiting for a joystick. False while it is not listed, or when a driver claimed it.
+ extern bool HIDAPI_IsPathWithoutDriver(const char *path);
+ 
++// Docking Enhancer: the index-th Xbox pad SDL has a driver for and could not open, because its kernel
++// driver was left holding it (SDL_HIDAPI_LIBUSB_KEEP_DRIVERS). The strings live until SDL_Quit.
++extern bool HIDAPI_GetHeldPad(int index, const char **path, const char **name, SDL_GUID *guid, Uint16 *vendor, Uint16 *product, SDL_GamepadType *type);
++
+ // Return the name of a connected device, which should be freed with SDL_free(), or NULL if it's not available
+ extern char *HIDAPI_GetDeviceProductName(Uint16 vendor_id, Uint16 product_id);
+ 
