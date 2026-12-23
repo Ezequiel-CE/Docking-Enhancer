@@ -18,8 +18,12 @@ internal interface ChargingSeparationStore {
  * The console options, as the AYN firmware implements them.
  *
  * Screen off is a plain system setting: the firmware reads it when a display connects and cuts the
- * panel's backlight. Charging separation is a setting only the firmware's own switch acts on, by
- * writing two battery files; so the app writes the files and keeps the setting in step with them.
+ * panel's backlight. Charging separation belongs to the firmware's quick-settings tile, which writes
+ * one battery file and keeps the setting for itself; so the app writes the file and the setting both.
+ * The tile goes by the setting from then on: it writes the file again as the battery level changes.
+ *
+ * AYN's settings app has a second switch for it, over `restrict_chg` and `restrict_cur`. On an Odin 2
+ * Portal those files hold that switch's "on" values while the battery charges, so they are left alone.
  */
 internal class ShellConsoleOptionsRepository(
     private val shell: MirrorShell,
@@ -118,13 +122,12 @@ internal class ShellConsoleOptionsRepository(
         const val SCREEN_OFF = "close_screen_when_output_video"
         const val CHARGING_SEPARATION = "is_charging_separation"
         const val BACKLIGHT = "/sys/class/backlight/panel0-backlight/bl_power"
-        private const val BATTERY = "/sys/class/qcom-battery"
 
-        // In the firmware's own order.
-        const val SEPARATION_ON = "echo 1000000 > $BATTERY/restrict_cur; echo 0 > $BATTERY/restrict_chg; " +
-            "settings put system $CHARGING_SEPARATION 1"
-        const val SEPARATION_OFF = "echo 0 > $BATTERY/restrict_cur; echo 1 > $BATTERY/restrict_chg; " +
-            "settings put system $CHARGING_SEPARATION 0"
+        // 0 stops the battery charging while the charger goes on powering the console, 1 charges it.
+        // Measured on an Odin 2 Portal: 1.5 A into the battery, then none, then 1.5 A again.
+        private const val CHARGE_NOW = "/sys/class/qcom-battery/usb_charge_now"
+        const val SEPARATION_ON = "echo 0 > $CHARGE_NOW; settings put system $CHARGING_SEPARATION 1"
+        const val SEPARATION_OFF = "echo 1 > $CHARGE_NOW; settings put system $CHARGING_SEPARATION 0"
 
         // The screen setting is absent until first used, so AYN's settings app counts as well. Some
         // models light the panel through another file instead: there the change waits for the next dock.
@@ -132,7 +135,7 @@ internal class ShellConsoleOptionsRepository(
             "[ \"\$(settings get system $SCREEN_OFF)\" != null ]; then echo screen; fi; " +
             "if [ -e $BACKLIGHT ] && [ ! -e /sys/class/sn3112l/led/vled_enable ] && " +
             "[ ! -e /sys/class/gpio5_pwm2/en_backlight ]; then echo backlight; fi; " +
-            "if [ -e $BATTERY/restrict_chg ] && [ -e $BATTERY/restrict_cur ]; then echo charging; fi; echo done"
+            "if [ -e $CHARGE_NOW ]; then echo charging; fi; echo done"
     }
 }
 
