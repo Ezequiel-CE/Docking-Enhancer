@@ -165,6 +165,7 @@ repository is its complete source: point the libusb line in `third-party/sdl/VER
 directory) at an archive of your modified libusb, then run `scripts/build-sdl-deps.ps1` and `scripts/build-input-mirror.ps1`. The binary they
 produce replaces `android/app/src/main/assets/input_mirror/input_mirror`.
 
-The controller database ([SDL_GameControllerDB](third-party/gamecontrollerdb/LICENSE.txt)) and the
-button glyphs ([PromptFont](third-party/promptfont/LICENSE.txt)) carry their own licences, credited in
+The controller database ([SDL_GameControllerDB](third-party/gamecontrollerdb/LICENSE.txt)), the
+button glyphs ([PromptFont](third-party/promptfont/LICENSE.txt)) and the typeface
+([Barlow](third-party/barlow/LICENSE.txt)) carry their own licences, credited in
 [NOTICE.md](NOTICE.md).

@@ -60,3 +60,12 @@ in `third-party/sdl/VERSIONS` with the patches in `third-party/sdl/patches`. The
   ISC licence: permission to use, copy, modify, and/or distribute it for any purpose with or without
   fee is granted, provided the copyright notice and this permission notice appear in all copies; the
   software is provided "as is" without warranty of any kind.
+
+### Fonts
+
+Both under the SIL Open Font License 1.1:
+
+- **Barlow**, Copyright 2017 The Barlow Project Authors (https://github.com/jpt/barlow):
+  `third-party/barlow/LICENSE.txt`.
+- **PromptFont** by Shinmera (Yukari Hafner), available at https://shinmera.com/promptfont:
+  `third-party/promptfont/LICENSE.txt`.

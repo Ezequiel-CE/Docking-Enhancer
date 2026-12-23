@@ -9,7 +9,10 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import com.odininputmirror.R
 
 object Palette {
     val screen = Color(0xFF0A1A3A)
@@ -37,8 +40,13 @@ object Palette {
     val partEdge = Color(0xFF3A5796)
 }
 
-/** The one typeface of the app; PromptFont draws the buttons. */
-val AppFont: FontFamily = FontFamily.Default
+/** Barlow (`third-party/barlow/NOTICE.md`), the one typeface of the app; PromptFont draws the buttons. */
+val AppFont: FontFamily = FontFamily(
+    Font(R.font.barlow_regular, FontWeight.Normal),
+    Font(R.font.barlow_medium, FontWeight.Medium),
+    Font(R.font.barlow_semibold, FontWeight.SemiBold),
+    Font(R.font.barlow_bold, FontWeight.Bold),
+)
 
 private val DarkColors = darkColorScheme(
     primary = Palette.accent,
