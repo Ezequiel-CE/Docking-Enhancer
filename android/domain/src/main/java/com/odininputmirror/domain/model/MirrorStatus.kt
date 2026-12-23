@@ -23,4 +23,5 @@ data class MirrorStatus(
     val comboTriggers: ComboTriggers = ComboTriggers.DEFAULT,
     // What the running daemon reports about rumble; null when it is not running or did not say.
     val rumbleState: RumbleState? = null,
+    val console: ConsoleOptions = ConsoleOptions(),
 )

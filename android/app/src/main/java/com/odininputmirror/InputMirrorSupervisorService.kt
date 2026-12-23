@@ -16,6 +16,7 @@ import android.os.SystemClock
 import android.widget.Toast
 import com.odininputmirror.data.AppLog
 import com.odininputmirror.data.InputMirrorGraph
+import com.odininputmirror.domain.model.ConsoleOptions
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.ControllerMapping
 import com.odininputmirror.domain.model.MirrorSettings
@@ -40,6 +41,9 @@ class InputMirrorSupervisorService : Service() {
     private var loggedDock: Boolean? = null
     private var loggedDevices: String? = null
     private var loggedDecision: String? = null
+
+    // The console's own dock options as last read; only read while the screen shows them. Worker only.
+    private var consoleOptions = ConsoleOptions()
 
     // Polling alone meant a dock or a freshly connected pad waited out the current sleep — up to 8s
     // for the dock and 6s more for the pad — before the supervisor even looked. These listeners wake
@@ -206,6 +210,14 @@ class InputMirrorSupervisorService : Service() {
                 }
                 val mirrorRunning = graph.processRepository.isRunning()
                 startGate.observe(now, mirrorRunning)
+                // Apart from the mirror's own work: a console option that fails must not cost the mirror.
+                val reallyDocked = graph.realDockStateRepository.isDockActive()
+                runCatching {
+                    graph.consoleOptionsRepository.followDock(reallyDocked)
+                    if (MirrorStateStore.uiVisible) {
+                        consoleOptions = graph.consoleOptionsRepository.options(reallyDocked)
+                    }
+                }.onFailure { AppLog.w(TAG, "Could not update the console options", it) }
                 // While nothing is running, heal any node a crashed daemon left hidden so a stuck,
                 // invisible external controller can recover on its own (no-op unless there's a
                 // hidden-state record to restore).
@@ -483,6 +495,7 @@ class InputMirrorSupervisorService : Service() {
                 rumble = settings.rumble,
                 rumbleStrength = settings.rumbleStrength,
                 comboTriggers = settings.comboTriggers,
+                console = consoleOptions,
                 rumbleState = if (mirrorRunning) {
                     runCatching { graph.processRepository.readHeartbeat()?.rumble }.getOrNull()
                 } else {

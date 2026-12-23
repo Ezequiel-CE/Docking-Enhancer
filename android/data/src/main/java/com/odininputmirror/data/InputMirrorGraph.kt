@@ -5,6 +5,7 @@ import com.odininputmirror.domain.model.ControllerMapping
 import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.domain.profile.ResolvedProfile
+import com.odininputmirror.domain.repository.ConsoleOptionsRepository
 import com.odininputmirror.domain.repository.DockStateRepository
 import com.odininputmirror.domain.repository.InputDeviceRepository
 import com.odininputmirror.domain.repository.MappingRepository
@@ -42,6 +43,15 @@ class InputMirrorGraph private constructor(context: Context, forceDockMode: Bool
 
     val settingsRepository: MirrorSettingsRepository = AndroidMirrorSettingsRepository(appContext)
     val dockStateRepository: DockStateRepository = AndroidDisplayDockStateRepository(appContext, forceDockMode)
+
+    // The display that is really there, whatever [forceDockMode] pretends: the console's own options
+    // change the hardware, so they never act on a pretend dock.
+    val realDockStateRepository: DockStateRepository = AndroidDisplayDockStateRepository(appContext)
+    val consoleOptionsRepository: ConsoleOptionsRepository = ShellConsoleOptionsRepository(
+        shell = shell,
+        readSetting = systemSettingReader(appContext, shell),
+        store = PrefsChargingSeparationStore(appContext),
+    )
     private val files = InputMirrorFiles(appContext)
     val processRepository: MirrorProcessRepository = RootMirrorProcessRepository(
         mirrorSettingsRepository = settingsRepository,
