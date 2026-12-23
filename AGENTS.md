@@ -91,6 +91,11 @@
   Asserting on the wrong alias reads as a forwarding bug that is not there.
 - The input core drops an absolute event repeating its current value, so a synthetic axis burst must
   alternate values or half of it silently vanishes.
+- The firmware's twin flattens the first tenth of each stick. Pads the kernel reads (PS3, generic) get it
+  with or without the mirror; SDL pads do not.
+- A dozen controls changing in one report crash `com.odin.mapping` (a stack buffer in `librsinput.so`),
+  mirror or no mirror. Every twin and the built-in pad's node go with it. After one crash, replugging the
+  same pad brought no twin back; another kind of pad did. Scripts should stagger such changes.
 - Bluetooth pads sleep on their own mid-session. A mirror that "stopped working" is usually that.
 
 ## Open questions (need hardware this repo's author does not have)
