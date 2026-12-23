@@ -14,6 +14,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.focusGroup
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -108,7 +109,8 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, family: PadFamily, onC
             modifier = Modifier.weight(1f).padding(top = 24.dp, bottom = 20.dp).verticalScroll(scroll),
             horizontalArrangement = Arrangement.spacedBy(20.dp),
         ) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            // Groups, so that up and down stay in their column and only left and right change it.
+            Column(Modifier.weight(1f).focusGroup(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 Section("Combos") {
                     COMBOS.forEach { action ->
                         SettingLine(action.title, action.gesture) {
@@ -127,7 +129,7 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, family: PadFamily, onC
                 }
                 StrengthSlider(state.rumbleStrength, viewModel::setRumbleStrength)
             }
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            Column(Modifier.weight(1f).focusGroup(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 Notifications()
                 Report(viewModel, state)
                 Text(

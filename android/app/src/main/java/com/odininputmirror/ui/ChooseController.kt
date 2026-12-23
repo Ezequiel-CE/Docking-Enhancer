@@ -56,6 +56,7 @@ internal fun ChoosePadScreen(state: MirrorUiState, onChoose: (ControllerDevice?)
         devices = devices,
         picked = picked,
         anyPicked = state.manualExternalGuid != null,
+        awayName = state.manualExternalName,
         customized = { it.mappingKey in state.customizedKeys },
         note = if (devices.isEmpty()) {
             "No controller is connected. Turn yours on and it appears here."
@@ -80,6 +81,7 @@ internal fun ChooseConsoleScreen(state: MirrorUiState, onChoose: (ControllerDevi
         devices = devices,
         picked = state.manualInternalGuid?.let { guid -> devices.firstOrNull { it.guid == guid } },
         anyPicked = state.manualInternalGuid != null,
+        awayName = null,
         customized = { false },
         note = if (devices.isEmpty()) "Nothing that looks like a controller was found on this console." else null,
         family = state.externalDevice?.family ?: PadFamily.XBOX,
@@ -95,6 +97,8 @@ private fun ChooseScreen(
     devices: List<ControllerDevice>,
     picked: ControllerDevice?,
     anyPicked: Boolean,
+    /** What to call the pick when it is not connected. */
+    awayName: String?,
     customized: (ControllerDevice) -> Boolean,
     note: String?,
     family: PadFamily,
@@ -125,6 +129,10 @@ private fun ChooseScreen(
                     custom = customized(device),
                     // One without a guid cannot be saved as a pick.
                 ) { if (device.guid.isNotEmpty()) onChoose(device) }
+            }
+            // The pick stays in force while it is away, so the list has to keep showing it.
+            if (anyPicked && picked == null) {
+                Option(awayName ?: "Your last choice", "Not connected", selected = true, custom = false, onClick = onClose)
             }
             if (note != null) Text(note, color = Palette.textSecondary, fontSize = 18.sp)
         }
