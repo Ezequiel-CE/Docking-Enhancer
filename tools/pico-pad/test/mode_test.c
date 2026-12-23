@@ -215,6 +215,9 @@ static void test_ps3(void) {
     CHECK(strong == -1);
     SAY(*m, 0x01, 0x00, 0xff, 0x01, 0xff, 0x90, 0, 0, 0, 0, 2);
     CHECK(strong == 0x90 && weak == 1);
+    // Linux leaves the report id out for this pad alone.
+    SAY(*m, 0x01, 0xff, 0x00, 0xff, 0x70, 0, 0, 0, 0, 2);
+    CHECK(strong == 0x70 && weak == 0);
 }
 
 static void test_ps4(void) {

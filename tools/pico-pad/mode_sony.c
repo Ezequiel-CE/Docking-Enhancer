@@ -54,7 +54,10 @@ static size_t ps3_next(const struct pad_state *s, uint8_t out[PAD_PACKET_MAX]) {
 }
 
 static void ps3_out(const uint8_t *p, size_t len) {
-    if (len >= 6 && p[0] == 0x01) pad_on_rumble(p[5], p[3]);  // the weak motor is only on or off
+    if (len < 6 || p[0] != 0x01) return;
+    // Linux leaves out the report id, only for this pad: a padding byte of 1 stands first, then 0xff, how long.
+    const uint8_t *weak = p + (p[1] == 0xff ? 2 : 3);
+    pad_on_rumble(weak[2], weak[0]);  // the weak motor is only on or off
 }
 
 static const uint8_t *ps3_feature(uint8_t id, size_t *len) {
