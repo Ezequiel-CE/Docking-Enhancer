@@ -1,7 +1,9 @@
 package com.odininputmirror.ui.profile
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -11,6 +13,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.odininputmirror.domain.model.PadFamily
 import com.odininputmirror.domain.model.SlotIcon
@@ -144,10 +147,15 @@ internal fun ControlGlyph(icon: SlotIcon, size: Dp, family: PadFamily = PadFamil
     Box(modifier.size(size), contentAlignment = Alignment.Center) {
         Text(
             glyphFor(icon, family),
-            modifier = Modifier.clearAndSetSemantics { contentDescription = name },
+            // The font's line is taller than the box, and it centres every glyph 0.04 em below its middle.
+            modifier = Modifier
+                .wrapContentSize(unbounded = true)
+                .offset(y = -size * 0.04f)
+                .clearAndSetSemantics { contentDescription = name },
             color = printedColour(icon, family),
             fontFamily = promptFontFamily(),
             fontSize = size.value.sp,
+            lineHeight = 1.2.em,
             maxLines = 1,
             softWrap = false,
             overflow = androidx.compose.ui.text.style.TextOverflow.Visible,

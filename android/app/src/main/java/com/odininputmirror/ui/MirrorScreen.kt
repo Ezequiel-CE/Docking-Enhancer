@@ -28,7 +28,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -164,6 +166,7 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
     }
 }
 
+@OptIn(ExperimentalComposeUiApi::class) // FocusRequester.Cancel
 @Composable
 private fun HomeScreen(
     state: MirrorUiState,
@@ -205,6 +208,11 @@ private fun HomeScreen(
             returning = null
             onReturned()
         }
+        // While a mirror runs there is no button under these two, and down would jump over the
+        // controller's own to the options.
+        val belowHeader = doors.getValue(Door.MAPPING)
+            .takeIf { state.enabled && state.padConnected && state.externalDevice?.mappingKey != null }
+            ?: FocusRequester.Default
         Row(
             modifier = Modifier.fillMaxWidth().height(52.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -215,7 +223,14 @@ private fun HomeScreen(
                 // The ViewModel ignores presses while busy; disabling it would drop the focus.
                 onClick = { viewModel.toggleAutoMirrorEnabled(!state.autoMirrorEnabled) },
                 shape = CircleShape,
-                modifier = Modifier.height(52.dp).focusRequester(mirrorSwitch).switchState(state.autoMirrorEnabled),
+                modifier = Modifier
+                    .height(52.dp)
+                    .focusRequester(mirrorSwitch)
+                    .focusProperties {
+                        down = belowHeader
+                        left = FocusRequester.Cancel
+                    }
+                    .switchState(state.autoMirrorEnabled),
                 edge = BorderStroke(2.dp, Palette.border),
                 role = Role.Switch,
                 onFocus = { landed(Hint.SWITCH) },
@@ -231,7 +246,7 @@ private fun HomeScreen(
             }
             GearButton(
                 onSettings,
-                Modifier.focusRequester(doors.getValue(Door.GEAR)),
+                Modifier.focusRequester(doors.getValue(Door.GEAR)).focusProperties { down = belowHeader },
                 onFocus = { landed(Hint.SELECT) },
             )
         }
@@ -340,6 +355,7 @@ private fun headline(state: MirrorUiState, console: ConsoleName): Headline = whe
     else -> Headline("Starting the mirror", "Your controller is connected. This takes a moment.")
 }
 
+@OptIn(ExperimentalComposeUiApi::class) // FocusRequester.Cancel
 @Composable
 private fun PadSide(
     state: MirrorUiState,
@@ -404,7 +420,10 @@ private fun PadSide(
             AppButton(
                 if (state.padConnected) "Change" else "Choose controller",
                 onChoosePad,
-                Modifier.focusRequester(doors.getValue(Door.PAD)),
+                Modifier.focusRequester(doors.getValue(Door.PAD)).focusProperties {
+                    // Nothing further along this row while a mirror runs.
+                    if (state.enabled) right = FocusRequester.Cancel
+                },
                 quiet = state.padConnected,
                 onFocus = { landed(Hint.SELECT) },
             )

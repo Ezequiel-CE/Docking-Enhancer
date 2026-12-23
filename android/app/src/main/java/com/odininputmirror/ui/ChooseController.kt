@@ -106,9 +106,10 @@ private fun ChooseScreen(
     onClose: () -> Unit,
 ) {
     BackHandler(onBack = onClose)
-    val first = remember { FocusRequester() }
+    val current = remember { FocusRequester() }
+    val here = Modifier.focusRequester(current)
     val scroll = rememberScrollState()
-    FocusScreen(key = title, anchor = { first.requestFocus() }, scroll = { scroll.dispatchRawDelta(it) }) {
+    FocusScreen(key = title, anchor = { current.requestFocus() }, scroll = { scroll.dispatchRawDelta(it) }) {
         ScreenTitle(title)
         Column(
             modifier = Modifier.weight(1f).padding(vertical = 28.dp).verticalScroll(scroll),
@@ -119,7 +120,7 @@ private fun ChooseScreen(
                 detail = automatic,
                 selected = !anyPicked,
                 custom = false,
-                modifier = Modifier.focusRequester(first),
+                modifier = if (anyPicked) Modifier else here,
             ) { onChoose(null) }
             devices.forEach { device ->
                 Option(
@@ -127,12 +128,13 @@ private fun ChooseScreen(
                     detail = device.connectionName,
                     selected = device == picked,
                     custom = customized(device),
+                    modifier = if (device == picked) here else Modifier,
                     // One without a guid cannot be saved as a pick.
                 ) { if (device.guid.isNotEmpty()) onChoose(device) }
             }
             // The pick stays in force while it is away, so the list has to keep showing it.
             if (anyPicked && picked == null) {
-                Option(awayName ?: "Your last choice", "Not connected", selected = true, custom = false, onClick = onClose)
+                Option(awayName ?: "Your last choice", "Not connected", selected = true, custom = false, modifier = here, onClick = onClose)
             }
             if (note != null) Text(note, color = Palette.textSecondary, fontSize = 18.sp)
         }

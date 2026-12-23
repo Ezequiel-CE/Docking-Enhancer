@@ -4,6 +4,7 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -33,6 +34,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -98,6 +100,8 @@ internal fun ControllerSetupScreen(
 ) {
     var step by remember { mutableStateOf<Step>(Step.Buttons) }
     var selected by remember { mutableStateOf(SlotIcon.A) }
+    // Where the presets were left for the question, to come back to if the answer is no.
+    var asked by remember { mutableStateOf<Remaps?>(null) }
     val picking = remap.picking
     val toButtons = { step = Step.Buttons }
     val now = step
@@ -108,15 +112,20 @@ internal fun ControllerSetupScreen(
         now is Step.Presets -> PresetsScreen(
             family = family,
             slots = test.slots,
+            start = asked,
             onUse = { preset ->
                 if (remap.remaps.isEmpty || remap.remaps == preset) {
                     actions.onPreset(preset)
                     toButtons()
                 } else {
+                    asked = preset
                     step = Step.ConfirmPreset(preset)
                 }
             },
-            onClose = toButtons,
+            onClose = {
+                asked = null
+                toButtons()
+            },
         )
         now is Step.ConfirmPreset -> ConfirmScreen(
             family = family,
@@ -124,6 +133,7 @@ internal fun ControllerSetupScreen(
             detail = "The preset takes the place of the buttons you changed.",
             confirm = "Use preset",
             onConfirm = {
+                asked = null
                 actions.onPreset(now.preset)
                 toButtons()
             },
@@ -191,6 +201,8 @@ private fun ButtonsScreen(
 ) {
     BackHandler(onBack = actions.onClose)
     val rowFocus = remember { FocusRequester() }
+    // On a control of the list, rather than on the buttons above it.
+    var onRow by remember { mutableStateOf(true) }
     val rows = remember(test.slots, remap.rows) {
         test.slots.filter { it.role in remap.rows }.map { it.icon }.toSet()
     }
@@ -199,10 +211,11 @@ private fun ButtonsScreen(
 
     FocusScreen(key = rows.isEmpty(), anchor = { rowFocus.requestFocus() }) {
         ScreenTitle("Mapping") {
-            AppButton("Map all buttons", actions.onMapAll)
-            AppButton("Presets", { onOpen(Step.Presets) })
-            AppButton("Try it", { onOpen(Step.TryIt) })
-            AppButton("Reset", onReset, quiet = true)
+            val above = { onRow = false }
+            AppButton("Map all buttons", actions.onMapAll, onFocus = above)
+            AppButton("Presets", { onOpen(Step.Presets) }, onFocus = above)
+            AppButton("Try it", { onOpen(Step.TryIt) }, onFocus = above)
+            AppButton("Reset", onReset, quiet = true, onFocus = above)
         }
         Row(
             modifier = Modifier.fillMaxWidth().weight(1f),
@@ -230,7 +243,10 @@ private fun ButtonsScreen(
                                 },
                                 family = family,
                                 modifier = if (icon == anchored) Modifier.focusRequester(rowFocus) else Modifier,
-                                onFocus = { onSelect(icon) },
+                                onFocus = {
+                                    onRow = true
+                                    onSelect(icon)
+                                },
                                 onClick = { actions.onPickRow(icon.role) },
                             )
                         }
@@ -238,13 +254,13 @@ private fun ButtonsScreen(
                 }
                 side(LEFT_SIDE)
                 Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
-                    ControllerDrawing(family, setOfNotNull(anchored), Modifier.width(590.dp), marked = changed)
+                    ControllerDrawing(family, setOfNotNull(anchored.takeIf { onRow }), Modifier.width(590.dp), marked = changed)
                 }
                 side(RIGHT_SIDE)
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(32.dp)) {
-            Hints(family.confirmKey to "Change what it does", family.backKey to "Back")
+            Hints(family.confirmKey to if (onRow) "Change what it does" else "Select", family.backKey to "Back")
             Text(
                 test.message ?: note.orEmpty(),
                 modifier = Modifier.weight(1f),
@@ -390,6 +406,7 @@ private fun PickScreen(
 private fun PresetsScreen(
     family: PadFamily,
     slots: List<MappingSlot>,
+    start: Remaps?,
     onUse: (Remaps) -> Unit,
     onClose: () -> Unit,
 ) {
@@ -398,7 +415,8 @@ private fun PresetsScreen(
         val swap = if (family == PadFamily.PLAYSTATION) "Swap Cross/Circle and Square/Triangle" else "Swap A/B and X/Y"
         listOf(swap to Remaps.swapFaceButtons(), "D-pad as left stick" to Remaps.dpadAsLeftStick())
     }
-    var looking by remember { mutableStateOf(presets.first().second) }
+    val first = remember { presets.map { it.second }.firstOrNull { it == start } ?: presets.first().second }
+    var looking by remember { mutableStateOf(first) }
     val focus = remember { FocusRequester() }
     FocusScreen(key = Unit, anchor = { focus.requestFocus() }) {
         ScreenTitle("Presets")
@@ -413,14 +431,14 @@ private fun PresetsScreen(
                 modifier = Modifier.width(640.dp),
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                presets.forEachIndexed { index, (name, preset) ->
+                presets.forEach { (name, preset) ->
                     FocusBox(
                         onClick = { onUse(preset) },
                         shape = CardShape,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(84.dp)
-                            .then(if (index == 0) Modifier.focusRequester(focus) else Modifier),
+                            .then(if (preset == first) Modifier.focusRequester(focus) else Modifier),
                         background = Palette.surface,
                         contentAlignment = Alignment.CenterStart,
                         onFocus = { looking = preset },
@@ -602,12 +620,14 @@ private fun TryItScreen(family: PadFamily, test: TestUiState, onLeave: () -> Uni
                     .weight(1f)
                     .focusRequester(focus)
                     .onPreviewKeyEvent { true }
-                    .focusable(),
+                    .focusable()
+                    // The way out for a controller whose sticks do not press in.
+                    .pointerInput(Unit) { detectTapGestures { onLeave() } },
                 contentAlignment = Alignment.Center,
             ) {
                 ControllerDrawing(family, test.lit, Modifier.width(690.dp), light = Palette.accent)
             }
-            FootNote("Press both sticks in together to leave.")
+            FootNote("Press both sticks in together to leave, or tap the screen.")
         }
     }
 }
