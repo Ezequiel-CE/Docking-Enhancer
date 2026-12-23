@@ -66,7 +66,7 @@ pad = Pad()
 pad.state()
 check("at rest", wait_for(REST) is not None)
 for name, bit in BUTTONS.items():
-    if name == "guide":
+    if name in ("guide", "extra"):  # an Xbox 360 pad has no extra
         continue
     pad.state(bit)
     check(name, wait_for((bit,) + REST[1:]) is not None)
