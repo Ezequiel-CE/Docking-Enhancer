@@ -37,7 +37,7 @@ bool pad_command_parse(const char *text, struct pad_command *out) {
         if (!number(&text, 16, 0, UINT16_MAX, &v[0])) return false;
         for (int i = 1; i < 3; i++) if (!number(&text, 10, 0, UINT8_MAX, &v[i])) return false;
         for (int i = 3; i < 7; i++) if (!number(&text, 10, INT16_MIN, INT16_MAX, &v[i])) return false;
-        out->state = (struct xinput_state){
+        out->state = (struct pad_state){
             .buttons = (uint16_t)v[0], .lt = (uint8_t)v[1], .rt = (uint8_t)v[2],
             .lx = (int16_t)v[3], .ly = (int16_t)v[4], .rx = (int16_t)v[5], .ry = (int16_t)v[6],
         };
@@ -45,6 +45,15 @@ bool pad_command_parse(const char *text, struct pad_command *out) {
         out->order = ORDER_UNPLUG;
     } else if (word(&text, "plug")) {
         out->order = ORDER_PLUG;
+    } else if (word(&text, "mode")) {
+        out->order = ORDER_MODE;
+        out->mode = NULL;
+        for (size_t i = 0; pad_mode_at(i) && !out->mode; i++) {
+            if (word(&text, pad_mode_at(i)->name)) out->mode = pad_mode_at(i);
+        }
+        if (!out->mode) return false;
+    } else if (word(&text, "bootsel")) {
+        out->order = ORDER_BOOTSEL;
     } else if (word(&text, "status")) {
         out->order = ORDER_STATUS;
     } else {

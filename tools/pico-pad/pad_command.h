@@ -1,6 +1,8 @@
 // The orders the PC sends over WiFi, one per datagram: "<seq> <order>". No SDK includes.
 //   state <buttons, hex> <lt> <rt> <lx> <ly> <rx> <ry>   every control at once
 //   unplug | plug                                        leave and rejoin the USB bus
+//   mode <name>                                          which controller to pose as; see pad_mode.c
+//   bootsel                                              restart ready to be flashed
 //   status
 // Each order says how things must be, not what to change, so a repeated datagram does no harm.
 #pragma once
@@ -8,14 +10,15 @@
 #include <stdbool.h>
 #include <stdint.h>
 
-#include "xinput_proto.h"
+#include "pad_mode.h"
 
-enum pad_order { ORDER_STATE, ORDER_UNPLUG, ORDER_PLUG, ORDER_STATUS };
+enum pad_order { ORDER_STATE, ORDER_UNPLUG, ORDER_PLUG, ORDER_MODE, ORDER_BOOTSEL, ORDER_STATUS };
 
 struct pad_command {
     uint32_t seq;
     enum pad_order order;
-    struct xinput_state state;  // ORDER_STATE only
+    struct pad_state state;       // ORDER_STATE only
+    const struct pad_mode *mode;  // ORDER_MODE only
 };
 
 // false for anything malformed or out of range, leaving *out unspecified.

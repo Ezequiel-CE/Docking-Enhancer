@@ -1,35 +1,77 @@
-// A Pico 2 W that poses as a wired Xbox 360 pad, to test the app with a real USB pad.
-// The PC drives it over WiFi with pad.py. BOOTSEL is button A, for a check without a PC.
+// A Pico 2 W that poses as a wired controller, to test the app with a real USB pad.
+// The PC drives it over WiFi with pad.py, which also picks the controller; it starts as an Xbox 360 pad.
+// BOOTSEL is the bottom face button, for a check without a PC.
 #include <stdio.h>
 #include <string.h>
 
 #include "bootsel_button.h"
 #include "pad_command.h"
 #include "pad_net.h"
+#include "pico/bootrom.h"
 #include "pico/stdlib.h"
 #include "pico/unique_id.h"
 #include "tusb.h"
-#include "xinput_driver.h"
+#include "usb_driver.h"
 
 #define BUTTON_POLL_US 10000
+#define MODE_CHANGE_US 500000  // off the bus long enough for the host to forget the last controller
+#define BOOTSEL_DELAY_US 200000  // the answer leaves first
 
+static const struct pad_mode *mode = &mode_xbox360;
 static bool owes_rest;  // a new connection starts with every control at rest
+static bool host_spoke;
 static bool unplugged;
-static struct xinput_state ordered, sent;
+static uint64_t reconnect_at, bootsel_at;  // 0 when not pending
+static struct pad_state ordered, sent;
 static uint32_t last_seq;
 static bool any_order;
 static struct { uint8_t strong, weak; unsigned long orders; } rumble;
 
 void tud_mount_cb(void) {
     owes_rest = true;
-    ordered = (struct xinput_state){0};
+    ordered = (struct pad_state){0};
     rumble.strong = rumble.weak = 0;
+    pad_reply_clear();
+    if (mode->reset) mode->reset();
 }
 
-void xinput_on_rumble(uint8_t strong, uint8_t weak) {
+void pad_on_rumble(uint8_t strong, uint8_t weak) {
     rumble.strong = strong;
     rumble.weak = weak;
     rumble.orders++;
+}
+
+void usb_driver_on_out(void) {
+    host_spoke = true;
+}
+
+static void obey(const struct pad_command *c) {
+    switch (c->order) {
+        case ORDER_STATE:
+            ordered = c->state;
+            break;
+        case ORDER_UNPLUG:
+            unplugged = true;
+            reconnect_at = 0;
+            tud_disconnect();
+            break;
+        case ORDER_PLUG:
+            unplugged = false;
+            if (reconnect_at == 0) tud_connect();
+            break;
+        case ORDER_MODE:
+            if (c->mode == mode) break;
+            tud_disconnect();
+            mode = c->mode;
+            usb_driver_use(mode);
+            if (!unplugged) reconnect_at = time_us_64() + MODE_CHANGE_US;
+            break;
+        case ORDER_BOOTSEL:
+            bootsel_at = time_us_64() + BOOTSEL_DELAY_US;
+            break;
+        case ORDER_STATUS:
+            break;
+    }
 }
 
 void pad_net_on_order(const char *text, char *answer, size_t size) {
@@ -41,23 +83,41 @@ void pad_net_on_order(const char *text, char *answer, size_t size) {
     if (!any_order || pad_command_is_newer(c.seq, last_seq)) {
         any_order = true;
         last_seq = c.seq;
-        if (c.order == ORDER_STATE) {
-            ordered = c.state;
-        } else if (c.order == ORDER_UNPLUG) {
-            unplugged = true;
-            tud_disconnect();
-        } else if (c.order == ORDER_PLUG) {
-            unplugged = false;
-            tud_connect();
-        }
+        obey(&c);
     }
-    const char *usb = unplugged ? "unplugged" : tud_ready() ? "ready" : "waiting";
-    snprintf(answer, size, "%lu ok usb=%s rumble=%u,%u orders=%lu", (unsigned long)c.seq, usb,
-             rumble.strong, rumble.weak, rumble.orders);
+    const char *usb = unplugged ? "unplugged" : reconnect_at == 0 && tud_ready() ? "ready" : "waiting";
+    snprintf(answer, size, "%lu ok usb=%s rumble=%u,%u orders=%lu mode=%s", (unsigned long)c.seq, usb,
+             rumble.strong, rumble.weak, rumble.orders, mode->name);
+}
+
+static void talk(bool button, uint64_t now) {
+    static uint64_t last_report;
+    uint8_t packet[PAD_PACKET_MAX];
+    size_t len;
+    if (!usb_driver_ready()) return;
+    if (pad_reply_take(packet, &len)) {
+        usb_driver_send(packet, len);
+        return;
+    }
+    struct pad_state want = {0};
+    if (!owes_rest) {
+        want = ordered;
+        if (button) want.buttons |= XB_A;
+    }
+    bool due = mode->period_ms != 0 && now - last_report >= mode->period_ms * 1000u;
+    if (!due && !owes_rest && !host_spoke && memcmp(&want, &sent, sizeof want) == 0) return;
+    // Before next(): the packets it queues must find this cleared.
+    host_spoke = false;
+    len = mode->next(&want, packet);
+    if (len != 0 && !usb_driver_send(packet, len)) return;
+    last_report = now;
+    sent = want;
+    owes_rest = false;
 }
 
 int main(void) {
     pad_net_init();
+    usb_driver_use(mode);
     tusb_init();
     bool button = false;
     uint64_t next_poll = 0;
@@ -65,31 +125,27 @@ int main(void) {
         tud_task();
         pad_net_poll();
         uint64_t now = time_us_64();
+        if (bootsel_at != 0 && now >= bootsel_at) reset_usb_boot(0, 0);
+        if (reconnect_at != 0 && now >= reconnect_at) {
+            reconnect_at = 0;
+            tud_connect();
+        }
         if (now >= next_poll) {
             next_poll = now + BUTTON_POLL_US;
             button = get_bootsel_button();
             if (button && !unplugged && tud_suspended()) tud_remote_wakeup();
         }
-        if (unplugged) continue;
-        struct xinput_state want = {0};
-        if (!owes_rest) {
-            want = ordered;
-            if (button) want.buttons |= XB_A;
-        }
-        if ((owes_rest || memcmp(&want, &sent, sizeof want) != 0) && xinput_send(&want)) {
-            sent = want;
-            owes_rest = false;
-        }
+        if (!unplugged && reconnect_at == 0) talk(button, now);
     }
 }
 
 uint8_t const *tud_descriptor_device_cb(void) {
-    return xinput_device_desc;
+    return mode->device_desc;
 }
 
 uint8_t const *tud_descriptor_configuration_cb(uint8_t index) {
     (void)index;
-    return xinput_config_desc;
+    return mode->config_desc;
 }
 
 uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
@@ -102,9 +158,10 @@ uint16_t const *tud_descriptor_string_cb(uint8_t index, uint16_t langid) {
             desc[0] = (TUSB_DESC_STRING << 8) | 4;
             desc[1] = 0x0409;
             return desc;
-        case 1: text = "\xa9Microsoft Corporation"; break;  // Latin-1, widened below
-        case 2: text = "Controller"; break;
+        case 1: text = mode->maker; break;  // Latin-1, widened below
+        case 2: text = mode->product; break;
         case 3:
+            if (!mode->has_serial) return NULL;
             pico_get_unique_board_id_string(serial, sizeof serial);
             text = serial;
             break;

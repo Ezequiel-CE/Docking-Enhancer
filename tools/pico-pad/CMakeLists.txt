@@ -7,7 +7,8 @@ project(pico_pad C CXX ASM)
 set(CMAKE_C_STANDARD 11)
 pico_sdk_init()
 
-set(SOURCES main.c bootsel_button.c xinput_driver.c xinput_proto.c pad_command.c pad_net.c)
+set(SOURCES main.c bootsel_button.c usb_driver.c pad_command.c pad_net.c pad_mode.c mode_data.c
+    mode_xbox360.c mode_xboxone.c mode_sony.c mode_switch.c mode_generic.c)
 add_executable(pico-pad ${SOURCES})
 set_source_files_properties(${SOURCES} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror")
 target_include_directories(pico-pad PRIVATE ${CMAKE_CURRENT_LIST_DIR} ${WIFI_CONFIG_DIR})

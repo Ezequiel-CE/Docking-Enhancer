@@ -5,6 +5,11 @@
   pad.py press a [ms]               press and release (several at once: a+lb)
   pad.py state lx=-32768 rt=255 a   leave the controls like this; with nothing, all at rest
   pad.py unplug | plug              leave and rejoin the USB bus
+  pad.py mode ps5                   become another controller, and wait until USB is up again
+  pad.py bootsel                    restart as a drive, ready for new firmware
+
+Modes: xbox360 (at power-up) xboxone ps3 ps4 ps5 switch switchpro generic
+Buttons go by position: a is the bottom one on every controller. `extra` is Capture or the touchpad.
 
 PICO_PAD_IP skips the search. Anyone on the network can send these orders: it is a test tool.
 """
@@ -15,7 +20,7 @@ import time
 
 PORT = 36028
 BUTTONS = dict(up=0x1, down=0x2, left=0x4, right=0x8, start=0x10, back=0x20, l3=0x40, r3=0x80,
-               lb=0x100, rb=0x200, guide=0x400, a=0x1000, b=0x2000, x=0x4000, y=0x8000)
+               lb=0x100, rb=0x200, guide=0x400, extra=0x800, a=0x1000, b=0x2000, x=0x4000, y=0x8000)
 AXES = ("lt", "rt", "lx", "ly", "rx", "ry")
 
 
@@ -92,6 +97,17 @@ class Pad:
         return self.state()
 
 
+    def mode(self, name, seconds=10):
+        """False when the host did not take the new controller."""
+        self.order(f"mode {name}")
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if self.order("status")["usb"] == "ready":
+                return True
+            time.sleep(0.1)
+        return False
+
+
 def parse_buttons(names):
     value = 0
     for name in names.lower().split("+"):
@@ -102,11 +118,13 @@ def parse_buttons(names):
 
 
 def main(argv):
-    if not argv or argv[0] not in ("status", "press", "state", "unplug", "plug"):
+    if not argv or argv[0] not in ("status", "press", "state", "unplug", "plug", "mode", "bootsel"):
         raise SystemExit(__doc__)
     order, args = argv[0], argv[1:]
     if order == "press" and not args:
         raise SystemExit("press needs a button")
+    if order == "mode" and len(args) != 1:
+        raise SystemExit("mode needs a name")
     pad = Pad()
     if order == "press":
         answer = pad.press(parse_buttons(args[0]), int(args[1]) if len(args) > 1 else 100)
@@ -119,6 +137,10 @@ def main(argv):
             else:
                 buttons |= parse_buttons(arg)
         answer = pad.state(buttons, **axes)
+    elif order == "mode":
+        if not pad.mode(args[0]):
+            print("The host did not take it")
+        answer = pad.order("status")
     else:
         answer = pad.order(order)
     print(pad.ip, " ".join(f"{k}={v}" for k, v in answer.items()))
