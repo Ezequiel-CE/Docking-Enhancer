@@ -1068,9 +1068,11 @@ class AndroidInputDeviceRepositoryTest {
             assertTrue(profile.name, profile.vendorId != 0)
             assertTrue(profile.name, profile.builtInPadProductIds.isNotEmpty())
         }
-        assertTrue(HANDHELD_PROFILES.single { it.name == "Retroid Pocket 5" }.builtInIdIsReserved)
-        assertFalse(HANDHELD_PROFILES.single { it.name == "Retroid Pocket 6" }.builtInIdIsReserved)
-        assertFalse(HANDHELD_PROFILES.single { it.name.startsWith("AYN Odin") }.builtInIdIsReserved)
+        fun reserved(handheld: String) = HANDHELD_PROFILES.single { it.name.startsWith(handheld) }
+            .let { profile -> profile.builtInPadProductIds.filter { profile.reservesForBuiltInPad(profile.vendorId, it) } }
+        assertEquals(listOf(0x3002), reserved("Retroid Pocket 5"))
+        assertEquals(emptyList<Int>(), reserved("Retroid Pocket 6"))
+        assertEquals(listOf(0x0112), reserved("AYN Odin"))
     }
 
     // -- Unlisted handheld ----------------------------------------------------
@@ -1311,6 +1313,52 @@ class AndroidInputDeviceRepositoryTest {
         assertEquals("054c:09cc/sn/8c-41-f2-0c-05-f0", pad.stableId)
         assertEquals(twin.path, pad.hideNodePath)
         assertFalse(pad.isInternal)
+    }
+
+    // Read off an Odin with an Xbox One S pad paired over Bluetooth: the built-in pad, the external one
+    // and its twin all carry one name.
+    private val xboxBlock = listOf(
+        procEntry("Xbox Wireless Controller", BUS_USB, ODIN_VENDOR, 0x0112, eventName = "event9")
+            .copy(sysfs = "/devices/virtual/input/input868", inputNumber = 868),
+        procEntry("Xbox Wireless Controller", BUS_BLUETOOTH, 0x045e, 0x02fd, eventName = "event7")
+            .copy(sysfs = "/devices/virtual/misc/uhid/0005:045E:02FD.0093/input/input1021", inputNumber = 1021),
+        procEntry("Xbox Wireless Controller", BUS_USB, ODIN_VENDOR, 0x0111, eventName = "event8")
+            .copy(sysfs = "/devices/virtual/input/input1022", inputNumber = 1022),
+    )
+
+    @Test
+    fun aPadNamedLikeTheOdinsOwnKeepsItsTwin() {
+        val (_, real, twin) = xboxBlock
+
+        assertEquals(real, repository.pairedRealEntry(twin, xboxBlock))
+    }
+
+    @Test
+    fun theOdinsPadStaysInternalNextToAPadOfItsName() {
+        // The firmware deleted the real pad's node.
+        val repository = AndroidInputDeviceRepository(pathExists = { it != "/dev/input/event7" })
+        val devices = repository.resolveControllerDevices(
+            listOf(
+                ControllerCandidate("Xbox Wireless Controller", ODIN_VENDOR, 0x0111, 2, "twin"),
+                ControllerCandidate("Xbox Wireless Controller", ODIN_VENDOR, 0x0112, 1, "own"),
+            ),
+            xboxBlock,
+            repository.computeMirroredNames(xboxBlock),
+        )
+
+        assertEquals(listOf("/dev/input/event8" to false, "/dev/input/event9" to true), devices.map { it.path to it.isKnownInternal })
+    }
+
+    @Test
+    fun anSdlPadNamedLikeTheOdinsOwnHidesItsTwin() {
+        val line = sdlLine(
+            "sdl:/dev/hidraw0#0", "045e:02fd", "050018dc5e040000fd02000000006800", "aa-bb-cc-dd-ee-ff", "xboxone",
+            "/sys/devices/virtual/misc/uhid/0005:045E:02FD.0093", "Xbox One S Controller",
+        )
+
+        val listed = repository.withSdlPads(listOf(odinPad), repository.sdlPadsFrom(line, null, xboxBlock), xboxBlock)
+
+        assertEquals("/dev/input/event8", listed[1].hideNodePath)
     }
 
     // A DualShock the firmware did not republish: the framework lists its touchpad, motion sensors or

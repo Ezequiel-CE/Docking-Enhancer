@@ -169,13 +169,28 @@ static void flush(struct input_event *batch, int *count) {
     *count = 0;
 }
 
-static void drain_commands(SDL_Gamepad *pad) {
+// 1 when the pad was asked to rumble or to stop.
+static int drain_commands(SDL_Gamepad *pad) {
     struct rumble_cmd cmd;
+    int any = 0;
     while (read(st.cmd_r, &cmd, sizeof(cmd)) == (ssize_t)sizeof(cmd)) {
+        any = 1;
         if (pad != NULL && !SDL_RumbleGamepad(pad, cmd.strong, cmd.weak, cmd.duration_ms)) {
             fprintf(stderr, "sdl: rumble %u/%u for %u ms failed: %s\n", cmd.strong, cmd.weak, cmd.duration_ms,
                     SDL_GetError());
         }
+    }
+    return any;
+}
+
+// SDL sends a Switch pad one rumble packet every 30 ms at most and keeps a stop that comes sooner for
+// a later update. Closing drops it, and the pad would go on shaking with nobody left to stop it.
+static void end_rumble(SDL_Gamepad *pad) {
+    SDL_RumbleGamepad(pad, 0, 0, 0);
+    long long until = now_ms() + 50;
+    while (now_ms() < until) {
+        SDL_UpdateGamepads();
+        SDL_Delay(5);
     }
 }
 
@@ -242,6 +257,7 @@ static void *thread_main(void *unused) {
     sdl_map_set_quirks(&map, sdl_map_quirks_for_guid(st.info.guid));
     struct input_event batch[BATCH_MAX + 1];
     int count = 0;
+    int rumbled = 0;
     long long last_input = now_ms();
     while (!st.quit) {
         // SDL's own wait polls every millisecond while a pad is open, whatever the pad does. Pumped
@@ -286,10 +302,13 @@ static void *thread_main(void *unused) {
             have = SDL_PollEvent(&e);
         }
         flush(batch, &count);
-        drain_commands(pad);
+        rumbled |= drain_commands(pad);
     }
 
     if (pad != NULL) {
+        if (rumbled) {
+            end_rumble(pad);
+        }
         SDL_CloseGamepad(pad);  // a libusb pad gets its kernel driver back here
     }
     SDL_Quit();

@@ -15,7 +15,7 @@ package com.odininputmirror.data
  *    layout (A right, B bottom). A mirrored pad then gets A/B and X/Y swapped so each button acts as
  *    its label. Leave it empty when the handheld has no such mode, or it has not been measured.
  *
- * Nothing else is needed: whether the built-in id is reserved, which nodes are twins and which
+ * Nothing else is needed: whether a built-in id is reserved, which nodes are twins and which
  * vendor the mirror may hide are all derived from these facts.
  *
  * A handheld that is not listed still gets a best effort: see [inferredFirmwareVendors].
@@ -28,12 +28,13 @@ internal data class HandheldProfile(
     val nintendoLayoutProductIds: Set<Int> = emptySet(),
 ) {
     /**
-     * True when the firmware never gives a twin the built-in pad's product id, so that id alone
-     * identifies the built-in node, even when an external pad shares its name (the RP5's built-in
-     * pad is called "Xbox Wireless Controller").
+     * True for a built-in id the firmware never gives a twin: it alone identifies the built-in node,
+     * even when an external pad shares its name. The Odin's and the RP5's built-in pads are called
+     * "Xbox Wireless Controller", as is every Xbox pad over Bluetooth. Asked per id: the Odin's pad
+     * has one such id (Xbox mode) and shares the other with the twins (Nintendo mode).
      */
-    val builtInIdIsReserved: Boolean
-        get() = twinProductIds.isNotEmpty() && twinProductIds.none { it in builtInPadProductIds }
+    fun reservesForBuiltInPad(vendorId: Int, productId: Int): Boolean =
+        matchesBuiltInPad(vendorId, productId) && twinProductIds.isNotEmpty() && productId !in twinProductIds
 
     fun matchesBuiltInPad(vendorId: Int, productId: Int): Boolean =
         vendorId == this.vendorId && productId in builtInPadProductIds
@@ -100,6 +101,10 @@ internal class HandheldSnapshot(
     fun builtInProfile(vendorId: Int, productId: Int): HandheldProfile? =
         profiles.firstOrNull { it.matchesBuiltInPad(vendorId, productId) }
 
+    /** A node that can only be the built-in pad, whatever it is called. */
+    fun isSurelyBuiltIn(vendorId: Int, productId: Int): Boolean =
+        profiles.any { it.reservesForBuiltInPad(vendorId, productId) }
+
     fun isFirmwareVendor(vendorId: Int): Boolean = vendorId in firmwareVendors
 }
 
@@ -115,7 +120,9 @@ private fun activeProfiles(entries: List<AndroidInputDeviceRepository.ProcInputE
         entries.any { profile.matchesBuiltInPad(it.vendorId, it.productId) }
     }
     return present.groupBy { it.vendorId }.values.flatMap { sameVendor ->
-        sameVendor.filter { it.builtInIdIsReserved }.ifEmpty { sameVendor }
+        sameVendor.filter { profile ->
+            entries.any { profile.reservesForBuiltInPad(it.vendorId, it.productId) }
+        }.ifEmpty { sameVendor }
     }
 }
 
