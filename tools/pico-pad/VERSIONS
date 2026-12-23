@@ -1,0 +1,9 @@
+# What builds the Pico test pad. scripts/build-pico-pad.ps1 downloads each archive and refuses one whose
+# SHA-256 differs. Changing a line here is the deliberate act of updating a dependency.
+# TinyUSB is the commit pico-sdk pins as a submodule, which GitHub leaves out of source archives.
+#
+# name	url	sha256	directory inside the archive
+pico-sdk	https://github.com/raspberrypi/pico-sdk/archive/refs/tags/2.3.1.tar.gz	38d315b7091985134721cd3bb6a9656f0ef8462ec8dc7b62d5886bc7a9d275a2	pico-sdk-2.3.1
+tinyusb	https://github.com/hathach/tinyusb/archive/86ad6e56c1700e85f1c5678607a762cfe3aa2f47.tar.gz	9f43fd2a745e2543a42ac79b99774c24155e6ef1e0d2ae3cb16ed4ffacf5c517	tinyusb-86ad6e56c1700e85f1c5678607a762cfe3aa2f47
+toolchain	https://developer.arm.com/-/media/Files/downloads/gnu/15.2.rel1/binrel/arm-gnu-toolchain-15.2.rel1-mingw-w64-x86_64-arm-none-eabi.zip	7936cac895611023ffb22a64b8e426098c7104cb689778c1894572ca840b9ece	.
+picotool	https://github.com/raspberrypi/pico-sdk-tools/releases/download/v2.3.1-0/picotool-2.3.1-x64-win.zip	68730be0813f8f35be2cca147cf7f1572662d5dcf0f5ba468e02a6dd9e85db2b	picotool

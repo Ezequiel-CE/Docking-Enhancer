@@ -15,7 +15,7 @@
 - Local only: no push, no PR, work on `feat/pico-and-sdl-polish`. Conventional Commits, no AI attribution.
 - Board: `PICO_BOARD=pico2_w`.
 - Identity: `045e:028e`, class ff/ff/ff, interface ff/5d/01. For testing our own app only; the firmware is never shipped in the APK or a release.
-- Downloads are pinned by version and SHA-256, cached in `%LOCALAPPDATA%\docking-enhancer\pico-cache`, refused on mismatch, as `scripts/build-sdl-deps.ps1` does.
+- Downloads are pinned by version and SHA-256, cached in `%USERPROFILE%\.docking-enhancer\pico-cache`, refused on mismatch, as `scripts/build-sdl-deps.ps1` does.
 - The Pico takes a dock USB port and the dock takes the Odin's, so device checks run over wireless adb.
 - Warn the user before closing the app or rumbling, and say exactly when to press.
 
@@ -102,7 +102,7 @@ void xinput_on_rumble(uint8_t strong, uint8_t weak);
 ### Task 3: Reproducible build
 
 - [ ] **Step 1:** Fill `VERSIONS`: pico-sdk tag 2.3.1, TinyUSB at 86ad6e56c1700e85f1c5678607a762cfe3aa2f47 (GitHub source archives leave submodules out, so it unpacks into `lib/tinyusb`), Arm GNU 15.2.rel1 mingw-w64 zip (296 MB), picotool-2.3.1-x64-win.zip from pico-sdk-tools v2.3.1-0. Compute each SHA-256 on first download and compare it with the publisher's where there is one.
-- [ ] **Step 2:** `scripts/build-pico-pad.ps1` builds out of tree in `%LOCALAPPDATA%\docking-enhancer\pico-build`, because the repo path has a space and OneDrive syncs it. Warnings are errors for our files.
+- [ ] **Step 2:** `scripts/build-pico-pad.ps1` builds out of tree in `%USERPROFILE%\.docking-enhancer\pico-build`, because the repo path has a space and OneDrive syncs it. Warnings are errors for our files.
 - [ ] **Step 3:** Run it. Expected: `pico-pad.uf2`, and `picotool info` on it reports an RP2350 ARM image.
 - [ ] **Step 4:** Run it with one digit of a hash changed. Expected: it refuses and builds nothing. Restore it.
 - [ ] **Step 5:** Commit `feat(pico): pose as an Xbox 360 pad`.

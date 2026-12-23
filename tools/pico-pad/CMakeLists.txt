@@ -1,0 +1,17 @@
+# Built by scripts/build-pico-pad.ps1, which passes PICO_SDK_PATH, PICO_TOOLCHAIN_PATH and picotool_DIR.
+cmake_minimum_required(VERSION 3.13...3.27)
+set(PICO_BOARD pico2_w)
+include($ENV{PICO_SDK_PATH}/pico_sdk_init.cmake)
+project(pico_pad C CXX ASM)
+set(CMAKE_C_STANDARD 11)
+pico_sdk_init()
+
+set(SOURCES main.c bootsel_button.c xinput_driver.c xinput_proto.c)
+add_executable(pico-pad ${SOURCES})
+set_source_files_properties(${SOURCES} PROPERTIES COMPILE_OPTIONS "-Wall;-Wextra;-Werror")
+target_include_directories(pico-pad PRIVATE ${CMAKE_CURRENT_LIST_DIR})
+target_link_libraries(pico-pad PRIVATE pico_stdlib pico_unique_id tinyusb_device)
+pico_enable_stdio_usb(pico-pad 0)
+pico_enable_stdio_uart(pico-pad 0)
+pico_set_program_name(pico-pad "docking-enhancer test pad")
+pico_add_extra_outputs(pico-pad)
