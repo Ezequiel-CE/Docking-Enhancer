@@ -1,7 +1,8 @@
 // The orders the PC sends over WiFi, one per datagram: "<seq> <order>". No SDK includes.
 //   state <buttons, hex> <lt> <rt> <lx> <ly> <rx> <ry>   every control at once
-//   unplug | plug                                        leave and rejoin the USB bus
+//   unplug | plug                                        leave and rejoin the USB bus, or the air
 //   mode <name>                                          which controller to pose as; see pad_mode.c
+//   pair                                                 over Bluetooth: forget the host, wait for a new one
 //   bootsel                                              restart ready to be flashed
 //   status
 // Each order says how things must be, not what to change, so a repeated datagram does no harm.
@@ -12,7 +13,7 @@
 
 #include "pad_mode.h"
 
-enum pad_order { ORDER_STATE, ORDER_UNPLUG, ORDER_PLUG, ORDER_MODE, ORDER_BOOTSEL, ORDER_STATUS };
+enum pad_order { ORDER_STATE, ORDER_UNPLUG, ORDER_PLUG, ORDER_MODE, ORDER_PAIR, ORDER_BOOTSEL, ORDER_STATUS };
 
 struct pad_command {
     uint32_t seq;

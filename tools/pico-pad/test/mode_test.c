@@ -87,7 +87,7 @@ static void test_descriptors(void) {
         CHECK(at == total && in == 1 && out == (m->out != NULL));
         CHECK(hid == (m->report_desc != NULL));
     }
-    CHECK(pad_mode_at(LEN(want)) == NULL);
+    for (size_t i = LEN(want); pad_mode_at(i); i++) CHECK(pad_mode_at(i)->bluetooth && pad_mode_at(i)->report_desc);
     CHECK(pad_mode_find("ps") == NULL && pad_mode_find("") == NULL);
 
     // Every packet is as long as its report descriptor says: Linux drops the ones that are not.
@@ -364,10 +364,88 @@ static void test_short_packets(void) {
                 uint8_t exact[n ? n : 1];
                 memcpy(exact, packet, n);
                 m->out(exact, n);
-                while (reply()) CHECK(len <= 64);
+                while (reply()) CHECK(len <= PAD_USB_MAX);
             }
         }
     }
+}
+
+// The checksum the hosts compute, written another way than the pad's.
+static uint32_t crc(uint8_t transaction, const uint8_t *data, size_t n) {
+    uint32_t c = ~0u;
+    for (size_t bit = 0; bit < 8 * (n + 1); bit++) {
+        uint8_t byte = bit < 8 ? transaction : data[bit / 8 - 1];
+        uint32_t in = (c ^ (uint32_t)(byte >> bit % 8)) & 1;
+        c = c >> 1 ^ (in ? 0xedb88320u : 0);
+    }
+    return ~c;
+}
+
+static bool is_signed(uint8_t transaction, const uint8_t *data, size_t n) {
+    uint32_t c = crc(transaction, data, n - 4);
+    const uint8_t *e = data + n - 4;
+    return (e[0] | e[1] << 8 | e[2] << 16 | (uint32_t)e[3] << 24) == c;
+}
+
+static void test_bluetooth(void) {
+    CHECK(crc('1', (const uint8_t *)"23456789", 8) == 0xcbf43926);  // the published check value
+    size_t n;
+    for (size_t i = 0; pad_mode_at(i); i++) {
+        const struct pad_mode *m = pad_mode_at(i);
+        if (!m->bluetooth) continue;
+        start(m);
+        next(m, (struct pad_state){0});
+        CHECK(len == report_size(m, p[0], 0x80) && len <= m->bluetooth->longest);
+    }
+
+    // Sony's: the short packet first, the signed one once the host asked for a feature.
+    struct pad_state s = {.buttons = XB_A | XB_UP, .lt = 7, .rt = 9, .lx = 32767, .ry = 32767};
+    start(&mode_ps4bt);
+    next(&mode_ps4bt, s);
+    CHECK(len == 10 && IS(0, 0x01, 0xff, 0x80, 0x80, 0x00, 0x20) && p[8] == 7 && p[9] == 9);
+    const uint8_t *f = mode_ps4bt.feature(0x05, &n);
+    CHECK(n == 41 && f[0] == 0x05 && is_signed(0xa3, f, n) && n == report_size(&mode_ps4bt, 0x05, 0xb0));
+    next(&mode_ps4bt, s);
+    CHECK(len == 78 && IS(0, 0x11, 0xc0, 0x00, 0xff, 0x80, 0x80, 0x00, 0x20) && p[10] == 7 && p[11] == 9);
+    CHECK(is_signed(0xa1, p, 78));
+    uint8_t o[78] = {0x11, 0xc0, 0, 0x03, 0, 0, 40, 200};
+    mode_ps4bt.out(o, sizeof o);
+    CHECK(strong == 200 && weak == 40);
+
+    start(&mode_ps5bt);
+    next(&mode_ps5bt, s);
+    CHECK(len == 10 && p[0] == 0x01 && p[8] == 7);
+    static const uint8_t ids[] = {0x05, 0x09, 0x20};
+    for (size_t i = 0; i < LEN(ids); i++) {
+        f = mode_ps5bt.feature(ids[i], &n);
+        CHECK(f[0] == ids[i] && is_signed(0xa3, f, n) && n == report_size(&mode_ps5bt, ids[i], 0xb0));
+    }
+    next(&mode_ps5bt, s);
+    CHECK(len == 78 && p[0] == 0x31 && IS(2, 0xff, 0x80, 0x80, 0x00, 7, 9) && (p[9] & 0x0f) == 0 && is_signed(0xa1, p, 78));
+    uint8_t sdl[78] = {0x31, 0x02, 0x03, 0, 40, 200}, linux_[78] = {0x31, 0x10, 0x10, 0x03, 0, 41, 201};
+    mode_ps5bt.out(sdl, 78);
+    CHECK(strong == 200 && weak == 40);
+    mode_ps5bt.out(linux_, 78);
+    CHECK(strong == 201 && weak == 41);
+    sdl[2] = 0;
+    mode_ps5bt.out(sdl, 78);
+    CHECK(strong == 0 && weak == 0);
+
+    // Short until told, and it answers without the cable's handshake.
+    start(&mode_switchprobt);
+    next(&mode_switchprobt, (struct pad_state){.buttons = XB_A | XB_START | XB_LEFT, .rt = 255, .ly = 32767});
+    CHECK(len == 12 && IS(0, 0x3f, 0x81, 0x02, 6, 0x00, 0x80, 0x00, 0x00));
+    uint8_t set[49] = {0x01, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x03, 0x30};
+    mode_switchprobt.out(set, sizeof set);
+    CHECK(reply() && p[0] == 0x21 && p[13] == 0x80 && p[14] == 0x03);
+    next(&mode_switchprobt, s);
+    CHECK(len == 49 && p[0] == 0x30 && p[3] == 0x04);
+
+    start(&mode_xboxonebt);
+    next(&mode_xboxonebt, (struct pad_state){.buttons = XB_X | XB_BACK | XB_START | XB_DOWN, .lt = 255, .lx = -32768});
+    CHECK(len == 17 && IS(0, 0x01, 0x00, 0x00, 0xff, 0x7f) && IS(9, 0xff, 0x03, 0, 0, 5, 0x08, 0x08, 1));
+    SAY(mode_xboxonebt, 0x03, 0x0f, 0, 0, 60, 30, 0xff, 0, 0xeb);
+    CHECK(strong == 60 && weak == 30);
 }
 
 int main(void) {
@@ -381,6 +459,7 @@ int main(void) {
     test_switch();
     test_switchpro();
     test_generic();
+    test_bluetooth();
     test_short_packets();
     printf(failures ? "%d failed\n" : "pico-pad modes: all passed\n", failures);
     return failures != 0;

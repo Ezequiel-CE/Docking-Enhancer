@@ -82,6 +82,7 @@ Set-Content -Path (Join-Path $Generated "wifi_config.h") -Encoding ascii -Value 
     "-DPICO_TINYUSB_PATH=$(& $toForward $Paths['tinyusb'])" `
     "-DPICO_CYW43_DRIVER_PATH=$(& $toForward $Paths['cyw43-driver'])" `
     "-DPICO_LWIP_PATH=$(& $toForward $Paths['lwip'])" `
+    "-DPICO_BTSTACK_PATH=$(& $toForward $Paths['btstack'])" `
     "-DWIFI_CONFIG_DIR=$(& $toForward $Generated)" `
     "-Dpioasm_DIR=$(& $toForward $Paths['pioasm'])" `
     "-Dpicotool_DIR=$(& $toForward $Paths['picotool'])"

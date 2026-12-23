@@ -17,7 +17,7 @@ from pad import BUTTONS
 
 FULL = 32767
 SLACK = 0.03  # an 8-bit stick has steps of 0.8 %, and its centre is half a step off
-DIGITAL_TRIGGERS = ("switch", "switchpro", "generic")
+DIGITAL_TRIGGERS = ("switch", "switchpro", "switchprobt", "generic")
 PARTIAL = (0.1, 0.25, 0.5, 0.75)
 # These reach the mirror through the firmware's twin, which flattens the first tenth of a stick. Without
 # the mirror Android gets the same.
@@ -29,7 +29,12 @@ class AnalogCheck(Check):
     def put(self, buttons=0, **parts):
         """Hold these (-1..1 for sticks, up positive; 0..1 for triggers), and return where the target is."""
         self.pad.state(buttons, **{k: round(v * (255 if k in TRIGGER else FULL)) for k, v in parts.items()})
-        time.sleep(0.09)
+        # Over Bluetooth a report can take 200 ms: wait for the first event, then until they stop.
+        self.until(lambda: self.watch.events, 0.5)
+        seen = -1
+        while seen != len(self.watch.events):
+            seen = len(self.watch.events)
+            time.sleep(0.08)
         for kind, code, value in self.watch.take():
             if kind == 3:
                 self.at[code] = value

@@ -1,10 +1,11 @@
-// A Pico 2 W that poses as a wired controller, to test the app with a real USB pad.
+// A Pico 2 W that poses as a controller, wired or over Bluetooth, to test the app with a real pad.
 // The PC drives it over WiFi with pad.py, which also picks the controller; it starts as an Xbox 360 pad.
 // BOOTSEL is the bottom face button, for a check without a PC.
 #include <stdio.h>
 #include <string.h>
 
 #include "bootsel_button.h"
+#include "bt_driver.h"
 #include "pad_command.h"
 #include "pad_net.h"
 #include "pico/bootrom.h"
@@ -27,12 +28,20 @@ static uint32_t last_seq;
 static bool any_order;
 static struct { uint8_t strong, weak; unsigned long orders; } rumble;
 
-void tud_mount_cb(void) {
+static void on_connect(void) {
     owes_rest = true;
     ordered = (struct pad_state){0};
     rumble.strong = rumble.weak = 0;
     pad_reply_clear();
     if (mode->reset) mode->reset();
+}
+
+void tud_mount_cb(void) {
+    on_connect();
+}
+
+void bt_driver_on_connect(void) {
+    on_connect();
 }
 
 void pad_on_rumble(uint8_t strong, uint8_t weak) {
@@ -45,6 +54,10 @@ void usb_driver_on_out(void) {
     host_spoke = true;
 }
 
+void bt_driver_on_out(void) {
+    host_spoke = true;
+}
+
 static void obey(const struct pad_command *c) {
     switch (c->order) {
         case ORDER_STATE:
@@ -54,17 +67,27 @@ static void obey(const struct pad_command *c) {
             unplugged = true;
             reconnect_at = 0;
             tud_disconnect();
+            bt_driver_plug(false);
             break;
         case ORDER_PLUG:
             unplugged = false;
-            if (reconnect_at == 0) tud_connect();
+            bt_driver_plug(true);
+            if (reconnect_at == 0 && !mode->bluetooth) tud_connect();
             break;
         case ORDER_MODE:
             if (c->mode == mode) break;
             tud_disconnect();
             mode = c->mode;
+            bt_driver_use(mode->bluetooth ? mode : NULL);
+            if (mode->bluetooth) {
+                reconnect_at = 0;
+                break;
+            }
             usb_driver_use(mode);
             if (!unplugged) reconnect_at = time_us_64() + MODE_CHANGE_US;
+            break;
+        case ORDER_PAIR:
+            if (mode->bluetooth) bt_driver_pair();
             break;
         case ORDER_BOOTSEL:
             bootsel_at = time_us_64() + BOOTSEL_DELAY_US;
@@ -85,18 +108,26 @@ void pad_net_on_order(const char *text, char *answer, size_t size) {
         last_seq = c.seq;
         obey(&c);
     }
-    const char *usb = unplugged ? "unplugged" : reconnect_at == 0 && tud_ready() ? "ready" : "waiting";
+    const char *usb = unplugged ? "unplugged" : mode->bluetooth ? bt_driver_status() : reconnect_at == 0 && tud_ready() ? "ready" : "waiting";
     snprintf(answer, size, "%lu ok usb=%s rumble=%u,%u orders=%lu mode=%s", (unsigned long)c.seq, usb,
              rumble.strong, rumble.weak, rumble.orders, mode->name);
+}
+
+static bool ready(void) {
+    return mode->bluetooth ? bt_driver_ready() : usb_driver_ready();
+}
+
+static bool send(const uint8_t *p, size_t len) {
+    return mode->bluetooth ? bt_driver_send(p, len) : usb_driver_send(p, len);
 }
 
 static void talk(bool button, uint64_t now) {
     static uint64_t last_report;
     uint8_t packet[PAD_PACKET_MAX];
     size_t len;
-    if (!usb_driver_ready()) return;
+    if (!ready()) return;
     if (pad_reply_take(packet, &len)) {
-        usb_driver_send(packet, len);
+        send(packet, len);
         return;
     }
     struct pad_state want = {0};
@@ -109,14 +140,14 @@ static void talk(bool button, uint64_t now) {
     // Before next(): the packets it queues must find this cleared.
     host_spoke = false;
     len = mode->next(&want, packet);
-    if (len != 0 && !usb_driver_send(packet, len)) return;
+    if (len != 0 && !send(packet, len)) return;
     last_report = now;
     sent = want;
     owes_rest = false;
 }
 
 int main(void) {
-    pad_net_init();
+    if (pad_net_init()) bt_driver_init();
     usb_driver_use(mode);
     tusb_init();
     bool button = false;
@@ -124,6 +155,7 @@ int main(void) {
     while (true) {
         tud_task();
         pad_net_poll();
+        bt_driver_poll();
         uint64_t now = time_us_64();
         if (bootsel_at != 0 && now >= bootsel_at) reset_usb_boot(0, 0);
         if (reconnect_at != 0 && now >= reconnect_at) {

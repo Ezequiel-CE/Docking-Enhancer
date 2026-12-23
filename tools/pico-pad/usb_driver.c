@@ -8,9 +8,9 @@
 
 static const struct pad_mode *mode;
 static uint8_t ep_in, ep_out;  // 0 while the interface is not open, or has no such endpoint
-static uint8_t in_buf[PAD_PACKET_MAX];
-static uint8_t out_buf[PAD_PACKET_MAX];
-static uint8_t control_buf[PAD_PACKET_MAX];
+static uint8_t in_buf[PAD_USB_MAX];
+static uint8_t out_buf[PAD_USB_MAX];
+static uint8_t control_buf[PAD_USB_MAX];
 
 void usb_driver_use(const struct pad_mode *m) {
     mode = m;
@@ -115,7 +115,7 @@ bool usb_driver_ready(void) {
 }
 
 bool usb_driver_send(const uint8_t *p, size_t len) {
-    if (!usb_driver_ready() || !usbd_edpt_claim(0, ep_in)) return false;
+    if (len > sizeof in_buf || !usb_driver_ready() || !usbd_edpt_claim(0, ep_in)) return false;
     memcpy(in_buf, p, len);
     return usbd_edpt_xfer(0, ep_in, in_buf, (uint16_t)len);
 }

@@ -6,9 +6,11 @@
   pad.py state lx=-32768 rt=255 a   leave the controls like this; with nothing, all at rest
   pad.py unplug | plug              leave and rejoin the USB bus
   pad.py mode ps5                   become another controller, and wait until USB is up again
+  pad.py pair                       over Bluetooth: forget the host and be visible to a new one
   pad.py bootsel                    restart as a drive, ready for new firmware
 
 Modes: xbox360 (at power-up) xboxone ps3 ps4 ps5 switch switchpro generic
+Over Bluetooth: xboxonebt ps4bt ps5bt switchprobt; `usb=pairing` means it waits to be paired
 Buttons go by position: a is the bottom one on every controller. `extra` is Capture or the touchpad.
 
 PICO_PAD_IP skips the search. Anyone on the network can send these orders: it is a test tool.
@@ -72,7 +74,7 @@ class Pad:
     def order(self, text):
         """Send until answered. Repeats keep their number, so the pad acts once."""
         seq = self._next()
-        for _ in range(10):
+        for _ in range(60):  # while it calls a host over Bluetooth, the radio can leave WiFi for seconds
             self.sock.sendto(f"{seq} {text}".encode(), (self.ip, PORT))
             deadline = time.monotonic() + 0.2
             while (left := deadline - time.monotonic()) > 0:
@@ -118,7 +120,7 @@ def parse_buttons(names):
 
 
 def main(argv):
-    if not argv or argv[0] not in ("status", "press", "state", "unplug", "plug", "mode", "bootsel"):
+    if not argv or argv[0] not in ("status", "press", "state", "unplug", "plug", "mode", "pair", "bootsel"):
         raise SystemExit(__doc__)
     order, args = argv[0], argv[1:]
     if order == "press" and not args:

@@ -5,7 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define PAD_PACKET_MAX 64  // the most a full-speed interrupt endpoint carries
+#define PAD_USB_MAX 64     // the most a full-speed interrupt endpoint carries
+#define PAD_PACKET_MAX 80  // Bluetooth packets are longer
 
 // Named by position, as on an Xbox pad: XB_A is the bottom face button on every mode.
 enum {
@@ -23,8 +24,14 @@ struct pad_state {
     int16_t lx, ly, rx, ry;
 };
 
+struct pad_bluetooth {
+    uint16_t vid, pid, version;
+    uint8_t longest;  // longer packets are cut to this
+};
+
 struct pad_mode {
     const char *name;             // as the `mode` order spells it
+    const struct pad_bluetooth *bluetooth;  // NULL for a USB pad; otherwise there are no USB descriptors
     const uint8_t *device_desc;   // 18 bytes
     const uint8_t *config_desc;
     const uint8_t *report_desc;   // NULL when the pad is not HID
@@ -45,7 +52,7 @@ struct pad_mode {
 };
 
 extern const struct pad_mode mode_xbox360, mode_xboxone, mode_ps3, mode_ps4, mode_ps5, mode_switch,
-    mode_switchpro, mode_generic;
+    mode_switchpro, mode_generic, mode_xboxonebt, mode_ps4bt, mode_ps5bt, mode_switchprobt;
 
 // NULL past the last one.
 const struct pad_mode *pad_mode_at(size_t i);

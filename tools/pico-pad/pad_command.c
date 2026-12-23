@@ -52,6 +52,8 @@ bool pad_command_parse(const char *text, struct pad_command *out) {
             if (word(&text, pad_mode_at(i)->name)) out->mode = pad_mode_at(i);
         }
         if (!out->mode) return false;
+    } else if (word(&text, "pair")) {
+        out->order = ORDER_PAIR;
     } else if (word(&text, "bootsel")) {
         out->order = ORDER_BOOTSEL;
     } else if (word(&text, "status")) {

@@ -1,4 +1,4 @@
-"""The mirror daemon against the Pico, on the handheld: every controller, over a real USB port.
+"""The mirror daemon against the Pico, on the handheld: every controller, over a real USB port or Bluetooth.
 
 The Pico hangs from the handheld's dock and changes controller over WiFi; this runs the installed
 daemon by hand onto a virtual copy of the built-in pad, and watches both ends. For each controller:
@@ -7,6 +7,7 @@ reaching the pad and ending with the mirror, an unplug, and a replug.
 
   python tools/pico-pad/test/odin_check.py <adb serial> [mode...]
 
+The four ending in bt must have been paired with the handheld by hand, once each (pad.py mode ps4bt).
 It force-stops the app (its supervisor would take the pad); open it again afterwards. Needs su on the
 handheld and .claude/skills/mirror-e2e's vgamepad already pushed.
 """
@@ -28,7 +29,9 @@ LOW, HIGH = -32768, 32767
 WANT = dict(xbox360=("sdl xbox360", "Xbox 360 Controller"), xboxone=("sdl xboxone", "Xbox One S Controller"),
             ps3=("kernel", None), ps4=("sdl ps4", "PS4 Controller"), ps5=("sdl ps5", "DualSense Wireless Controller"),
             switch=("sdl switchpro", ""), switchpro=("sdl switchpro", "Nintendo Switch Pro Controller"),
-            generic=("kernel", None))
+            generic=("kernel", None), xboxonebt=("sdl xboxone", "Xbox One S Controller"),
+            ps4bt=("sdl ps4", "PS4 Controller"), ps5bt=("sdl ps5", "DualSense Wireless Controller"),
+            switchprobt=("sdl switchpro", "Nintendo Switch Pro Controller"))
 NO_MOTORS = ("switch", "generic")
 KEYS = dict(a=0x130, b=0x131, x=0x133, y=0x134, lb=0x136, rb=0x137, back=0x13a, start=0x13b, guide=0x13c,
             l3=0x13d, r3=0x13e)
@@ -63,8 +66,9 @@ class Watch:
     """What a node receives, as (type, code, value)."""
 
     def __init__(self, sh, node):
-        self.events = []
-        self.p = subprocess.Popen(sh.adb + [f"su -c 'getevent {node}'"], stdout=subprocess.PIPE)
+        self.sh, self.events = sh, []
+        self.p = subprocess.Popen(sh.adb + [f"su -c 'echo $$; exec getevent {node}'"], stdout=subprocess.PIPE)
+        self.pid = int(self.p.stdout.readline())
         threading.Thread(target=self.read, daemon=True).start()
         time.sleep(0.6)
 
@@ -81,6 +85,8 @@ class Watch:
         return got
 
     def close(self):
+        # On the handheld too: left alone it outlives adb, and spins on a whole core once its node is gone.
+        self.sh(f"kill {self.pid}")
         self.p.kill()
 
 
@@ -157,32 +163,37 @@ class Check:
             return f"sdl:{usb}#0", f"--hide-node {twin}" if twin else "", "(libusb, not in the scan)"
         return twin, f"--hide-node {twin}", "(not in the scan)"
 
+    def tap(self, watch, rest=0.12, **state):
+        """Hold and let go, each once the one before showed: the radio delays some by more than a tap."""
+        watch.take()
+        self.pad.state(**state)
+        self.slowest = max(self.slowest, self.until(lambda: watch.events, 1) or 1)
+        time.sleep(0.12)
+        held = len(watch.events)
+        self.pad.state()
+        self.slowest = max(self.slowest, self.until(lambda: len(watch.events) > held, 1) or 1)
+        time.sleep(rest)
+        return watch.take()
+
     def controls(self, watch, mode):
+        self.slowest = 0
         rest = dict.fromkeys(("lx", "ly", "rx", "ry", "lt", "rt"), 0)
         # The kernel's drivers add the triggers' digital buttons and pass on an 8-bit stick's jitter.
         kernel = WANT[mode][0] == "kernel"
         for name, bit in BUTTONS.items():
-            watch.take()
-            self.pad.state(buttons=bit)
-            time.sleep(0.12)
-            self.pad.state()
-            time.sleep(0.4 if name == "guide" else 0.12)  # SDL holds a guide press for a quarter of a second
-            got = watch.take()
+            slowest = self.slowest
+            got = self.tap(watch, 0.4 if name == "guide" else 0.12, buttons=bit)  # SDL holds a guide press for 0.25 s
             want = [(1, KEYS[name], 1), (1, KEYS[name], 0)] if name in KEYS else \
                    [(3, HAT[name][0], HAT[name][1]), (3, HAT[name][0], 0)] if name in HAT else None
             if want is None:
+                self.slowest = slowest  # a button nobody forwards
                 print(f"       {name}: {got}")
             else:
                 self.ok(f"{mode}: {name}", got == want, got)
         for table, ends in ((STICK, (HIGH, LOW)), (TRIGGER, (255,))):
             for name, code in table.items():
                 for end in ends:
-                    watch.take()
-                    self.pad.state(**{**rest, name: end})
-                    time.sleep(0.12)
-                    self.pad.state()
-                    time.sleep(0.12)
-                    got = watch.take()
+                    got = self.tap(watch, **{**rest, name: end})
                     if name[1] == "y":
                         end = -end  # the pad's own Y grows upward
                     if mode == "generic" and table is TRIGGER:  # its triggers are only buttons
@@ -195,6 +206,8 @@ class Check:
                     self.ok(f"{mode}: {name} {'+' if end > 0 else '-'}",
                             values and abs(peak) >= full * 0.97 and (peak > 0) == (end > 0) and abs(values[-1]) <= full * 0.02
                             and (kernel or all((t, c) == (3, code) for t, c, _ in got)), got)
+
+        print(f"       slowest event, from the order to the pad: {self.slowest * 1000:.0f} ms")
 
     def rumble(self):
         s = self.pad.order("status")

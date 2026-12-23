@@ -4,6 +4,7 @@
 
 static const struct pad_mode *const modes[] = {
     &mode_xbox360, &mode_xboxone, &mode_ps3, &mode_ps4, &mode_ps5, &mode_switch, &mode_switchpro, &mode_generic,
+    &mode_xboxonebt, &mode_ps4bt, &mode_ps5bt, &mode_switchprobt,
 };
 
 const struct pad_mode *pad_mode_at(size_t i) {
