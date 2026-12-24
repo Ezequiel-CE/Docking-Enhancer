@@ -10,6 +10,9 @@ if ($Sources.Count -eq 0) {
 }
 $AssetDir = Join-Path $Root "android/app/src/main/assets/input_mirror"
 $Output = Join-Path $AssetDir "input_mirror"
+. (Join-Path $PSScriptRoot "source-hash.ps1")
+# Taken before compiling: an edit made meanwhile must read as not built.
+$SourceHash = Get-InputMirrorSourceHash $Root
 
 if (-not $env:ANDROID_NDK_HOME) {
     $Candidate = Get-ChildItem "$env:LOCALAPPDATA\Android\Sdk\ndk" -Directory -ErrorAction SilentlyContinue |
@@ -66,6 +69,7 @@ if ($LASTEXITCODE -ne 0) {
 # the one these sources produce. Checked by scripts/check-input-mirror-sync.ps1.
 $Hash = (Get-FileHash -Algorithm SHA256 -Path $Output).Hash.ToLower()
 Set-Content -Path "$Output.sha256" -Value $Hash -Encoding ascii -NoNewline
+Set-Content -Path "$Output.sources.sha256" -Value $SourceHash -Encoding ascii -NoNewline
 
 Write-Host "Built $Output"
 Write-Host "  sha256 $Hash"

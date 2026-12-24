@@ -10,7 +10,7 @@
 #
 # Install with: scripts/install-hooks.ps1  (or: git config core.hooksPath scripts/hooks)
 
-staged=$(git diff --cached --name-only --diff-filter=ACM)
+staged=$(git diff --cached --name-only --diff-filter=ACMRD)
 
 # 1. The dock override. Checked only when build.gradle is part of the commit, against the STAGED
 #    content, so an unrelated commit is never blocked and an unstaged fix cannot make this pass.
@@ -23,39 +23,39 @@ if printf '%s\n' "$staged" | grep -Fxq "$gradle"; then
     fi
 fi
 
-# 2. The daemon binary.
-sources_changed=$(printf '%s\n' "$staged" | grep -E '^android/app/src/main/native/.*\.(c|h)$' || true)
-if [ -z "$sources_changed" ]; then
-    exit 0
-fi
-
+# 2. The daemon binary. What is linked into it (third-party/sdl) is as much its source as our C is,
+#    and so is a file that was deleted or renamed.
+sources_changed=$(printf '%s\n' "$staged" | grep -E '^(android/app/src/main/native/.*\.(c|h)|third-party/sdl/(VERSIONS|linux-ndk\.cmake|patches/.*))$' || true)
 binary='android/app/src/main/assets/input_mirror/input_mirror'
 hash_file="$binary.sha256"
+sources_file="$binary.sources.sha256"
 
-binary_staged=$(printf '%s\n' "$staged" | grep -Fx "$binary" || true)
-hash_staged=$(printf '%s\n' "$staged" | grep -Fx "$hash_file" || true)
-
-if [ -n "$binary_staged" ] && [ -n "$hash_staged" ]; then
-    # Both present: confirm the staged binary really is what the staged hash claims. Read from the
-    # index, not the working tree, so a rebuild left unstaged cannot make this pass.
-    actual=$(git show ":$binary" | sha256sum | cut -d' ' -f1)
-    recorded=$(git show ":$hash_file" | tr -d '[:space:]')
-    if [ "$actual" = "$recorded" ]; then
-        exit 0
-    fi
-    echo "pre-commit: the staged input_mirror does not match its staged hash." >&2
-    echo "  recorded $recorded" >&2
-    echo "  actual   $actual" >&2
-    echo "Rebuild with scripts/build-input-mirror.ps1 and stage both files." >&2
+# The build records which sources it used, so a change to them always changes this file, even when the
+# binary comes out the same (a comment).
+if [ -n "$sources_changed" ] && ! printf '%s\n' "$staged" | grep -Fxq "$sources_file"; then
+    echo "pre-commit: native sources changed but the daemon binary was not rebuilt." >&2
+    echo "" >&2
+    printf '%s\n' "$sources_changed" | sed 's/^/  changed: /' >&2
+    echo "" >&2
+    echo "The daemon is not built by Gradle; the committed binary IS what ships." >&2
+    echo "Run scripts/build-input-mirror.ps1, then stage:" >&2
+    echo "  $binary" >&2
+    echo "  $hash_file" >&2
+    echo "  $sources_file" >&2
     exit 1
 fi
 
-echo "pre-commit: native sources changed but the daemon binary was not rebuilt." >&2
-echo "" >&2
-printf '%s\n' "$sources_changed" | sed 's/^/  changed: /' >&2
-echo "" >&2
-echo "The daemon is not built by Gradle; the committed binary IS what ships." >&2
-echo "Run scripts/build-input-mirror.ps1, then stage:" >&2
-echo "  $binary" >&2
-echo "  $hash_file" >&2
-exit 1
+# Whatever of it is staged, the binary in the index must be the one its hash describes. Read from the
+# index, not the working tree, so a rebuild left unstaged cannot make this pass.
+if printf '%s\n' "$staged" | grep -Fq "$binary"; then
+    actual=$(git show ":$binary" | sha256sum | cut -d' ' -f1)
+    recorded=$(git show ":$hash_file" | tr -d '[:space:]')
+    if [ "$actual" != "$recorded" ]; then
+        echo "pre-commit: the staged input_mirror does not match its staged hash." >&2
+        echo "  recorded $recorded" >&2
+        echo "  actual   $actual" >&2
+        echo "Rebuild with scripts/build-input-mirror.ps1 and stage both files." >&2
+        exit 1
+    fi
+fi
+exit 0

@@ -4,7 +4,7 @@
 # third-party/sdl/patches. Archives are cached under %LOCALAPPDATA%\docking-enhancer\sdl-cache and
 # refused when their hash differs. Output goes to android/app/build/sdl-deps (ignored):
 #   lib/libSDL3.a  lib/libusb-1.0.a  lib/libudev.a  include/
-# Skipped when the output is newer than everything that decides it; -Force rebuilds.
+# Skipped when the output was built from exactly what decides it now; -Force rebuilds.
 param([switch]$Force)
 
 $ErrorActionPreference = "Stop"
@@ -17,14 +17,13 @@ $Include = Join-Path $Out "include"
 $Src = Join-Path $Out "src"
 $Cache = Join-Path $env:LOCALAPPDATA "docking-enhancer/sdl-cache"
 
+. (Join-Path $PSScriptRoot "source-hash.ps1")
 $Inputs = @(Get-ChildItem -Path $DepsDir -Recurse -File) + @(Get-Item $PSCommandPath)
+$InputHash = Get-SourceHash $Root ($Inputs | ForEach-Object { $_.FullName })
 $Stamp = Join-Path $Out "built.stamp"
-if (-not $Force -and (Test-Path $Stamp)) {
-    $builtAt = (Get-Item $Stamp).LastWriteTimeUtc
-    if (-not ($Inputs | Where-Object { $_.LastWriteTimeUtc -gt $builtAt })) {
-        Write-Host "SDL deps up to date in $Out"
-        return
-    }
+if (-not $Force -and (Test-Path $Stamp) -and (Get-Content $Stamp -Raw).Trim() -eq $InputHash) {
+    Write-Host "SDL deps up to date in $Out"
+    return
 }
 
 if (-not $env:ANDROID_NDK_HOME) {
@@ -152,5 +151,5 @@ Copy-Item (Join-Path $sdlBuild "libSDL3.a") $Lib -Force
 Copy-Item (Join-Path $Deps["sdl"].Path "include/SDL3") $Include -Recurse -Force
 Copy-Item (Join-Path $sdlBuild "include-revision/SDL3/*") (Join-Path $Include "SDL3") -Force -ErrorAction SilentlyContinue
 
-Set-Content -Path $Stamp -Value (Get-Date -Format o) -Encoding ascii
+Set-Content -Path $Stamp -Value $InputHash -Encoding ascii
 Write-Host "SDL deps built in $Out"
