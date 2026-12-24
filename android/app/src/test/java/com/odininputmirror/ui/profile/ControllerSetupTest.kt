@@ -1,0 +1,237 @@
+package com.odininputmirror.ui.profile
+
+import com.odininputmirror.domain.model.CaptureKind
+import com.odininputmirror.domain.model.CaptureRead
+import com.odininputmirror.domain.model.ComboAction
+import com.odininputmirror.domain.model.ComboTrigger
+import com.odininputmirror.domain.model.ControllerDevice
+import com.odininputmirror.domain.model.ControllerMapping
+import com.odininputmirror.domain.model.MappingKey
+import com.odininputmirror.domain.model.MirrorSettings
+import com.odininputmirror.domain.model.MirrorStartRequest
+import com.odininputmirror.domain.model.TargetTraits
+import com.odininputmirror.domain.model.odinFallbackTraits
+import com.odininputmirror.domain.profile.Layout
+import com.odininputmirror.domain.profile.Remaps
+import com.odininputmirror.domain.profile.UserProfile
+import com.odininputmirror.domain.repository.InputDeviceRepository
+import com.odininputmirror.domain.repository.MirrorProcessRepository
+import com.odininputmirror.domain.repository.MirrorSettingsRepository
+import com.odininputmirror.domain.repository.ProfileRepository
+import java.util.Collections
+import java.util.concurrent.Executors
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class ControllerSetupTest {
+    // One thread, as the app's main one: the order things are asked for is what is under test.
+    private val main = Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+    private val scope = CoroutineScope(SupervisorJob() + main)
+    private val pad = MappingKey("2dc8:3106")
+    private val process = FakeProcess()
+    private val profiles = FakeProfiles()
+    private val devices = FakeDevices()
+    private val settings = FakeSettings()
+    private val wizard = MappingWizardController(profiles, devices, process, settings, scope)
+    private val remaps = RemapController(profiles, devices, settings, scope)
+    private val test = ControllerTestController(devices, process, scope)
+    @Volatile private var profileDelayMs = 0L
+    @Volatile private var resets = 0
+    private val setup = ControllerSetup(
+        wizard, remaps, test, profiles, settings,
+        currentProfile = { Thread.sleep(profileDelayMs); null },
+        scope = scope,
+        onReset = { resets++ },
+    )
+
+    @Before
+    fun installMainDispatcher() = kotlinx.coroutines.Dispatchers.setMain(main)
+
+    @After
+    fun tearDown() {
+        scope.cancel()
+        kotlinx.coroutines.Dispatchers.resetMain()
+        main.close()
+    }
+
+    private fun onMain(block: ControllerSetup.() -> Unit) = runBlocking { withContext(main) { setup.block() } }
+
+    private fun openAndAwait() {
+        onMain { open("Pad", pad) }
+        awaitUntil("never opened") { test.state.value.open && remaps.state.value.open && process.monitoring }
+    }
+
+    @Test
+    fun closedRightAfterOpeningNothingStaysOpen() {
+        devices.delayMs = 100
+        onMain { open("Pad", pad); close() }
+        Thread.sleep(400)
+        assertFalse(test.state.value.open)
+        assertFalse(remaps.state.value.open)
+        assertFalse(process.monitoring)
+    }
+
+    // The wizard went on reading presses behind the main screen, with the controller mute.
+    @Test
+    fun closedWhileTheWizardIsStartingItNeverStarts() {
+        openAndAwait()
+        profileDelayMs = 150
+        onMain { map(); close() }
+        Thread.sleep(500)
+        assertFalse(wizard.state.value.open)
+        assertFalse(process.capturing)
+        assertFalse(test.state.value.open)
+    }
+
+    @Test
+    fun aDoubleTapStartsOneWizard() {
+        openAndAwait()
+        profileDelayMs = 100
+        onMain { map(); map() }
+        awaitUntil("the wizard never started") { process.capturing }
+        Thread.sleep(300)
+        assertEquals(1, process.captures)
+    }
+
+    @Test
+    fun leavingTheAppEndsTheMappingAndComingBackShowsThePadLive() {
+        openAndAwait()
+        onMain { map() }
+        awaitUntil("the wizard never started") { process.capturing }
+
+        onMain { onHidden() }
+        awaitUntil("the controller stayed mute") { !process.capturing && !wizard.state.value.open }
+        Thread.sleep(200)
+        assertFalse("the live view kept reading", process.monitoring)
+
+        onMain { onShown() }
+        awaitUntil("the live view never came back") { process.monitoring }
+        assertTrue(test.state.value.open)
+    }
+
+    @Test
+    fun aQuickTripOutOfTheAppEndsWithThePadLive() {
+        openAndAwait()
+        repeat(5) { onMain { onHidden(); onShown() } }
+        Thread.sleep(300)
+        assertTrue(process.monitoring)
+    }
+
+    @Test
+    fun leavingBeforeItOpenedOpensItOnReturn() {
+        devices.delayMs = 100
+        onMain { open("Pad", pad); onHidden() }
+        Thread.sleep(300)
+        assertFalse(process.monitoring)
+        onMain { onShown() }
+        awaitUntil("never opened") { test.state.value.open && process.monitoring }
+    }
+
+    @Test
+    fun aResetIsForThePadTheScreenIsOnAndTellsTheMirror() {
+        openAndAwait()
+        onMain { resetToDefault() }
+        awaitUntil("never reset") { resets == 1 }
+        assertEquals(listOf(pad), profiles.cleared.toList())
+        assertEquals(1, settings.bumps)
+    }
+
+    // Its presses would otherwise be saved as the mapping of the pad the screen was opened on.
+    @Test
+    fun anotherPadTakingOverClosesTheScreen() {
+        openAndAwait()
+        onMain { map() }
+        awaitUntil("the wizard never started") { process.capturing }
+        onMain { onPadInUse(null) } // away for a moment, not replaced
+        onMain { onPadInUse(pad) }
+        Thread.sleep(200)
+        assertTrue(process.capturing)
+        onMain { onPadInUse(MappingKey("045e:028e")) }
+        awaitUntil("the screen stayed open") { !test.state.value.open && !wizard.state.value.open && !process.capturing }
+    }
+
+    private fun awaitUntil(message: String, condition: () -> Boolean) {
+        val deadline = System.nanoTime() + 5_000_000_000L
+        while (System.nanoTime() < deadline) {
+            if (condition()) return
+            Thread.sleep(5L)
+        }
+        throw AssertionError(message)
+    }
+
+    private class FakeDevices : InputDeviceRepository {
+        @Volatile var delayMs = 0L
+        override fun getConnectedControllers(): List<ControllerDevice> = emptyList()
+        override fun targetTraits(): TargetTraits {
+            Thread.sleep(delayMs)
+            return odinFallbackTraits()
+        }
+        override fun readNodeLayout(path: String) = Layout(setOf(0x130, 0x131), setOf(0x00, 0x01))
+    }
+
+    private class FakeProfiles : ProfileRepository {
+        val cleared: MutableList<MappingKey> = Collections.synchronizedList(mutableListOf())
+        override fun users(key: MappingKey) = emptyList<UserProfile>()
+        override fun saveUser(key: MappingKey, profile: UserProfile) = Unit
+        override fun clearUsers(key: MappingKey) { cleared += key }
+        override fun remaps(key: MappingKey) = Remaps()
+        override fun saveRemaps(key: MappingKey, remaps: Remaps) = Unit
+        override fun isMigrated(key: MappingKey) = true
+        override fun markMigrated(key: MappingKey, lost: Int) = Unit
+        override fun migrationLost(key: MappingKey) = 0
+    }
+
+    /** Keeps the daemon's rule: a capture and the monitor are never on together. */
+    private class FakeProcess : MirrorProcessRepository {
+        @Volatile var capturing = false
+        @Volatile var monitoring = false
+        @Volatile var captures = 0
+        override fun beginCapture(kind: CaptureKind): Boolean { capturing = true; monitoring = false; captures++; return true }
+        override fun endCapture(): Boolean { capturing = false; return true }
+        override fun beginMonitor(): Boolean { monitoring = true; capturing = false; return true }
+        override fun endMonitor(): Boolean { monitoring = false; return true }
+        override fun readCaptures(offset: Long) = CaptureRead(offset = offset)
+        override fun clearCaptures() = Unit
+        override fun start(request: MirrorStartRequest) = Unit
+        override fun stop() = Unit
+        override fun isRunning() = true
+        override fun clearProcessFiles() = Unit
+        override fun healOrphanedHideNodes() = Unit
+        override fun applyLiveSettings(settings: MirrorSettings, mapping: ControllerMapping) = true
+        override fun appliedConfigGeneration(): Long? = 0L
+    }
+
+    private class FakeSettings : MirrorSettingsRepository {
+        @Volatile var bumps = 0
+        override fun getSettings() = MirrorSettings(source = "/dev/input/event9")
+        override fun saveStarted(request: MirrorStartRequest, startedAt: Long) = Unit
+        override fun addStartedHideNodes(nodes: List<String>) = Unit
+        override fun setExpectedRunning(expectedRunning: Boolean) = Unit
+        override fun setHomeAsBackEnabled(enabled: Boolean) = Unit
+        override fun setComboHoldKillAppEnabled(enabled: Boolean) = Unit
+        override fun setVirtualMouseEnabled(enabled: Boolean) = Unit
+        override fun setRumbleEnabled(enabled: Boolean) = Unit
+        override fun setRumbleStrength(percent: Int) = Unit
+        override fun setComboTrigger(action: ComboAction, trigger: ComboTrigger) = Unit
+        override fun resetComboTriggers() = Unit
+        override fun setAutoMirrorEnabled(enabled: Boolean) = Unit
+        override fun setManualInternalController(guid: String?) = Unit
+        override fun setManualExternalController(guid: String?, name: String?, id: String?) = Unit
+        override fun setFavoriteExternalController(id: String?, name: String?) = Unit
+        override fun bumpConfigGeneration() { bumps++ }
+    }
+}

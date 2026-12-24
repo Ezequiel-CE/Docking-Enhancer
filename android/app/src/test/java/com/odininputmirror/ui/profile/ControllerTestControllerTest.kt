@@ -102,6 +102,16 @@ class ControllerTestControllerTest {
         awaitUntil("B never lit after resume") { SlotIcon.B in controller.state.value.lit }
     }
 
+    @Test
+    fun closedWhileTheTargetIsReadItStaysClosed() {
+        val controller = ControllerTestController(FakeDevices(traits = null, delayMs = 150L), FakeProcess(), scope)
+        controller.open("Pad")
+        Thread.sleep(50)
+        controller.close()
+        Thread.sleep(300)
+        assertEquals(false, controller.state.value.open)
+    }
+
     private fun awaitUntil(message: String, condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 5_000L
         while (System.currentTimeMillis() < deadline) {
@@ -111,9 +121,15 @@ class ControllerTestControllerTest {
         throw AssertionError(message)
     }
 
-    private class FakeDevices(private val traits: TargetTraits? = odinFallbackTraits()) : InputDeviceRepository {
+    private class FakeDevices(
+        private val traits: TargetTraits? = odinFallbackTraits(),
+        private val delayMs: Long = 0L,
+    ) : InputDeviceRepository {
         override fun getConnectedControllers(): List<ControllerDevice> = emptyList()
-        override fun targetTraits() = traits
+        override fun targetTraits(): TargetTraits? {
+            Thread.sleep(delayMs)
+            return traits
+        }
     }
 
     private class FakeProcess : MirrorProcessRepository {

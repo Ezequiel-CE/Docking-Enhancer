@@ -83,7 +83,12 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) viewModel.onResume()
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.controllerSetup.onShown()
+                Lifecycle.Event.ON_RESUME -> viewModel.onResume()
+                Lifecycle.Event.ON_STOP -> viewModel.controllerSetup.onHidden()
+                else -> Unit
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
@@ -105,7 +110,7 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
             testState.open -> {
                 // A saved mapping goes straight back to the pad: trying it is the obvious next thing.
                 LaunchedEffect(wizardState.saved) {
-                    if (wizardState.saved) viewModel.mappingSaved()
+                    if (wizardState.saved) viewModel.controllerSetup.mappingSaved()
                 }
                 ControllerSetupScreen(
                     family = state.externalDevice?.family ?: PadFamily.XBOX,
@@ -117,14 +122,14 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
                     customized = state.hasCustomizations,
                     actions = remember(viewModel) {
                         ControllerSetupActions(
-                            onMapAll = { viewModel.mapControls() },
-                            onCancelMapping = { viewModel.cancelMapping() },
+                            onMapAll = { viewModel.controllerSetup.map() },
+                            onCancelMapping = { viewModel.controllerSetup.cancelMapping() },
                             onPickRow = { viewModel.remapEditor.startPicking(it) },
                             onPick = { viewModel.remapEditor.pick(it) },
                             onCancelPick = { viewModel.remapEditor.cancelPicking() },
                             onPreset = { viewModel.remapEditor.applyPreset(it) },
-                            onResetToDefault = { viewModel.resetToDefault() },
-                            onClose = { viewModel.closeControllerSetup() },
+                            onResetToDefault = { viewModel.controllerSetup.resetToDefault() },
+                            onClose = { viewModel.controllerSetup.close() },
                         )
                     },
                 )

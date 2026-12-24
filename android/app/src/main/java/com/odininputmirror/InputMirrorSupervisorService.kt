@@ -160,6 +160,8 @@ class InputMirrorSupervisorService : Service() {
     private fun superviseMirror() {
         try {
             superviseUntilStopped()
+        } catch (_: InterruptedException) {
+            // onDestroy, while waiting for the firmware's service.
         } finally {
             // However the worker leaves — the unsupported return below, an interrupt, an unexpected
             // throw — the flag must stop claiming there is a supervisor behind it. Left true, the
@@ -169,11 +171,24 @@ class InputMirrorSupervisorService : Service() {
         }
     }
 
+    /**
+     * Whether the device can be driven, asked a few times before taking no for an answer: started at
+     * boot, this can run before the firmware has its service up.
+     */
+    private fun awaitSupportedDevice(): Boolean {
+        repeat(SUPPORT_TRIES) { attempt ->
+            if (graph.isSupportedDevice) return true
+            if (!running) return false
+            if (attempt < SUPPORT_TRIES - 1) Thread.sleep(SUPPORT_RETRY_MS)
+        }
+        return false
+    }
+
     private fun superviseUntilStopped() {
         // Without the PServerBinder service there is nothing to drive. Established HERE, on the
         // worker, because the probe blocks on a binder transact — the startup paths used to ask on
         // the main thread before starting us at all.
-        if (!graph.isSupportedDevice) {
+        if (!awaitSupportedDevice()) {
             // Stand down completely rather than idling. A stopped worker behind a live foreground
             // service would pin an ongoing notification the user cannot swipe away, saying only that
             // their device will never work. The screen surfaces that verdict on its own.
@@ -195,7 +210,8 @@ class InputMirrorSupervisorService : Service() {
 
         while (running) {
             try {
-                val now = System.currentTimeMillis()
+                // Never the wall clock: setting the time back an hour would hold every launch an hour.
+                val now = SystemClock.elapsedRealtime()
                 val settings = graph.settingsRepository.getSettings()
                 val dockActive = graph.dockStateRepository.isDockActive()
                 // Enumerate controllers only when the result is actually consumed: docked (the
@@ -210,7 +226,7 @@ class InputMirrorSupervisorService : Service() {
                         emptyList()
                     }
                 }
-                startGate.observe(now, mirrorRunning)
+                startGate.observe(now, mirrorRunning, mirrorUp = mirrorRunning && graph.processRepository.answeredSinceLaunch())
                 // Apart from the mirror's own work: a console option that fails must not cost the mirror.
                 val reallyDocked = graph.realDockStateRepository.isDockActive()
                 runCatching {
@@ -652,6 +668,9 @@ class InputMirrorSupervisorService : Service() {
         private const val TAG = "InputMirrorSupervisor"
         private const val NOTIFICATION_ID = 1001
         const val NOTIFICATION_CHANNEL_ID = "input_mirror_supervisor"
+        // Longer than a no is remembered (PServerExec), so that each try really asks.
+        private const val SUPPORT_RETRY_MS = 6000L
+        private const val SUPPORT_TRIES = 5
         private const val SUPERVISOR_INTERVAL_MS = 2500L
         private const val SUPERVISOR_IDLE_INTERVAL_MS = 8000L
         private const val SUPERVISOR_WAITING_FOR_DEVICE_INTERVAL_MS = 6000L

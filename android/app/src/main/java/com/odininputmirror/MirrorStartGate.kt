@@ -98,13 +98,18 @@ internal class MirrorStartGate(
         }
     }
 
-    /** Called every tick. A mirror that survived a whole window has proved itself: refill. */
-    fun observe(now: Long, mirrorRunning: Boolean) {
+    /**
+     * Called every tick. A mirror that survived a whole window has proved itself: refill.
+     *
+     * [mirrorUp] is whether the daemon has its pad. One still opening it is running, so nothing
+     * launches another, but it can fail yet, and then it was a launch that never came up.
+     */
+    fun observe(now: Long, mirrorRunning: Boolean, mirrorUp: Boolean = mirrorRunning) {
         val launchedAt = lastLaunchAt ?: return
-        if (mirrorRunning) {
+        if (mirrorUp) {
             lastLaunchCameUp = true
         }
-        if (mirrorRunning && now - launchedAt >= restartThrottleMs) {
+        if (mirrorUp && now - launchedAt >= restartThrottleMs) {
             quickRetriesUsed = 0
         }
     }

@@ -117,9 +117,9 @@ class ComboCaptureController(
         var listening = ComboCaptureState.Listening(action, secondsLeft(stepTimeoutMs))
         if (!openCapture()) return publish(ComboCaptureState.Failed(action, MIRROR_NOT_RUNNING))
         var offset = 0L
-        var stepStarted = System.currentTimeMillis()
+        var stepStarted = monotonicMs()
         while (currentCoroutineContext().isActive) {
-            val left = stepTimeoutMs - (System.currentTimeMillis() - stepStarted)
+            val left = stepTimeoutMs - (monotonicMs() - stepStarted)
             if (left <= 0) {
                 stopCapture()
                 return publish(ComboCaptureState.Failed(action, NOTHING_PRESSED))
@@ -149,7 +149,7 @@ class ComboCaptureController(
                 // The daemon latches on every answer: ask again.
                 if (!openCapture()) return publish(ComboCaptureState.Failed(action, MIRROR_NOT_RUNNING))
                 offset = 0L
-                stepStarted = System.currentTimeMillis()
+                stepStarted = monotonicMs()
             }
             delay(POLL_INTERVAL_MS)
         }

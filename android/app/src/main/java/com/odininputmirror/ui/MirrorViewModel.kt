@@ -16,10 +16,8 @@ import com.odininputmirror.domain.model.ConsoleOptions
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.profile.ProfileSource
-import com.odininputmirror.domain.profile.Remaps
-import com.odininputmirror.domain.model.GamepadRole
-import com.odininputmirror.domain.profile.acceptsProfiles
 import com.odininputmirror.domain.profile.isCustomized
+import com.odininputmirror.ui.profile.ControllerSetup
 import com.odininputmirror.ui.profile.ControllerTestController
 import com.odininputmirror.ui.profile.MappingWizardController
 import com.odininputmirror.ui.profile.RemapController
@@ -29,6 +27,7 @@ import com.odininputmirror.domain.model.RumbleState
 import com.odininputmirror.domain.model.findSavedControllerDevice
 import com.odininputmirror.domain.model.selectExternalController
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -113,8 +112,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         process = graph.processRepository,
         settings = graph.settingsRepository,
         scope = viewModelScope,
-        // The card's badge is read straight back out of storage once the profile is written.
-        onSaved = ::refreshMappingBadges,
+        onSaved = ::onMappingChanged,
     )
 
     val remapEditor = RemapController(
@@ -122,7 +120,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         devices = graph.inputDeviceRepository,
         settings = graph.settingsRepository,
         scope = viewModelScope,
-        onSaved = ::refreshMappingBadges,
+        onSaved = ::onMappingChanged,
     )
 
     val controllerTest = ControllerTestController(
@@ -138,87 +136,44 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
     fun openControllerSetup() {
         val device = _state.value.externalDevice ?: return
         val key = device.mappingKey ?: return
-        controllerTest.open(device.name)
-        remapEditor.open(device.name, key)
+        controllerSetup.open(device.name, key)
     }
 
-    fun closeControllerSetup() {
-        viewModelScope.launch {
-            if (mappingWizard.state.value.open) mappingWizard.cancelAndWait()
-            controllerTest.close()
-            remapEditor.close()
-        }
-    }
-
-    /**
-     * Map every control ([only] null) or one, on the setup screen. Prefilled with the profile in
-     * force (the user's or the database's), so skipping keeps what already works.
-     */
-    fun mapControls(only: GamepadRole? = null) {
-        val device = _state.value.externalDevice ?: return
-        val key = device.mappingKey ?: return
-        if (mappingWizard.state.value.open) return
-        viewModelScope.launch {
-            val current = withContext(Dispatchers.IO) {
-                // Only the supervisor's pushes record what is in force; right after the app starts
-                // there may not have been one yet. Resolve now rather than guess, because guessing
-                // "a profile applies" on a pad the console translates would save one that never does.
-                graph.currentProfile(key) ?: graph.settingsRepository.getSettings().source?.let { source ->
-                    graph.bindingsFor(key, source)
-                    graph.currentProfile(key)
-                }
+    val controllerSetup = ControllerSetup(
+        wizard = mappingWizard,
+        remaps = remapEditor,
+        test = controllerTest,
+        profiles = graph.profileRepository,
+        settings = graph.settingsRepository,
+        // Only the supervisor's pushes record what is in force; right after the app starts there may
+        // not have been one yet. Resolve now rather than guess, because guessing "a profile applies"
+        // on a pad the console translates would save one that never does.
+        currentProfile = { key ->
+            graph.currentProfile(key) ?: graph.settingsRepository.getSettings().source?.let { source ->
+                graph.bindingsFor(key, source)
+                graph.currentProfile(key)
             }
-            // A pad the console already translates can't take a profile; what is pressed becomes
-            // remaps instead, which is what the user meant by pressing it.
-            val asRemaps = !acceptsProfiles(current?.source)
-            // The daemon has one log: the live view's echo stops before a capture starts.
-            controllerTest.pause()
-            mappingWizard.open(
-                device.name,
-                key,
-                startFrom = if (asRemaps) null else current?.mapping,
-                only = only,
-                asRemaps = asRemaps,
-            )
-        }
+        },
+        scope = viewModelScope,
+        onReset = ::onMappingChanged,
+    )
+
+    // The card's badge is read straight back out of storage, and the supervisor hands the running
+    // daemon the new table now rather than at the end of its sleep.
+    private fun onMappingChanged() {
+        refreshMappingBadges()
+        MirrorStateStore.wake()
     }
 
-    fun cancelMapping() {
-        viewModelScope.launch {
-            mappingWizard.cancelAndWait()
-            controllerTest.resume()
-        }
-    }
-
-    /** The wizard wrote its profile: back to the live view, which now shows it. */
-    fun mappingSaved() {
-        val changed = mappingWizard.state.value.wizard.changed
-        mappingWizard.close()
-        remapEditor.reload()
-        controllerTest.resume()
-        controllerTest.say(if (changed) "Saved. Use Try it to see it work." else "Nothing was pressed, so nothing changed.")
-    }
-
-    /**
-     * Put this pad back exactly as the console first detected it: drop the user's own profiles
-     * and every remap, handing it back to the database or the firmware.
-     */
-    fun resetToDefault() {
-        val key = _state.value.externalDevice?.mappingKey ?: return
-        viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                graph.profileRepository.clearUsers(key)
-                graph.profileRepository.saveRemaps(key, Remaps())
-                graph.settingsRepository.bumpConfigGeneration()
-            }
-            remapEditor.reload()
-            controllerTest.say("Every button is back to normal.")
-            refreshMappingBadges()
-        }
-    }
+    // Establishing support and then following the supervisor; ends only on an unsupported device.
+    private var connection: Job? = null
 
     init {
-        viewModelScope.launch {
+        connect()
+    }
+
+    private fun connect() {
+        connection = viewModelScope.launch {
             // Off the main thread: establishing this costs a binder transact the first time, and on
             // a device that publishes PServerBinder without answering it that transact hangs until it
             // fails. It used to run right here, in the ViewModel's constructor, on the UI thread.
@@ -232,6 +187,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 return@launch
             }
 
+            _state.update { it.copy(unsupported = false, serviceUnresponsive = false) }
             startSupervisor()
             // Cold start: the supervisor may not have published a snapshot yet, so read once
             // directly to fill the screen immediately. Then observe the shared snapshot the
@@ -252,7 +208,12 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
     // Pull a fresh reading immediately on resume so opening the app doesn't wait for the next
     // supervisor tick; steady-state updates arrive through the observed snapshot.
     fun onResume() {
-        viewModelScope.launch { refresh() }
+        if (connection?.isActive == true) {
+            viewModelScope.launch { refresh() }
+        } else {
+            // It was called unsupported. The firmware's service may have been starting, or stuck.
+            connect()
+        }
     }
 
     // BLOCKS on privileged reads.
@@ -349,6 +310,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 error = null,
             )
         }
+        controllerSetup.onPadInUse(externalDevice?.mappingKey)
     }
 
     private fun hasCustomizationsFor(key: MappingKey): Boolean =
