@@ -38,8 +38,16 @@ int count_active_hidden(const struct hidden_node *nodes, int count);
 // `target_rdev`, when non-zero, is the device the daemon writes to. It is always refused: it carries
 // the expected vendor by definition, and hiding it would take the built-in pad away from the games.
 // An `expected_vendor` of 0 means "unknown" and lets only the own source through.
+// The whole hidden set and the file it is recorded in (NULL for none). hide_node records a node there
+// before taking it away, so no crash in between leaves one hidden that no heal knows about.
+struct hidden_record {
+    const char *path;
+    const struct hidden_node *nodes;
+    int count;
+};
+
 void hide_node(const char *path, struct hidden_node *slot, unsigned short expected_vendor, dev_t own_rdev,
-               dev_t target_rdev);
+               dev_t target_rdev, const struct hidden_record *record);
 
 // The slot to record a node hidden after the start in: the one already naming `path`, else one that is
 // settled or never took, else a new one (advancing `count`). -1 when all are owed a restore.

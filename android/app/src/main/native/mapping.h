@@ -60,6 +60,9 @@ void mapping_load(struct mapping_table *table, const struct binding *entries, in
  * `bound` (optional) reports whether a binding claimed this event. Callers need it because a binding
  * is the user saying exactly where a control goes: a layout correction applied afterwards would be
  * second-guessing them, and in the face-button case would invert precisely what they just set.
+ *
+ * `rows` (optional, `max_out` long) gets the binding each event came from, -1 for one no binding
+ * claimed. Two controls may press the same target button, and only that tells their releases apart.
  */
 int mapping_apply(struct mapping_table *table,
                   const struct axis_range *source,
@@ -67,7 +70,11 @@ int mapping_apply(struct mapping_table *table,
                   const struct input_event *in,
                   struct input_event *out,
                   int max_out,
-                  int *bound);
+                  int *bound,
+                  int *rows);
+
+/** Forget how hard each binding is driven, keeping the table: the target was just put at rest. */
+void mapping_forget_drives(struct mapping_table *table);
 
 /**
  * Move `value` from `from`'s range onto `to`'s, end to end, optionally flipped. Returns `value`

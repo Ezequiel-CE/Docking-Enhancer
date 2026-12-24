@@ -46,8 +46,10 @@ int hide_slot_for(const struct hidden_node *nodes, int *count, const char *path)
 // (POSIX: unlink removes the name, not the open description). The mirror never reads these nodes;
 // they are duplicate representations of the source we simply want gone while mirroring. Records the
 // device number so restore_hidden_nodes can recreate the node on exit.
+static int (*remove_node)(const char *path) = unlink;  // a pointer only for the host tests
+
 void hide_node(const char *path, struct hidden_node *slot, unsigned short expected_vendor, dev_t own_rdev,
-               dev_t target_rdev) {
+               dev_t target_rdev, const struct hidden_record *record) {
     memset(slot, 0, sizeof(*slot));
     // Refuse anything we could not record verbatim. unlink() below would take the FULL path while the
     // state file kept a truncated one, so the node would go away and no restore — not on exit, not on
@@ -98,10 +100,13 @@ void hide_node(const char *path, struct hidden_node *slot, unsigned short expect
 
     slot->rdev = st.st_rdev;
     slot->twin_vendor = expected_vendor;
-    if (unlink(path) == 0) {
-        slot->active = 1;
-    } else {
+    // Recorded first: dying in between leaves a record of a node still there, which a heal finds back
+    // in its place, instead of a hidden one that nothing would ever restore.
+    slot->active = 1;
+    write_hidden_state(record->path, record->nodes, record->count);
+    if (remove_node(path) != 0) {
         fprintf(stderr, "hide: unlink %s failed: %s\n", path, strerror(errno));
+        slot->active = 0;
     }
 }
 
@@ -276,8 +281,15 @@ void write_hidden_state(const char *path, const struct hidden_node *nodes, int c
     if (path == NULL) {
         return;
     }
-    FILE *f = fopen(path, "w");
+    // Written whole and renamed into place: a KILL mid-write must not cost the record already there.
+    char tmp[512];
+    int length = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
+    if (length < 0 || (size_t)length >= sizeof(tmp)) {
+        return;
+    }
+    FILE *f = fopen(tmp, "w");
     if (f == NULL) {
+        fprintf(stderr, "hide: cannot write %s: %s\n", tmp, strerror(errno));
         return;
     }
     for (int i = 0; i < count; i++) {
@@ -286,8 +298,11 @@ void write_hidden_state(const char *path, const struct hidden_node *nodes, int c
                     (unsigned int)nodes[i].twin_vendor);
         }
     }
-    fclose(f);
-    chmod(path, 0644);
+    chmod(tmp, 0644);
+    if (fclose(f) != 0 || rename(tmp, path) != 0) {
+        fprintf(stderr, "hide: cannot write %s: %s\n", path, strerror(errno));
+        unlink(tmp);
+    }
 }
 
 // Only an evdev node is ever hidden, so only one may be recreated. The state file sits in the app's
