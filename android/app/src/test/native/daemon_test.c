@@ -339,7 +339,7 @@ static void unbound_axes_are_rescaled_to_the_target(void) {
 
 #define APPLY(code_, value_) \
     (in.code = (code_), in.value = (value_), \
-     mapping_apply(&table, src, tgt, &in, out, MAX_MAPPED_EVENTS, &bound))
+     mapping_apply(&table, src, tgt, &in, out, MAX_MAPPED_EVENTS, &bound, NULL))
 
     CHECK(APPLY(ABS_X, 255) == 1 && out[0].code == ABS_X && out[0].value == 32767);
     CHECK(APPLY(ABS_X, 0) == 1 && out[0].value == -32768);
@@ -392,7 +392,7 @@ static void a_kernel_layout_pad_is_bridged_to_a_hid_target(void) {
     in.type = EV_ABS;
 #define APPLY(code_, value_) \
     (in.code = (code_), in.value = (value_), \
-     mapping_apply(&table, src, tgt, &in, out, MAX_MAPPED_EVENTS, &bound))
+     mapping_apply(&table, src, tgt, &in, out, MAX_MAPPED_EVENTS, &bound, NULL))
 
     CHECK(APPLY(ABS_RX, 32767) == 1 && out[0].code == ABS_Z && out[0].value == 32767);
     CHECK(APPLY(ABS_RY, -32768) == 1 && out[0].code == ABS_RZ && out[0].value == -32767);
@@ -521,14 +521,22 @@ static void monitor_expires_and_yields_to_capture(void) {
     CHECK(!c.monitoring);
 }
 
+// The one command waiting on the fifo, or CONTROL_NONE.
+static enum control_command drain_one(int fd) {
+    struct control_queue queue;
+    drain_control(fd, &queue);
+    CHECK(queue.count <= 1);
+    return queue.count == 1 ? queue.items[0] : CONTROL_NONE;
+}
+
 static void control_parses_monitor_commands(void) {
     int fds[2];
     CHECK(pipe(fds) == 0);
     fcntl(fds[0], F_SETFL, O_NONBLOCK);
     (void)!write(fds[1], "monitor on\n", 11);
-    CHECK(drain_control(fds[0], NULL) == CONTROL_MONITOR_ON);
+    CHECK(drain_one(fds[0]) == CONTROL_MONITOR_ON);
     (void)!write(fds[1], "monitor off\n", 12);
-    CHECK(drain_control(fds[0], NULL) == CONTROL_MONITOR_OFF);
+    CHECK(drain_one(fds[0]) == CONTROL_MONITOR_OFF);
     close(fds[0]);
     close(fds[1]);
 }
@@ -538,10 +546,12 @@ static void control_parses_rumble_test(void) {
     CHECK(pipe(fds) == 0);
     fcntl(fds[0], F_SETFL, O_NONBLOCK);
     (void)!write(fds[1], "rumble test\n", 12);
-    CHECK(drain_control(fds[0], NULL) == CONTROL_RUMBLE_TEST);
+    CHECK(drain_one(fds[0]) == CONTROL_RUMBLE_TEST);
     // A new config that arrived with it must not be lost to it.
     (void)!write(fds[1], "reload\nrumble test\n", 19);
-    CHECK(drain_control(fds[0], NULL) == CONTROL_RELOAD);
+    struct control_queue queue;
+    drain_control(fds[0], &queue);
+    CHECK(queue.count == 2 && queue.items[0] == CONTROL_RELOAD && queue.items[1] == CONTROL_RUMBLE_TEST);
     close(fds[0]);
     close(fds[1]);
 }
@@ -552,15 +562,19 @@ static void control_parses_hide(void) {
     int fds[2];
     CHECK(pipe(fds) == 0);
     fcntl(fds[0], F_SETFL, O_NONBLOCK);
-    struct late_hides late;
+    struct control_queue queue;
+    const struct late_hides *late = &queue.late;
     (void)!write(fds[1], "hide /dev/input/event12\nreload\nhide /dev/input/event3\n", 54);
-    CHECK(drain_control(fds[0], &late) == CONTROL_RELOAD);
-    CHECK(late.count == 2);
-    CHECK(strcmp(late.paths[0], "/dev/input/event12") == 0 && strcmp(late.paths[1], "/dev/input/event3") == 0);
-    CHECK(drain_control(fds[0], &late) == CONTROL_NONE && late.count == 0);
+    drain_control(fds[0], &queue);
+    CHECK(queue.count == 1 && queue.items[0] == CONTROL_RELOAD);
+    CHECK(late->count == 2);
+    CHECK(strcmp(late->paths[0], "/dev/input/event12") == 0 && strcmp(late->paths[1], "/dev/input/event3") == 0);
+    drain_control(fds[0], &queue);
+    CHECK(queue.count == 0 && late->count == 0);
     // Only an evdev node can be asked for.
     (void)!write(fds[1], "hide /data/x\nhide \n", 19);
-    CHECK(drain_control(fds[0], &late) == CONTROL_NONE && late.count == 0);
+    drain_control(fds[0], &queue);
+    CHECK(queue.count == 0 && late->count == 0);
     close(fds[0]);
     close(fds[1]);
 }
@@ -2484,9 +2498,362 @@ static void test_control_parses_capture_chord(void) {
     CHECK(pipe(fds) == 0);
     fcntl(fds[0], F_SETFL, O_NONBLOCK);
     (void)!write(fds[1], "capture chord\n", 14);
-    CHECK(drain_control(fds[0], NULL) == CONTROL_CAPTURE_CHORD);
+    CHECK(drain_one(fds[0]) == CONTROL_CAPTURE_CHORD);
     close(fds[0]);
     close(fds[1]);
+}
+
+// ---- start failures, shared targets, home apps, delayed rumble --------------------------------------
+
+static struct input_event event_of(int type, int code, int value) {
+    struct input_event ev;
+    memset(&ev, 0, sizeof(ev));
+    ev.type = (unsigned short)type;
+    ev.code = (unsigned short)code;
+    ev.value = value;
+    return ev;
+}
+
+static void feed(struct mirror_state *s, int type, int code, int value) {
+    struct input_event ev = event_of(type, code, value);
+    process_events(s, &ev, 1);
+}
+
+// A start that fails must not look like a running mirror: the app trusts a heartbeat for 5 s.
+static void a_failed_start_leaves_no_liveness_files(void) {
+    char pid_path[64], beat_path[64];
+    temp_path(pid_path, sizeof(pid_path), "failed-pid");
+    temp_path(beat_path, sizeof(beat_path), "failed-beat");
+    char *argv[] = {"input_mirror", "/nonexistent/event1", "/nonexistent/event2", "--input-driver", "kernel",
+                    "--pid-file", pid_path, "--heartbeat-file", beat_path, NULL};
+    int code = input_mirror_main(9, argv);
+    signal(SIGCHLD, SIG_DFL);
+    signal(SIGTERM, SIG_DFL);
+    signal(SIGINT, SIG_DFL);
+    signal(SIGHUP, SIG_DFL);
+    CHECK(code == EXIT_FAILURE);
+    CHECK(access(pid_path, F_OK) != 0);
+    CHECK(access(beat_path, F_OK) != 0);
+    unlink(pid_path);
+    unlink(beat_path);
+}
+
+static void two_buttons_on_one_target_let_go_with_the_last(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    s.capture.first_axis = -1;
+    struct binding a_to_b = {BIND_KEY, BTN_SOUTH, 0, BIND_KEY, BTN_EAST, 0};
+    mapping_load(&s.mapping, &a_to_b, 1);
+    feed(&s, EV_KEY, BTN_SOUTH, 1);
+    feed(&s, EV_KEY, BTN_EAST, 1);
+    feed(&s, EV_KEY, BTN_SOUTH, 0);
+    CHECK(s.key_down[BTN_EAST] == 1);
+    feed(&s, EV_KEY, BTN_EAST, 0);
+    CHECK(s.key_down[BTN_EAST] == 0);
+    struct input_event out[16];
+    int n = read_target(out, 16);
+    int releases = 0;
+    for (int i = 0; i < n; i++) releases += out[i].type == EV_KEY && out[i].value == 0;
+    CHECK(releases == 1);
+}
+
+// Both ends of one stick on the same button: crossing over never leaves it held.
+static void both_halves_of_a_stick_on_one_button_let_go(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    s.capture.first_axis = -1;
+    s.source_axes[ABS_X] = (struct axis_range){1, -32768, 32767, 0};
+    struct binding rows[2] = {{BIND_HALF, ABS_X, 1, BIND_KEY, BTN_TL, 0}, {BIND_HALF, ABS_X, -1, BIND_KEY, BTN_TL, 0}};
+    mapping_load(&s.mapping, rows, 2);
+    feed(&s, EV_ABS, ABS_X, 32000);
+    CHECK(s.key_down[BTN_TL] == 1);
+    feed(&s, EV_ABS, ABS_X, -32000);
+    CHECK(s.key_down[BTN_TL] == 1);
+    feed(&s, EV_ABS, ABS_X, 0);
+    CHECK(s.key_down[BTN_TL] == 0);
+}
+
+// The button's release will go through the new table and never reach what the old one pressed.
+static void a_new_table_releases_plain_buttons_too(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    s.capture.first_axis = -1;
+    feed(&s, EV_KEY, BTN_SOUTH, 1);
+    struct config next;
+    running_config(&s, &next);
+    next.binding_count = 1;
+    next.bindings[0] = (struct binding){BIND_KEY, BTN_SOUTH, 0, BIND_KEY, BTN_EAST, 0};
+    apply_config(&s, &next);
+    CHECK(s.key_down[BTN_SOUTH] == 0);
+}
+
+// A trigger held as a button when everything is released must press again the next time.
+static void a_release_of_everything_forgets_the_analog_presses(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    s.capture.first_axis = -1;
+    s.source_axes[ABS_Z] = (struct axis_range){1, 0, 255, 0};
+    struct binding b = trigger_to_button();
+    mapping_load(&s.mapping, &b, 1);
+    feed(&s, EV_ABS, ABS_Z, 255);
+    CHECK(s.key_down[BTN_TR] == 1);
+    release_target_holds(&s);
+    feed(&s, EV_ABS, ABS_Z, 250);
+    CHECK(s.key_down[BTN_TR] == 1);
+}
+
+// The D-pad driving the left stick, with the stick itself in the table at rest and trembling.
+static void a_resting_stick_does_not_undo_the_dpad_driving_its_axis(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    s.capture.first_axis = -1;
+    s.source_axes[ABS_X] = s.target_axes[ABS_X] = (struct axis_range){1, -32768, 32767, 0};
+    s.source_axes[ABS_HAT0X] = s.target_axes[ABS_HAT0X] = (struct axis_range){1, -1, 1, 0};
+    struct binding rows[4] = {{BIND_HALF, ABS_HAT0X, 1, BIND_HALF, ABS_X, 1}, {BIND_HALF, ABS_HAT0X, -1, BIND_HALF, ABS_X, -1},
+                              {BIND_HALF, ABS_X, 1, BIND_HALF, ABS_X, 1}, {BIND_HALF, ABS_X, -1, BIND_HALF, ABS_X, -1}};
+    mapping_load(&s.mapping, rows, 4);
+    feed(&s, EV_ABS, ABS_HAT0X, 1);
+    CHECK(s.abs_last[ABS_X] == 32767);
+    feed(&s, EV_ABS, ABS_X, 120);
+    CHECK(s.abs_last[ABS_X] == 32767);
+    feed(&s, EV_ABS, ABS_X, -300);
+    CHECK(s.abs_last[ABS_X] > 32000);
+    feed(&s, EV_ABS, ABS_HAT0X, 0);
+    feed(&s, EV_ABS, ABS_X, -20000);
+    CHECK(s.abs_last[ABS_X] < -19000);
+}
+
+static char last_command[4096];
+static void keep_command(const char *command) { snprintf(last_command, sizeof(last_command), "%s", command); }
+
+// Runs the kill script against stand-ins for the Android tools. Whether it stopped `foreground`.
+static int kill_script_stops(const char *foreground, const char *home) {
+    char dir[] = "/tmp/daemon_test.XXXXXX";
+    if (mkdtemp(dir) == NULL) exit(2);
+    char setup[1024];
+    snprintf(setup, sizeof(setup),
+             "cd %s && printf '#!/bin/sh\\necho \"  ResumedActivity: ActivityRecord{1a2b u0 %s/.Main t42}\"\\n' > dumpsys && "
+             "printf '#!/bin/sh\\ncase \"$*\" in *resolve-activity*) echo priority=0; echo %s;; esac\\n' > cmd && "
+             "printf '#!/bin/sh\\necho \"$@\" >> %s/am.log\\n' > am && chmod 755 dumpsys cmd am", dir, foreground, home, dir);
+    if (system(setup) != 0) exit(2);
+    void (*previous)(const char *) = run_command;
+    run_command = keep_command;
+    force_stop_foreground_app();
+    run_command = previous;
+    char path[4600];
+    snprintf(path, sizeof(path), "PATH=%s:$PATH\n%s", dir, last_command);
+    if (system(path) == -1) exit(2);
+    char log[64];
+    snprintf(log, sizeof(log), "%s/am.log", dir);
+    int stopped = access(log, F_OK) == 0;
+    snprintf(path, sizeof(path), "rm -rf %s", dir);
+    if (system(path) != 0) exit(2);
+    return stopped;
+}
+
+static void the_kill_combo_spares_the_home_app(void) {
+    CHECK(kill_script_stops("com.some.game", "com.magneticchen.daijishou/.app.HomeActivity"));
+    CHECK(!kill_script_stops("com.magneticchen.daijishou", "com.magneticchen.daijishou/.app.HomeActivity"));
+    CHECK(!kill_script_stops("com.android.launcher3", "org.es_de.frontend/.MainActivity"));
+    CHECK(!kill_script_stops("com.odininputmirror", "org.es_de.frontend/.MainActivity"));
+    CHECK(kill_script_stops("com.some.game", ""));  // no home resolved: still kills the game
+}
+
+static void motor_out_waits_for_the_effects_delay(void) {
+    struct pad_out o;
+    motor_sent_count = 0;
+    CHECK(motor_out_open(&o, record_motor, NULL, NULL) == 0);
+    struct ff_effect e = rumble_effect(-1, 0x8000, 300);
+    e.replay.delay = 200;
+    int id = pad_out_upload(&o, &e, -1);
+    long long before = now_ms();
+    CHECK(pad_out_play(&o, id, 1) == 0);
+    CHECK(motor_sent_count == 0);
+    long long start = motor_out_due(&o);
+    CHECK(start >= before + 200 && start <= now_ms() + 200);
+    motor_out_tick(&o, start);
+    CHECK(motor_sent_count == 1 && motor_sent[0][0] == 0x8000);
+    CHECK(motor_out_due(&o) == start + 300);
+    motor_out_tick(&o, start + 300);
+    CHECK(motor_sent_count == 2 && motor_sent[1][0] == 0);
+    // Stopped before it started: it never plays.
+    CHECK(pad_out_play(&o, id, 1) == 0);
+    CHECK(pad_out_play(&o, id, 0) == 0);
+    int sent = motor_sent_count;
+    motor_out_tick(&o, now_ms() + 1000);
+    CHECK(motor_sent_count == sent);
+    pad_out_close(&o);
+}
+
+static void a_stick_held_at_the_start_does_not_rest_there(void) {
+    struct axis_range axes[ABS_CNT];
+    memset(axes, 0, sizeof(axes));
+    axes[ABS_X] = (struct axis_range){1, -32768, 32767, 18000};
+    axes[ABS_Y] = (struct axis_range){1, -32768, 32767, -3000};  // a worn stick's own rest
+    axes[ABS_RX] = (struct axis_range){1, 0, 255, 40};
+    axes[ABS_RY] = (struct axis_range){1, 0, 255, 128};
+    settle_stick_rests(axes);
+    CHECK(axes[ABS_X].rest == 0);
+    CHECK(axes[ABS_Y].rest == -3000);
+    CHECK(axes[ABS_RX].rest == 127);
+    CHECK(axes[ABS_RY].rest == 128);
+}
+
+// ---- control commands in order, captures, dropped events, the hidden record ---------------------------
+
+static int queue_of(const char *text, struct control_queue *queue) {
+    int fds[2];
+    CHECK(pipe(fds) == 0);
+    fcntl(fds[0], F_SETFL, O_NONBLOCK);
+    (void)!write(fds[1], text, strlen(text));
+    drain_control(fds[0], queue);
+    close(fds[0]);
+    close(fds[1]);
+    return queue->count;
+}
+
+static void control_keeps_every_command_in_order(void) {
+    struct control_queue q;
+    CHECK(queue_of("capture stick\ncapture off\n", &q) == 2);
+    CHECK(q.items[0] == CONTROL_CAPTURE_STICK && q.items[1] == CONTROL_CAPTURE_OFF);
+    CHECK(queue_of("capture off\nreload\n", &q) == 2);
+    CHECK(q.items[0] == CONTROL_CAPTURE_OFF && q.items[1] == CONTROL_RELOAD);
+    CHECK(queue_of("monitor on\nmonitor off\n", &q) == 2);
+    CHECK(q.items[1] == CONTROL_MONITOR_OFF);
+    CHECK(queue_of("bogus\nreload\n", &q) == 1);
+    CHECK(queue_of("reload", &q) == 1);  // a hand-typed command without its newline
+}
+
+// More than one read's worth: a line cut in two by the buffer is still one line, and when the queue
+// overflows it is the newest commands that count.
+static void control_survives_a_long_backlog(void) {
+    char text[4096] = "";
+    for (int i = 0; i < 100; i++) strcat(text, i % 2 == 0 ? "monitor on\n" : "capture stick\n");
+    strcat(text, "hide /dev/input/event7\ncapture off\n");
+    struct control_queue q;
+    CHECK(queue_of(text, &q) == MAX_CONTROL_QUEUE);
+    CHECK(q.items[q.count - 1] == CONTROL_CAPTURE_OFF);
+    CHECK(q.items[q.count - 2] == CONTROL_CAPTURE_STICK);
+    CHECK(q.late.count == 1 && strcmp(q.late.paths[0], "/dev/input/event7") == 0);
+}
+
+static void a_capture_lets_go_of_what_the_target_holds(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    s.capture.first_axis = -1;
+    feed(&s, EV_KEY, BTN_SOUTH, 1);
+    run_control(&s, CONTROL_CAPTURE_BUTTON, NULL);
+    CHECK(s.capture.want == CAPTURE_BUTTON);
+    CHECK(s.key_down[BTN_SOUTH] == 0);
+    struct input_event out[8];
+    int n = read_target(out, 8);
+    int released = 0;
+    for (int i = 0; i < n; i++) released |= out[i].type == EV_KEY && out[i].code == BTN_SOUTH && out[i].value == 0;
+    CHECK(released);
+}
+
+static int fake_state_result = 0;
+static unsigned char fake_down[KEY_CNT];
+static int fake_abs[ABS_CNT];
+static int fake_source_state(int fd, const struct axis_range *axes, unsigned char *down, int *values) {
+    (void)fd;
+    (void)axes;
+    memcpy(down, fake_down, sizeof(fake_down));
+    memcpy(values, fake_abs, sizeof(fake_abs));
+    return fake_state_result;
+}
+
+// The kernel dropped events: what it queued is stale up to the next report, and the pad's real state
+// is asked for. Without that a release lost in the gap leaves its button held.
+static void dropped_events_are_caught_up(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    s.capture.first_axis = -1;
+    s.source_axes[ABS_X] = s.target_axes[ABS_X] = (struct axis_range){1, -32768, 32767, 0};
+    memset(fake_down, 0, sizeof(fake_down));
+    memset(fake_abs, 0, sizeof(fake_abs));
+    fake_down[BTN_EAST] = 1;
+    fake_abs[ABS_X] = 500;
+    int (*previous)(int, const struct axis_range *, unsigned char *, int *) = read_source_state;
+    read_source_state = fake_source_state;
+    fake_state_result = 0;
+    feed(&s, EV_KEY, BTN_SOUTH, 1);
+    feed(&s, EV_ABS, ABS_X, 30000);
+    struct input_event batch[4] = {event_of(EV_SYN, SYN_DROPPED, 0), event_of(EV_KEY, BTN_NORTH, 1),
+                                   event_of(EV_SYN, SYN_REPORT, 0), event_of(EV_KEY, BTN_WEST, 1)};
+    process_events(&s, batch, 2);  // the report comes in the next read
+    CHECK(s.key_down[BTN_NORTH] == 0 && s.key_down[BTN_SOUTH] == 1);
+    process_events(&s, batch + 2, 2);
+    CHECK(s.key_down[BTN_SOUTH] == 0);  // let go in the gap
+    CHECK(s.key_down[BTN_EAST] == 1);   // pressed in the gap
+    CHECK(s.key_down[BTN_NORTH] == 0);
+    CHECK(s.key_down[BTN_WEST] == 1);   // after it, as usual
+    CHECK(s.abs_last[ABS_X] == 500);
+
+    // The pad cannot be asked: nothing stays held on a guess.
+    fake_state_result = -1;
+    process_events(&s, batch, 3);
+    CHECK(s.key_down[BTN_EAST] == 0 && s.key_down[BTN_WEST] == 0);
+    CHECK(s.abs_last[ABS_X] == 0);
+    read_source_state = previous;
+}
+
+static char record_path[64];
+static int recorded_before_removal;
+static int check_record_then_remove(const char *path) {
+    char text[512] = "";
+    FILE *f = fopen(record_path, "r");
+    if (f != NULL) {
+        if (fgets(text, sizeof(text), f) == NULL) text[0] = '\0';
+        fclose(f);
+    }
+    recorded_before_removal = strstr(text, path) != NULL;
+    errno = EPERM;
+    return -1;
+}
+
+static void a_node_is_recorded_before_it_is_hidden(void) {
+    char node[64];
+    temp_path(node, sizeof(node), "node");
+    temp_path(record_path, sizeof(record_path), "hidden");
+    CHECK(symlink("/dev/null", node) == 0);
+    struct stat st;
+    CHECK(stat(node, &st) == 0);
+    struct hidden_node nodes[MAX_HIDE_NODES];
+    memset(nodes, 0, sizeof(nodes));
+    struct hidden_record record = {record_path, nodes, 1};
+    int (*previous)(const char *) = remove_node;
+    remove_node = check_record_then_remove;
+    recorded_before_removal = 0;
+    hide_node(node, &nodes[0], 0x2020, st.st_rdev, 0, &record);
+    remove_node = previous;
+    CHECK(recorded_before_removal);
+    CHECK(!nodes[0].active);  // the removal failed: nothing is hidden
+    hide_node(node, &nodes[0], 0x2020, st.st_rdev, 0, &record);
+    CHECK(nodes[0].active);
+    CHECK(access(node, F_OK) != 0);
+    unlink(node);
+    unlink(record_path);
+}
+
+static void the_heartbeat_tells_opening_from_running(void) {
+    struct mirror_state s;
+    init_state(&s);
+    char path[64], text[512];
+    temp_path(path, sizeof(path), "beat");
+    s.heartbeat_file_path = path;
+    for (int running = 0; running <= 1; running++) {
+        s.running = running;
+        write_heartbeat(&s);
+        FILE *f = fopen(path, "r");
+        CHECK(f != NULL);
+        size_t got = f != NULL ? fread(text, 1, sizeof(text) - 1, f) : 0;
+        text[got] = '\0';
+        if (f != NULL) fclose(f);
+        CHECK(strstr(text, running ? "\nstate running\n" : "\nstate opening\n") != NULL);
+    }
+    remove_run_files(&s, NULL);
+    CHECK(access(path, F_OK) != 0);
 }
 
 int main(void) {
@@ -2601,6 +2968,21 @@ int main(void) {
         {"chord third button ignored", test_chord_third_button_ignored},
         {"chord rejects triggers and dpad not sticks", test_chord_rejects_triggers_and_dpad_not_sticks},
         {"control parses capture chord", test_control_parses_capture_chord},
+        {"a failed start leaves no liveness files", a_failed_start_leaves_no_liveness_files},
+        {"two buttons on one target let go with the last", two_buttons_on_one_target_let_go_with_the_last},
+        {"both halves of a stick on one button let go", both_halves_of_a_stick_on_one_button_let_go},
+        {"a new table releases plain buttons too", a_new_table_releases_plain_buttons_too},
+        {"a release of everything forgets the analog presses", a_release_of_everything_forgets_the_analog_presses},
+        {"a resting stick does not undo the dpad driving its axis", a_resting_stick_does_not_undo_the_dpad_driving_its_axis},
+        {"the kill combo spares the home app", the_kill_combo_spares_the_home_app},
+        {"motor out waits for the effects delay", motor_out_waits_for_the_effects_delay},
+        {"a stick held at the start does not rest there", a_stick_held_at_the_start_does_not_rest_there},
+        {"control keeps every command in order", control_keeps_every_command_in_order},
+        {"control survives a long backlog", control_survives_a_long_backlog},
+        {"a capture lets go of what the target holds", a_capture_lets_go_of_what_the_target_holds},
+        {"dropped events are caught up", dropped_events_are_caught_up},
+        {"a node is recorded before it is hidden", a_node_is_recorded_before_it_is_hidden},
+        {"the heartbeat tells opening from running", the_heartbeat_tells_opening_from_running},
     };
     size_t count = sizeof(tests) / sizeof(tests[0]);
     for (size_t i = 0; i < count; i++) {

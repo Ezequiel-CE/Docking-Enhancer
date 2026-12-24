@@ -54,6 +54,23 @@ start_mirror() {
     while [ -z "$(mirror_pid)" ] && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
 }
 
+# However the run ends, Ctrl+C and a lost adb included: no daemon left holding a pad, nothing left
+# hidden, and the user's vibration setting as it was.
+cleanup() {
+    trap '' INT TERM HUP
+    stop_mirror
+    [ -e "$STATE" ] && su -c "$MIRROR --heal --hidden-state-file $STATE" 2>/dev/null
+    restore_vibration
+    exec 3>&- 4>&- 5>&-
+    sleep 0.5
+    su -c "rm -rf $TMP $MIRROR" 2>/dev/null
+}
+restore_vibration() {
+    [ -n "$ORIG_VIB" ] || return
+    if [ "$ORIG_VIB" = "null" ]; then settings delete system vibrate_input_devices >/dev/null; else settings put system vibrate_input_devices "$ORIG_VIB"; fi
+    ORIG_VIB=""
+}
+
 # --- setup ---------------------------------------------------------------------------------------
 
 echo "=== setup ==="
@@ -61,6 +78,9 @@ echo "=== setup ==="
 # The app's supervisor would fight the suite for the controllers, so park it first.
 am force-stop com.odininputmirror 2>/dev/null
 stop_mirror
+
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
 
 rm -rf $TMP
 mkdir -p $TMP
@@ -1077,7 +1097,7 @@ fi
 stop_mirror
 
 exec 5>&-
-if [ "$ORIG_VIB" = "null" ]; then settings delete system vibrate_input_devices; else settings put system vibrate_input_devices "$ORIG_VIB"; fi
+restore_vibration
 rm -f $FFFIFO $FFLOG $RSTATE $RCFG $RFIFO
 
 # --- T21: SDL source fallback ------------------------------------------------------------------
@@ -1206,15 +1226,68 @@ fi
 stop_mirror
 rm -f $CFG $FIFO $TMP/t23.txt
 
+# --- T24: un arranque fallido no parece un mirror vivo -------------------------------------------
+
+# The app takes a fresh pid and heartbeat for a running mirror: left behind by a daemon that failed,
+# they made it report "Running" and give up on starting another.
+echo ""
+echo "=== T24: un arranque que falla no deja rastros ==="
+
+PIDFILE=$TMP/t24.pid
+rm -f $PIDFILE $HEART
+su -c "$MIRROR $SRC /dev/input/event999 --pid-file $PIDFILE --heartbeat-file $HEART > $LOG 2>&1"
+if [ -z "$(mirror_pid)" ]; then ok "sin target, el daemon termina"; else bad "sigue vivo sin target"; stop_mirror; fi
+expect_missing "$PIDFILE" "no deja pid"
+expect_missing "$HEART" "no deja heartbeat"
+
+start_mirror "$SRC" "$DST" --pid-file $PIDFILE --heartbeat-file $HEART
+sleep 1
+expect_contains $HEART "^state running$" "uno que arranca bien se declara running"
+stop_mirror
+rm -f $PIDFILE
+
+# --- T25: abrir la captura suelta lo que estaba apretado ------------------------------------------
+
+echo ""
+echo "=== T25: abrir la captura suelta lo apretado, y no se pierde ningun comando ==="
+
+CAPLOG=$TMP/capture.log
+rm -f $CAPLOG $CFG $FIFO
+mkfifo $FIFO
+write_config 1 false
+start_mirror "$SRC" "$DST" --config-file $CFG --control-fifo $FIFO --capture-file $CAPLOG --heartbeat-file $HEART
+if [ -z "$(mirror_pid)" ]; then
+    bad "el daemon arranco para el test de captura con un boton apretado"
+else
+    sleep 0.5
+    getevent -lt "$DST" > $TMP/t25.txt 2>&1 &
+    CAP=$!
+    sleep 0.4
+    echo "key 304 1" >&3; echo "syn" >&3
+    sleep 0.3
+    # Two commands in one write: the second used to replace the first.
+    write_config 2 false
+    timeout 2 sh -c "printf 'capture button\nreload\n' > $FIFO"
+    sleep 1.2
+    if grep -q "BTN_GAMEPAD *UP" $TMP/t25.txt; then ok "el boton apretado se suelta en el target"; else bad "el boton quedo apretado en el target [$(tail -n 2 $TMP/t25.txt | tr '\n' '|')]"; fi
+    G=$(generation)
+    if [ "$G" = "2" ]; then ok "el reload que venia con la captura se aplica"; else bad "se perdio el reload [$G]"; fi
+    echo "key 304 0" >&3; echo "syn" >&3
+    sleep 0.2
+    press_source 305
+    sleep 0.5
+    expect_contains $CAPLOG "button 305" "la captura que venia con el reload tambien"
+    kill $CAP 2>/dev/null
+    stop_mirror
+fi
+rm -f $CAPLOG $CFG $FIFO $TMP/t25.txt
+
 # --- teardown ------------------------------------------------------------------------------------
 
 echo ""
 echo "=== teardown ==="
-stop_mirror
-exec 3>&-
-exec 4>&-
-sleep 0.5
-su -c "rm -rf $TMP $MIRROR" 2>/dev/null
+trap - EXIT
+cleanup
 echo "  limpio"
 
 echo ""

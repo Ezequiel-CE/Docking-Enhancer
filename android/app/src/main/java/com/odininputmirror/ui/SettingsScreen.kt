@@ -66,6 +66,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.odininputmirror.BuildConfig
@@ -87,6 +88,8 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, family: PadFamily, onC
     val triggers by viewModel.combos.triggers.collectAsStateWithLifecycle()
     val capturing = capture !is ComboCaptureState.Idle
     BackHandler { if (capturing) viewModel.combos.cancel() else onClose() }
+    // Listening mutes the controller, also in the app the user just went to.
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.combos.cancel() }
     // The shortcut being changed: its button gets the focus back afterwards.
     var changing by remember { mutableStateOf(COMBOS.first()) }
 
@@ -201,7 +204,7 @@ private fun Report(viewModel: SettingsViewModel, state: SettingsUiState) {
             when {
                 state.working -> "Working on it…"
                 else -> state.result
-                    ?: "A text file with your controllers and what the mirror did. Bluetooth addresses are hidden."
+                    ?: "A text file with your controllers and what the mirror did. Bluetooth addresses and serial numbers are hidden."
             },
             color = if (state.resultIsError && !state.working) Palette.danger else Palette.textSecondary,
             fontSize = 18.sp,

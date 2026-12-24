@@ -6,6 +6,8 @@ import android.system.OsConstants
 import java.io.File
 import java.io.IOException
 import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 
 internal class InputMirrorFiles(
@@ -116,6 +118,7 @@ internal class InputMirrorFiles(
     val installedBinary: File
         get() = File(File(filesDir, "bin"), "input_mirror")
 
+    @Synchronized
     fun isInstalledBinaryCurrent(): Boolean {
         val target = installedBinary
         if (!target.isFile) {
@@ -134,6 +137,9 @@ internal class InputMirrorFiles(
         return installed.contentEquals(assetSha)
     }
 
+    // One at a time: the supervisor and the screen's controller list can both get here, and shared the
+    // temp file.
+    @Synchronized
     fun ensureBinaryInstalled(): File {
         val binDir = File(filesDir, "bin")
         if (!binDir.exists()) {
@@ -159,16 +165,10 @@ internal class InputMirrorFiles(
             }
         }
 
-        if (target.exists()) {
-            target.delete()
-        }
-        if (!temp.renameTo(target)) {
-            temp.copyTo(target, overwrite = true)
-            temp.delete()
-        }
-
-        target.setReadable(true, false)
-        target.setExecutable(true, false)
+        temp.setReadable(true, false)
+        temp.setExecutable(true, false)
+        // Over the old one, so there is a whole binary at this path at every moment.
+        Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
         return target
     }
 

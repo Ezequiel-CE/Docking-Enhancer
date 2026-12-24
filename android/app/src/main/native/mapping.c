@@ -41,6 +41,10 @@ void mapping_load(struct mapping_table *table, const struct binding *entries, in
     table->count = count;
     // Deliberately cleared rather than carried over: the new table's row 3 has nothing to do with the
     // old one's, so keeping the drives would leave a target held by a binding that no longer exists.
+    mapping_forget_drives(table);
+}
+
+void mapping_forget_drives(struct mapping_table *table) {
     memset(table->drive, 0, sizeof(table->drive));
     memset(table->pressed, 0, sizeof(table->pressed));
 }
@@ -306,12 +310,16 @@ int mapping_apply(struct mapping_table *table,
                   const struct input_event *in,
                   struct input_event *out,
                   int max_out,
-                  int *bound) {
+                  int *bound,
+                  int *rows) {
     if (bound != NULL) {
         *bound = 0;
     }
     if (max_out < 1) {
         return 0;
+    }
+    if (rows != NULL) {
+        rows[0] = -1;
     }
     if (table->count == 0 || (in->type != EV_KEY && in->type != EV_ABS)) {
         return forward_unbound(source, target, in, &out[0]);
@@ -324,7 +332,11 @@ int mapping_apply(struct mapping_table *table,
             continue;
         }
         matched = 1;
-        written += apply_binding(table, i, source, target, in, &out[written]);
+        int produced = apply_binding(table, i, source, target, in, &out[written]);
+        if (produced > 0 && rows != NULL) {
+            rows[written] = i;
+        }
+        written += produced;
     }
 
     // Untouched is the default on purpose: it is what makes a control the user skipped in the wizard

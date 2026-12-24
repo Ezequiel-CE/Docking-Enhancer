@@ -142,6 +142,37 @@ class RemapControllerTest {
         assertTrue(blocked.state.value.rows.isEmpty())
     }
 
+    // Closed before the pad could be read: the screen then came up over whatever was open, on this pad.
+    @Test
+    fun closedWhileLoadingItStaysClosed() {
+        val devices = FakeDevices().apply { delayMs = 150 }
+        val slow = RemapController(profiles, devices, settings, scope)
+        slow.open("Pad", key)
+        slow.close()
+        Thread.sleep(400)
+        assertEquals(RemapUiState(), slow.state.value)
+        slow.open("Other", MappingKey("045e:028e"))
+        awaitUntil { slow.state.value.open }
+        assertEquals("Other", slow.state.value.controllerName)
+    }
+
+    // What the last pad had must not be mistaken for a change to this one, and written over it.
+    @Test
+    fun closingWhileLoadingWritesNothingToThePad() {
+        val devices = FakeDevices()
+        val slow = RemapController(profiles, devices, settings, scope)
+        profiles.stored = Remaps.swapFaceButtons()
+        slow.open("Pad", key)
+        awaitUntil { slow.state.value.open }
+        slow.close()
+        devices.delayMs = 150
+        slow.open("Pad", key)
+        slow.close()
+        Thread.sleep(400)
+        assertEquals(0, settings.bumps)
+        assertEquals(Remaps.swapFaceButtons(), profiles.stored)
+    }
+
     private fun awaitUntil(condition: () -> Boolean) {
         val deadline = System.currentTimeMillis() + 5_000L
         while (System.currentTimeMillis() < deadline) {
@@ -153,7 +184,11 @@ class RemapControllerTest {
 
     private class FakeDevices(private val traits: TargetTraits? = odinFallbackTraits()) : InputDeviceRepository {
         override fun getConnectedControllers(): List<ControllerDevice> = emptyList()
-        override fun targetTraits() = traits
+        @Volatile var delayMs = 0L
+        override fun targetTraits(): TargetTraits? {
+            Thread.sleep(delayMs)
+            return traits
+        }
     }
 
     private class FakeProfiles : ProfileRepository {

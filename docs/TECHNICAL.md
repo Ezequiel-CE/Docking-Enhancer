@@ -188,17 +188,21 @@ value; a list that is there but unusable falls back to the factory one shown abo
 
 A capture step with no command for 30 s ends on its own, so a crashed wizard cannot leave the pad mute.
 
-**Heartbeat.** Rewritten while the daemon runs. Line 1 is the wall-clock time in milliseconds, which
-the liveness check reads (stale after 5 s). Line 2 is `generation N`, the config the daemon is
-actually running. Line 3 is `rumble ok|no_ff|off`: game vibration is reaching the external pad, the
+Commands run in the order they were written, all of them, however many arrive together. Opening a
+capture first releases on the target whatever was held.
+
+**Heartbeat.** Rewritten while the daemon runs. Line 1 is a monotonic time in milliseconds; the
+liveness check goes by the file's date (stale after 5 s). Line 2 is `state opening|running`: until it says `running` the daemon has
+not got its pad yet and may still fail, so the app does not call the mirror up. Line 3 is
+`generation N`, the config the daemon is actually running. Line 4 is `rumble ok|no_ff|off`: game vibration is reaching the external pad, the
 pad cannot take it (no force feedback the daemon can reach), or it is off (turned off, or it failed).
-Line 4 is `input sdl <type>` (SDL reads the pad; `<type>` is SDL's name for it, such as `ps4` or
+Line 5 is `input sdl <type>` (SDL reads the pad; `<type>` is SDL's name for it, such as `ps4` or
 `xbox360`) or `input kernel`. Under SDL a last line describes the pad it holds, in the exact format
 of `input_mirror --scan` (`pad <source> <vid:pid> <guid> <serial> <driver> <rumble> <syspath> <name>`,
 tab-separated): a scan cannot open a pad the daemon holds, so the app takes it from here. Each line is
 `key value`, and a reader skips keys it does not know.
-The pid file holds the daemon's pid; the daemon deletes both on exit, but only if
-they are still its own.
+The pid file holds the daemon's pid; the daemon deletes both on exit, a failed start included, but only
+if they are still its own.
 
 **Capture file.** Append-only, one result per line:
 
@@ -278,10 +282,10 @@ the artifact is committed rather than built by CI, a warning that nobody's local
 otherwise ship unnoticed — `-Werror` is what makes the build itself the thing that refuses.
 
 `scripts/build-input-mirror.ps1` records the binary's SHA-256 beside it.
-`scripts/check-input-mirror-sync.ps1` verifies the committed binary matches that hash and that no
-source is newer than it, and the tracked `pre-commit` hook (install once with
-`scripts/install-hooks.ps1`) refuses a commit that touches `native/*.c` without staging the rebuilt
-binary. That trio is as close to CI as a project needing a handheld to test can get.
+It also records a hash of the sources it used (`native/`, and the versions and patches in
+`third-party/sdl`). `scripts/check-input-mirror-sync.ps1` verifies that both still match, and the
+tracked `pre-commit` hook (install once with `scripts/install-hooks.ps1`) refuses a commit that touches
+those sources without staging the rebuilt binary. That trio is as close to CI as a project needing a handheld to test can get.
 
 ### The controller driver layer (SDL3)
 

@@ -6,5 +6,6 @@ $source = 'https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/master/
 $target = Join-Path $PSScriptRoot '..\android\data\src\main\assets\gamecontrollerdb.txt'
 $lines = (Invoke-WebRequest -UseBasicParsing $source).Content -split "`n"
 $kept = $lines | Where-Object { $_ -match '^#' -or $_ -match 'platform:Linux' }
-Set-Content -Path $target -Value $kept -Encoding utf8NoBOM
+# Written through .NET: Windows PowerShell's own "utf8" adds a BOM, which would spoil the first line.
+[IO.File]::WriteAllLines([IO.Path]::GetFullPath($target), [string[]]$kept, (New-Object Text.UTF8Encoding($false)))
 Write-Host "Kept $(@($kept | Where-Object { $_ -notmatch '^#' }).Count) Linux entries"

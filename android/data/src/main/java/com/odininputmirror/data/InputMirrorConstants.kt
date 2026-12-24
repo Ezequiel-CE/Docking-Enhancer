@@ -74,8 +74,11 @@ internal const val KEY_PROFILE_PREFIX = "profile_v1_"
 
 internal const val STARTING_GRACE_MS = 1500L
 internal const val HEARTBEAT_STALE_MS = 5000L
+// How far ahead of the clock a heartbeat may read and still count: rounding, not a clock set back.
+internal const val HEARTBEAT_FUTURE_MS = 1000L
 // Line prefix the daemon uses to acknowledge the config it is actually running. Line 1 of the
 // heartbeat stays the timestamp the liveness check reads; everything after is "key value" pairs.
+internal const val STATE_PREFIX = "state "
 internal const val GENERATION_PREFIX = "generation "
 internal const val RUMBLE_PREFIX = "rumble "
 internal const val INPUT_PREFIX = "input "

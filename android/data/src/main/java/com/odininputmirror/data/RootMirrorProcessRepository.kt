@@ -161,7 +161,7 @@ internal class RootMirrorProcessRepository(
     override fun isRunning(): Boolean {
         val settings = mirrorSettingsRepository.getSettings()
         val startingGrace = settings.expectedRunning &&
-            nowMillis() - settings.startedAt < STARTING_GRACE_MS
+            nowMillis() - settings.startedAt in 0 until STARTING_GRACE_MS
         if (isHeartbeatFresh()) {
             return true
         }
@@ -271,15 +271,18 @@ internal class RootMirrorProcessRepository(
         return CaptureRead(results = results, offset = start + lastNewline + 1)
     }
 
-    override fun appliedConfigGeneration(): Long? = readHeartbeat()?.generation
+    // Nothing while the pad is still being opened: the daemon is not listening to its fifo yet.
+    override fun appliedConfigGeneration(): Long? = readHeartbeat()?.takeUnless { it.opening }?.generation
 
     // When the latest start() began. The launch script deletes the old heartbeat and the new daemon
     // writes its own, so one modified since then is this daemon's.
     @Volatile
     private var launchedAt = 0L
 
+    // A launch "after" now is one from before the clock was set back; any fresh beat answers it.
     override fun answeredSinceLaunch(): Boolean =
-        isHeartbeatFresh() && files.heartbeatFile.lastModified() >= launchedAt
+        readHeartbeat()?.opening == false &&
+            (launchedAt > nowMillis() || files.heartbeatFile.lastModified() >= launchedAt)
 
     override fun readHeartbeat(): DaemonHeartbeat? {
         if (!isHeartbeatFresh()) {
@@ -296,7 +299,7 @@ internal class RootMirrorProcessRepository(
             return false
         }
 
-        return nowMillis() - heartbeatFile.lastModified() <= HEARTBEAT_STALE_MS
+        return nowMillis() - heartbeatFile.lastModified() in -HEARTBEAT_FUTURE_MS..HEARTBEAT_STALE_MS
     }
 
     private fun readProcessState(pid: Int): String? {
@@ -366,6 +369,7 @@ internal fun parseHeartbeat(lines: List<String>): DaemonHeartbeat {
         },
         inputDriver = valueOf(INPUT_PREFIX)?.takeIf { it.isNotEmpty() },
         openPad = lines.firstNotNullOfOrNull { parseSdlPadLine(it) },
+        opening = valueOf(STATE_PREFIX) == "opening",
     )
 }
 

@@ -250,6 +250,40 @@ class MappingWizardControllerTest {
         assertTrue(controller.state.value.steps.isEmpty())
     }
 
+    @Test
+    fun cancelledWhileOpeningItNeverStartsListening() {
+        val process = FakeProcess()
+        val controller = controllerWith(process = process, readDelayMs = 150L)
+        controller.open("Test pad", key, startFrom = null)
+        controller.cancel()
+        Thread.sleep(400)
+        assertEquals(false, controller.state.value.open)
+        assertTrue("beginCapture" !in process.calls)
+    }
+
+    @Test
+    fun openedTwiceItListensOnce() {
+        val process = FakeProcess()
+        val controller = controllerWith(process = process, readDelayMs = 100L)
+        controller.open("Test pad", key, startFrom = null)
+        controller.open("Test pad", key, startFrom = null, only = GamepadRole.X)
+        awaitUntil("the wizard never opened") { controller.state.value.open }
+        Thread.sleep(300)
+        assertEquals(false, controller.state.value.single)
+        assertEquals(1, process.calls.count { it == "beginCapture" })
+    }
+
+    // The mirror stopped between two steps: without this the wizard sat there reading nothing.
+    @Test
+    fun aMirrorLostMidWayShowsTheBlocker() {
+        val process = FakeProcess()
+        val controller = controllerWith(process = process)
+        controller.openAndAwait()
+        process.deliver(CaptureResult.Button(0x131))
+        process.refuseCapture = true
+        awaitUntil("the loss was never shown") { controller.state.value.blocker != null }
+    }
+
     // ---- harness ----------------------------------------------------------------------------
 
     private fun controllerWith(
@@ -258,9 +292,10 @@ class MappingWizardControllerTest {
         settings: FakeSettings = FakeSettings(),
         stepTimeoutMs: Long = 60_000L,
         read: Layout = this.read,
+        readDelayMs: Long = 0L,
     ) = MappingWizardController(
         profiles = profiles,
-        devices = FakeDevices(odinFallbackTraits(), read),
+        devices = FakeDevices(odinFallbackTraits(), read, readDelayMs),
         process = process,
         settings = settings,
         scope = scope,
@@ -281,9 +316,12 @@ class MappingWizardControllerTest {
         throw AssertionError(message)
     }
 
-    private class FakeDevices(private val traits: TargetTraits, private val read: Layout) : InputDeviceRepository {
+    private class FakeDevices(private val traits: TargetTraits, private val read: Layout, private val delayMs: Long) : InputDeviceRepository {
         override fun getConnectedControllers(): List<ControllerDevice> = emptyList()
-        override fun targetTraits() = traits
+        override fun targetTraits(): TargetTraits {
+            Thread.sleep(delayMs)
+            return traits
+        }
         override fun readNodeLayout(path: String) = read
     }
 

@@ -50,4 +50,24 @@ class DiagnosticsReportTest {
         AppLog.clear()
         assertEquals("", AppLog.read())
     }
+
+    // A USB serial names one pad as surely as a Bluetooth address does.
+    @Test
+    fun masksSerialsWhereverTheyAppear() {
+        val masked = DiagnosticsReport.maskAddresses(
+            "U: Uniq=E4AA8FA3BA\nid=2dc8:310a/sn/e4aa8fa3ba\nid=054c:09cc/sn/8c-41-f2-0c-05-f0\n" +
+                "favoriteExternalId=uniq/e4aa8fa3ba, x\npad\tsdl:1-1#0\tE4AA8FA3BA\txbox",
+        )
+        assertFalse(masked, masked.contains("e4aa8fa3ba", ignoreCase = true))
+        assertFalse(masked, masked.contains("05-f0"))
+        // Still the same pad on every line.
+        assertEquals(4, Regex("#[0-9a-f]{6}").findAll(masked).map { it.value }.groupingBy { it }.eachCount().values.max())
+        assertTrue(masked.contains("2dc8:310a/sn/#"))
+    }
+
+    @Test
+    fun anEmptyUniqStaysEmpty() {
+        val text = "U: Uniq=\nB: PROP=0"
+        assertEquals(text, DiagnosticsReport.maskAddresses(text))
+    }
 }

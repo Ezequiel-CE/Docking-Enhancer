@@ -178,4 +178,28 @@ class MirrorStartGateTest {
         const val THROTTLE_MS = 10_000L
         const val BACKOFF_MS = 60_000L
     }
+
+    // A daemon that opens its pad for seconds and then fails is seen alive on the way: that is not a
+    // mirror that came up, and must not reset the growing wait.
+    @Test
+    fun `a daemon alive but never up still counts as failed`() {
+        fun launchesInAnHour(aliveMs: Long): Int {
+            val gate = gate()
+            var now = 0L
+            var launchedAt: Long? = null
+            var launches = 0
+            while (now < 3_600_000L) {
+                val alive = launchedAt?.let { now - it <= aliveMs } ?: false
+                gate.observe(now, alive, mirrorUp = false)
+                if (!alive && gate.isLaunchAllowed(now, mirrorRunning = false)) {
+                    gate.onLaunch(now, delivered = true)
+                    launchedAt = now
+                    launches++
+                }
+                now += 2_500L
+            }
+            return launches
+        }
+        assertTrue(launchesInAnHour(5_000L) <= launchesInAnHour(-1L) + 2)
+    }
 }

@@ -8,17 +8,18 @@
 #
 # Two checks, because they fail differently:
 #   1. The binary matches its recorded hash. Catches a binary edited, truncated, or replaced.
-#   2. No source is newer than the binary. Catches the real mistake: a .c change committed without
-#      rebuilding, which ships behaviour nobody has seen.
+#   2. The sources match the hash recorded when it was built. Catches the real mistake: a .c change
+#      committed without rebuilding, which ships behaviour nobody has seen.
 #
 # Exit 0 when in sync, 1 when not.
 
 $ErrorActionPreference = "Stop"
 
 $Root = Resolve-Path (Join-Path $PSScriptRoot "..")
-$NativeDir = Join-Path $Root "android/app/src/main/native"
+. (Join-Path $PSScriptRoot "source-hash.ps1")
 $Binary = Join-Path $Root "android/app/src/main/assets/input_mirror/input_mirror"
 $HashFile = "$Binary.sha256"
+$SourcesFile = "$Binary.sources.sha256"
 
 $problems = @()
 
@@ -34,16 +35,10 @@ if (-not (Test-Path $Binary)) {
     }
 }
 
-if (Test-Path $Binary) {
-    $builtAt = (Get-Item $Binary).LastWriteTimeUtc
-    # The SDL layer is linked in, so its pinned versions and patches are sources too.
-    $stale = @(Get-ChildItem -Path $NativeDir -Include *.c, *.h -Recurse) +
-        @(Get-ChildItem -Path (Join-Path $Root "third-party/sdl") -Recurse -File) |
-        Where-Object { $_.LastWriteTimeUtc -gt $builtAt }
-    if ($stale) {
-        $names = ($stale | ForEach-Object { $_.Name }) -join ", "
-        $problems += "these sources are newer than the committed binary: $names"
-    }
+if (-not (Test-Path $SourcesFile)) {
+    $problems += "no record of the sources it was built from. Run scripts/build-input-mirror.ps1."
+} elseif ((Get-Content $SourcesFile -Raw).Trim() -ne (Get-InputMirrorSourceHash $Root)) {
+    $problems += "the sources (native/ or third-party/sdl) are not the ones the binary was built from"
 }
 
 if ($problems.Count -gt 0) {

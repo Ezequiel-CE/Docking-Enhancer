@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.os.DeadObjectException
 import android.os.IBinder
 import android.os.Parcel
+import android.os.SystemClock
 import java.nio.charset.Charset
 
 /**
@@ -50,12 +51,9 @@ internal class PServerExec : PServerTransactor {
     @Volatile
     private var cachedBinder: IBinder? = null
 
-    // Whether the service actually answered a transaction, cached per resolved binder. Null until
-    // probed.
-    @Volatile
-    private var respondsToTransactions: Boolean? = null
+    // Whether the service actually answered a transaction, cached per resolved binder.
+    private val responds = AvailabilityVerdict(retryAfterMs = NEGATIVE_VERDICT_MS)
 
-    private val probeLock = Any()
     private val transactLock = Any()
 
     /*
@@ -71,16 +69,8 @@ internal class PServerExec : PServerTransactor {
             if (binder() == null) {
                 return false
             }
-            respondsToTransactions?.let { return it }
-            // One probe at a time. On a cold start the supervisor and the screen both ask at once;
-            // two probes meant two overlapping transactions, which this service cannot serve, and a
-            // probe that failed only because of the other one cached "unsupported" on a device that
-            // works. The second caller waits here and takes the first one's answer.
-            synchronized(probeLock) {
-                respondsToTransactions?.let { return it }
-                // Cheapest command there is; only whether the transaction lands matters.
-                return executeAsRoot("true").isSuccess.also { respondsToTransactions = it }
-            }
+            // Cheapest command there is; only whether the transaction lands matters.
+            return responds.get { executeAsRoot("true").isSuccess }
         }
 
     /** True when the service exists but refuses to answer — the Odin 2 Mini case. */
@@ -93,7 +83,7 @@ internal class PServerExec : PServerTransactor {
             return current
         }
         // A fresh handle deserves a fresh verdict: the old one may have been probed while dead.
-        respondsToTransactions = null
+        responds.forget()
         return resolveBinder().also { cachedBinder = it }
     }
 
@@ -129,7 +119,7 @@ internal class PServerExec : PServerTransactor {
             if (throwable is DeadObjectException) {
                 // Drop the dead handle so the next call re-resolves the (possibly restarted) service.
                 cachedBinder = null
-                respondsToTransactions = false
+                responds.forget()
             }
             Result.failure(throwable)
         } finally {
@@ -159,5 +149,42 @@ internal class PServerExec : PServerTransactor {
 
         private const val SERVICE_NAME = "PServerBinder"
         private const val TRANSACTION_EXEC = 0
+
+        // Long enough that a service that hangs is not asked on every tick or redraw.
+        private const val NEGATIVE_VERDICT_MS = 5_000L
     }
+}
+
+/**
+ * A yes that is kept, and a no that is asked again after [retryAfterMs].
+ *
+ * Right after boot the service may not be up yet, and a busy moment can fail one probe. A no kept for
+ * the life of the process called such a device unsupported until the app was killed.
+ */
+internal class AvailabilityVerdict(
+    private val retryAfterMs: Long,
+    private val clock: () -> Long = { SystemClock.elapsedRealtime() },
+) {
+    private val probeLock = Any()
+
+    @Volatile
+    private var verdict: Pair<Boolean, Long>? = null
+
+    fun get(probe: () -> Boolean): Boolean {
+        current()?.let { return it }
+        // One probe at a time. On a cold start the supervisor and the screen both ask at once; two
+        // probes meant two overlapping transactions, which this service cannot serve, and one failed
+        // only because of the other. The second caller waits here and takes the first one's answer.
+        synchronized(probeLock) {
+            current()?.let { return it }
+            return probe().also { verdict = it to clock() }
+        }
+    }
+
+    fun forget() {
+        verdict = null
+    }
+
+    private fun current(): Boolean? =
+        verdict?.takeIf { (answered, at) -> answered || clock() - at < retryAfterMs }?.first
 }

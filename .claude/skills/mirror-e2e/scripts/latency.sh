@@ -13,8 +13,10 @@ TMP=/data/local/tmp/lat
 
 rm -rf $TMP; mkdir -p $TMP
 am force-stop com.odininputmirror 2>/dev/null
+# TERM first: the app's own daemon gives the pad back on its way out, and a KILL would leave it hidden.
+P=$(pidof input_mirror); [ -n "$P" ] && su -c "kill -TERM $P" 2>/dev/null
+sleep 1
 P=$(pidof input_mirror); [ -n "$P" ] && su -c "kill -KILL $P" 2>/dev/null
-sleep 0.5
 
 if ! su -c "cp /data/data/com.odininputmirror/files/bin/input_mirror $MIRROR && chmod 755 $MIRROR" 2>/dev/null; then
     echo "ABORT: no pude copiar el daemon (esta instalada la app?)"

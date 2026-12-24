@@ -12,6 +12,7 @@ import com.odininputmirror.domain.repository.MirrorSettingsRepository
 import com.odininputmirror.domain.repository.ProfileRepository
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,11 +47,13 @@ class RemapController(
     val state: StateFlow<RemapUiState> = _state.asStateFlow()
     private var key: MappingKey? = null
     private var openedWith = Remaps()
+    private var loading: Job? = null
 
     fun open(controllerName: String, key: MappingKey) {
         if (_state.value.open) return
         this.key = key
-        scope.launch {
+        loading?.cancel()
+        loading = scope.launch {
             val (traits, remaps) = withContext(Dispatchers.IO) { devices.targetTraits() to profiles.remaps(key) }
             if (traits == null) {
                 _state.value = RemapUiState(open = true, controllerName = controllerName, blocker = NOT_READABLE)
@@ -73,6 +76,8 @@ class RemapController(
         val profileKey = key ?: return
         scope.launch {
             val remaps = withContext(Dispatchers.IO) { profiles.remaps(profileKey) }
+            // Closed meanwhile, or closed and opened on another pad.
+            if (key != profileKey) return@launch
             openedWith = remaps
             _state.update { it.copy(remaps = remaps) }
         }
@@ -108,6 +113,7 @@ class RemapController(
 
     /** Leave. Every change was already written as it was made. */
     fun close() {
+        loading?.cancel()
         persist()
         key = null
         _state.value = RemapUiState()
@@ -119,6 +125,8 @@ class RemapController(
      */
     private fun persist() {
         val profileKey = key ?: return
+        // Not read yet: what the state holds is a blank, and saving it would erase the pad's remaps.
+        if (!_state.value.open) return
         val remaps = _state.value.remaps
         if (remaps == openedWith) return
         openedWith = remaps

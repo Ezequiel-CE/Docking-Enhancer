@@ -58,9 +58,8 @@ class CompileBindingsTest {
     @Test
     fun dpadAsLeftStickPreset() {
         val mapping = compileBindings(identitySources(slots), slots, Remaps.dpadAsLeftStick())
-        val byTarget = mapping.bindings.associate { it.target to it.source }
-        assertEquals(ControlRef.half(0x11, -1), byTarget[ControlRef.half(0x01, -1)])
-        assertEquals(ControlRef.half(0x10, 1), byTarget[ControlRef.half(0x00, 1)])
+        assertTrue(Binding(ControlRef.half(0x11, -1), ControlRef.half(0x01, -1)) in mapping.bindings)
+        assertTrue(Binding(ControlRef.half(0x10, 1), ControlRef.half(0x00, 1)) in mapping.bindings)
     }
 
     @Test
@@ -78,5 +77,17 @@ class CompileBindingsTest {
         val remaps = Remaps(mapOf(GamepadRole.A to RoleTarget(GamepadRole.LEFTX, -1)))
         val mapping = compileBindings(mapOf(GamepadRole.A to ControlRef.button(0x130)), slots, remaps)
         assertEquals(listOf(Binding(ControlRef.button(0x130), ControlRef.half(0x00, -1))), mapping.bindings)
+    }
+
+    // The left stick keeps its own place, so its noise reaches the axis the D-pad now drives. Left out
+    // of the table it is forwarded raw, and a tremor of the resting stick undoes a held D-pad.
+    @Test
+    fun aStickSharingItsAxisWithARemapStaysInTheTable() {
+        val bindings = compileBindings(identitySources(slots), slots, Remaps.dpadAsLeftStick()).bindings
+        for (code in listOf(0x00, 0x01)) for (direction in listOf(1, -1)) {
+            assertTrue(Binding(ControlRef.half(code, direction), ControlRef.half(code, direction)) in bindings)
+        }
+        // The other stick shares its axes with nobody.
+        assertTrue(bindings.none { it.target.code == 0x02 || it.target.code == 0x05 })
     }
 }

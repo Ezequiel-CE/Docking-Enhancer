@@ -23,4 +23,6 @@ data class DaemonHeartbeat(
     val inputDriver: String? = null,
     /** The pad the daemon holds through SDL, in the scan's terms; null on the kernel path. */
     val openPad: SdlPad? = null,
+    /** Alive but still opening its pad, which can yet fail. An older daemon never says so. */
+    val opening: Boolean = false,
 )

@@ -18,6 +18,7 @@ import com.odininputmirror.domain.repository.InputDeviceRepository
 import com.odininputmirror.domain.repository.MirrorProcessRepository
 import com.odininputmirror.domain.repository.MirrorSettingsRepository
 import com.odininputmirror.domain.repository.ProfileRepository
+import com.odininputmirror.ui.monotonicMs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -81,6 +82,7 @@ class MappingWizardController(
     private var read: Layout? = null
     private var key: MappingKey? = null
     private var poller: Job? = null
+    private var opening: Job? = null
     private var asRemaps = false
     private var slots: List<MappingSlot> = emptyList()
 
@@ -95,10 +97,10 @@ class MappingWizardController(
         /** The console already translates this pad: save what is pressed as remaps, not a profile. */
         asRemaps: Boolean = false,
     ) {
-        if (_state.value.open) return
+        if (_state.value.open || opening?.isActive == true) return
         this.key = key
         this.asRemaps = asRemaps
-        scope.launch {
+        opening = scope.launch {
             val (traits, layout) = withContext(Dispatchers.IO) {
                 val source = settings.getSettings().source
                 devices.targetTraits() to source?.let { runCatching { devices.readNodeLayout(it) }.getOrNull() }
@@ -174,7 +176,7 @@ class MappingWizardController(
                 }
             }
             withContext(Dispatchers.Main) {
-                _state.update { it.copy(saved = true) }
+                _state.update { if (it.open) it.copy(saved = true) else it }
                 onSaved()
             }
         }
@@ -227,12 +229,11 @@ class MappingWizardController(
             process.clearCaptures()
             var offset = 0L
             if (!process.beginCapture(CaptureKind.BUTTON)) {
-                withContext(Dispatchers.Main) { _state.update { it.copy(blocker = MIRROR_NOT_RUNNING) } }
-                return@launch
+                return@launch showMirrorLost()
             }
-            var stepStarted = System.currentTimeMillis()
+            var stepStarted = monotonicMs()
             while (isActive) {
-                val idle = System.currentTimeMillis() - stepStarted
+                val idle = monotonicMs() - stepStarted
                 if (idle >= stepTimeoutMs) {
                     withContext(Dispatchers.Main) {
                         // A single mapping ends saving nothing; the full one moves to the next control.
@@ -271,8 +272,8 @@ class MappingWizardController(
                             withContext(Dispatchers.Main) { _state.update { it.copy(settling = false) } }
                             process.clearCaptures()
                             offset = 0L
-                            process.beginCapture(CaptureKind.BUTTON)
-                            stepStarted = System.currentTimeMillis()
+                            if (!process.beginCapture(CaptureKind.BUTTON)) return@launch showMirrorLost()
+                            stepStarted = monotonicMs()
                         }
                         WizardVerdict.REFUSED -> {
                             // Pressing a control already set this session skips the step: the
@@ -292,8 +293,8 @@ class MappingWizardController(
                             }
                             process.clearCaptures()
                             offset = 0L
-                            process.beginCapture(CaptureKind.BUTTON)
-                            stepStarted = System.currentTimeMillis()
+                            if (!process.beginCapture(CaptureKind.BUTTON)) return@launch showMirrorLost()
+                            stepStarted = monotonicMs()
                         }
                         WizardVerdict.IGNORED -> Unit
                     }
@@ -303,7 +304,12 @@ class MappingWizardController(
         }
     }
 
+    private suspend fun showMirrorLost() =
+        withContext(Dispatchers.Main) { _state.update { it.copy(blocker = MIRROR_NOT_RUNNING) } }
+
     private fun stopListening() {
+        opening?.cancel()
+        opening = null
         poller?.cancel()
         poller = null
     }

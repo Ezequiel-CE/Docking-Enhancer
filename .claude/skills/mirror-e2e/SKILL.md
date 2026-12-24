@@ -69,6 +69,8 @@ path.
 | T21 SDL fallback | A pad SDL has no driver for (no hidraw, no USB interface) not starting, or starting late: `auto` and `sdl` must both fall back to the kernel path within the 3 s bound and forward as before. |
 | T22 scan | `--scan` failing, or listing an evdev node or a firmware pad: the app builds its controller list from it. |
 | T23 custom combos | The buttons the user chose for Back or mouse mode not taking effect live, or the old ones still firing. |
+| T24 failed start | A daemon that failed to start leaving its pid and heartbeat behind, which the app reads as a running mirror. |
+| T25 capture hand-over | A button held when the wizard opens staying pressed in the game, or one of two commands sent together being lost. |
 
 ## Real controllers, simulated: `pads.sh`
 

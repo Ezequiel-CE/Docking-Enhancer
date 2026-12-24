@@ -140,6 +140,20 @@ target_value() {
         { for (i = 1; i <= NF; i++) if ($i == code) { for (j = i; j <= NF; j++) if ($j == "value") { v = $(j + 1); sub(",", "", v); print v; exit } } }'
 }
 
+# However the run ends, Ctrl+C and a lost adb included.
+cleanup() {
+    trap '' INT TERM HUP
+    stop_mirror
+    [ -s $TMP/hidden.state ] && su -c "$MIRROR --heal --hidden-state-file $TMP/hidden.state" 2>/dev/null
+    su -c "rm -rf /dev/e2e-pads"
+    exec 4>&- 5>&-
+    sleep 0.3
+    cp $TMP/mirror.log $P/e2e-pads-mirror.log 2>/dev/null
+    su -c "rm -rf $TMP"
+}
+trap cleanup EXIT
+trap 'exit 1' INT TERM HUP
+
 # --- setup -------------------------------------------------------------------------------------
 
 echo "=== setup ==="
@@ -313,12 +327,8 @@ fi
 
 echo ""
 echo "=== teardown ==="
-stop_mirror
-su -c "rm -rf /dev/e2e-pads"
-exec 4>&-
-sleep 0.3
-cp $TMP/mirror.log $P/e2e-pads-mirror.log 2>/dev/null
-su -c "rm -rf $TMP"
+trap - EXIT
+cleanup
 echo "  limpio (log del daemon: $P/e2e-pads-mirror.log)"
 
 echo ""

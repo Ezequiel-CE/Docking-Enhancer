@@ -19,8 +19,8 @@ import java.util.Locale
  * from both, and what the daemon said when it ran. Each section is gathered on its own and a failure
  * in one is written into the report instead of losing the rest.
  *
- * Bluetooth addresses are masked before anything leaves the device: the report is meant to be pasted
- * into a public issue. See [maskAddresses].
+ * Bluetooth addresses and serial numbers are masked before anything leaves the device: the report is
+ * meant to be pasted into a public issue. See [maskAddresses].
  */
 internal class DiagnosticsReport(
     private val graph: InputMirrorGraph,
@@ -127,11 +127,33 @@ internal class DiagnosticsReport(
          * lines name the same controller — which is most of what the address is for in a diagnosis —
          * without publishing the address itself.
          */
-        internal fun maskAddresses(text: String): String = MAC.replace(text) { match ->
-            val digest = MessageDigest.getInstance("SHA-256").digest(match.value.lowercase().toByteArray())
-            val hash = digest.take(3).joinToString("") { "%02x".format(it) }
-            "${match.groupValues[1]}:${match.groupValues[2]}:${match.groupValues[3]}:#$hash"
+        internal fun maskAddresses(text: String): String {
+            // Serials go by where they appear, then everywhere else the same one does: the app log, the
+            // saved settings and the daemon's pad line carry it too, in either case.
+            val serials = SERIAL.findAll(text).map { it.groupValues[1] }
+                .filterNot { MAC.matches(it) }
+                .map { it.lowercase() }.toSet()
+                .sortedByDescending { it.length }
+            var masked = SERIAL.replace(text) { match ->
+                val serial = match.groupValues[1]
+                if (MAC.matches(serial)) match.value else match.value.removeSuffix(serial) + "#${hash(serial)}"
+            }
+            // A very short one ("1", "0001") would also match things that are no serial.
+            serials.filter { it.length >= MIN_SERIAL_ANYWHERE }.forEach { serial ->
+                masked = masked.replace(serial, "#${hash(serial)}", ignoreCase = true)
+            }
+            return MAC.replace(masked) { match ->
+                "${match.groupValues[1]}:${match.groupValues[2]}:${match.groupValues[3]}:#${hash(match.value)}"
+            }
         }
+
+        // The kernel's "Uniq=" line, and the ids the app makes of it ("uniq/x", "054c:09cc/sn/x").
+        private val SERIAL = Regex("(?i)(?:\\bUniq=|\\buniq/|/sn/)([^\\s,)\"']+)")
+        private const val MIN_SERIAL_ANYWHERE = 6
+
+        private fun hash(value: String): String =
+            MessageDigest.getInstance("SHA-256").digest(value.lowercase().toByteArray())
+                .take(3).joinToString("") { "%02x".format(it) }
 
         private val PROBE_KEYS = listOf(
             KeyEvent.KEYCODE_BUTTON_A to "A",

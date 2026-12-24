@@ -8,6 +8,7 @@ import com.odininputmirror.domain.profile.ForwardedTracker
 import com.odininputmirror.domain.profile.StickPositions
 import com.odininputmirror.domain.repository.InputDeviceRepository
 import com.odininputmirror.domain.repository.MirrorProcessRepository
+import com.odininputmirror.ui.monotonicMs
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -58,7 +59,10 @@ class ControllerTestController(
         poller = scope.launch(Dispatchers.IO) {
             val traits = devices.targetTraits()
             if (traits == null) {
-                _state.value = TestUiState(open = true, controllerName = controllerName, blocker = NOT_READABLE)
+                // Through the main thread, which is where a close during the read is noticed.
+                withContext(Dispatchers.Main) {
+                    _state.value = TestUiState(open = true, controllerName = controllerName, blocker = NOT_READABLE)
+                }
                 return@launch
             }
             val slots = mappingSlots(traits)
@@ -96,12 +100,12 @@ class ControllerTestController(
         val tracker = ForwardedTracker(slots)
         process.clearCaptures()
         var offset = 0L
-        var lastKeepAlive = 0L
+        var lastKeepAlive: Long? = null
         while (currentCoroutineContext().isActive) {
-            val now = System.currentTimeMillis()
+            val now = monotonicMs()
             // The daemon drops monitor mode 30 s after the last command; renewing well inside that
             // keeps it alive exactly as long as this screen is open.
-            if (now - lastKeepAlive >= KEEP_ALIVE_MS) {
+            if (lastKeepAlive == null || now - lastKeepAlive >= KEEP_ALIVE_MS) {
                 if (!process.beginMonitor()) {
                     withContext(Dispatchers.Main) { _state.update { it.copy(blocker = MIRROR_NOT_RUNNING) } }
                     return

@@ -137,6 +137,7 @@ static void run_detached(const char *command) {
 static void (*run_command)(const char *command) = run_detached;
 
 static void force_stop_foreground_app(void) {
+    // The home app is never stopped, whatever it is called: many people use a frontend as theirs.
     // Each dumpsys is read once and reused: the activity dump alone can take a few hundred ms, and
     // the old script ran it twice (and the window dump twice more on the fallback path).
     run_command(
@@ -146,7 +147,9 @@ static void force_stop_foreground_app(void) {
         "if [ -z \"$pkg\" ] || [ -z \"$task\" ]; then win=$(dumpsys window 2>/dev/null); fi; "
         "[ -z \"$pkg\" ] && pkg=$(printf '%s\\n' \"$win\" | sed -n 's/.*mFocusedApp=ActivityRecord{[^ ]* [^ ]* \\([^/ ]*\\)\\/.*/\\1/p' | head -n 1); "
         "[ -z \"$task\" ] && task=$(printf '%s\\n' \"$win\" | sed -n 's/.*mFocusedApp=ActivityRecord{.* t\\([0-9][0-9]*\\)}.*/\\1/p' | head -n 1); "
-        "case \"$pkg\" in ''|com.odininputmirror|com.android.systemui|com.android.launcher*|*launcher*) ;; *) [ -n \"$task\" ] && cmd activity stack remove \"$task\" 2>/dev/null; am force-stop \"$pkg\" ;; esac"
+        "home=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tail -n 1); "
+        "home=${home%%/*}; "
+        "case \"$pkg\" in ''|\"$home\"|com.odininputmirror|com.android.systemui|com.android.launcher*|*launcher*) ;; *) [ -n \"$task\" ] && cmd activity stack remove \"$task\" 2>/dev/null; am force-stop \"$pkg\" ;; esac"
     );
 }
 
@@ -220,8 +223,9 @@ static int open_heartbeat_file(const char *heartbeat_file_path, int create) {
  * sent one yet (just plugged in, the mirror starting straight away) reads 0 on every axis. On a
  * 0..255 stick that is the far end, not the centre: a binding measuring "how far is this pushed" from
  * there sees the untouched stick at half deflection one way and none of the other, and the mapping
- * wizard sees a stick pushed before anyone touches it. A real stick never rests at its limit, so a
- * stick axis found there is reset to mid-travel. Triggers are left alone: resting at the minimum is
+ * wizard sees a stick pushed before anyone touches it. The same goes for a stick held as the mirror
+ * starts. A real stick rests near its centre, worn or not, so one found further out than a quarter of
+ * the way is reset to mid-travel. Triggers are left alone: resting at the minimum is
  * exactly what they do. Which codes are sticks depends on the layout: Z/RZ are the right stick only
  * on a pad without RX/RY, and its triggers otherwise.
  */
@@ -234,8 +238,13 @@ static void settle_stick_rests(struct axis_range *axes) {
             continue;
         }
         struct axis_range *a = &axes[code];
-        if (a->present && (a->rest == a->minimum || a->rest == a->maximum)) {
-            a->rest = (int)(((long long)a->minimum + (long long)a->maximum) / 2);
+        if (!a->present) {
+            continue;
+        }
+        const long long middle = ((long long)a->minimum + (long long)a->maximum) / 2;
+        const long long off = llabs((long long)a->rest - middle);
+        if (off * 4 > (long long)a->maximum - middle) {
+            a->rest = (int)middle;
         }
     }
 }
@@ -317,6 +326,12 @@ static const char *rumble_state_name(enum rumble_state state) {
 // The most evdev nodes one pad has besides the one polled (a DualShock: touchpad, motion sensors).
 #define MAX_SIBLINGS 3
 
+#define MAX_KEY_HOLDS 64
+struct key_hold {
+    unsigned short target;
+    int origin;  // the binding's row, or MAX_BINDINGS + the source's code for a button none claims
+};
+
 struct mirror_state {
     int source_fd;
     int target_fd;
@@ -349,6 +364,7 @@ struct mirror_state {
     // The pointer, when the user has summoned it. Owned by mouse.c: what is left here is only the
     // combo that toggles it and the one thing it cannot do for itself.
     struct mouse_state mouse;
+    int running;     // the pad is open and grabbed: what the heartbeat's `state` line says
     int shade_open;  // our view of whether R1 last opened the notification shade
 
     // The mapping wizard's capture step, when one is open. While it is, nothing is forwarded.
@@ -367,6 +383,16 @@ struct mirror_state {
     // a mapping, what was forwarded is not necessarily the code that came in.
     unsigned char key_down[KEY_CNT];
     int abs_last[ABS_CNT];
+
+    // Who presses each of those buttons. Two controls may share one (a remap, or a remap onto a
+    // button that also acts as itself), and the target lets go only with the last of them.
+    struct key_hold holds[MAX_KEY_HOLDS];
+    int hold_count;
+
+    // The source's own buttons as of its last event, to tell what changed when the kernel says it
+    // dropped events (see resync_source). `source_dropped`: skipping up to the next report.
+    unsigned char source_down[KEY_CNT];
+    int source_dropped;
 
     // Each SOURCE axis's resting value, sampled before the grab. The capture step measures
     // deflection from here; it is the source's own rest, never the target's.
@@ -493,9 +519,10 @@ static void write_heartbeat(struct mirror_state *s) {
     // Line 1 stays exactly the timestamp: the app judges liveness by this file's mtime and
     // non-emptiness, and nothing appended below may disturb that. Line 2 carries the generation of
     // the config actually in force, which is how a reload is acknowledged.
-    char stamp[1024];
-    int length = snprintf(stamp, sizeof(stamp), "%lld\ngeneration %lld\nrumble %s\ninput %s\n%s", now_ms(),
-                          s->config_generation, rumble_state_name(s->rumble_state),
+    // `state` tells a daemon still opening its pad (which may yet fail) from a mirror that works.
+    char stamp[1152];
+    int length = snprintf(stamp, sizeof(stamp), "%lld\nstate %s\ngeneration %lld\nrumble %s\ninput %s\n%s", now_ms(),
+                          s->running ? "running" : "opening", s->config_generation, rumble_state_name(s->rumble_state),
                           s->input_driver[0] != '\0' ? s->input_driver : "kernel",
                           s->sdl_active ? s->open_pad : "");
     if (length <= 0 || (size_t)length >= sizeof(stamp)) {
@@ -514,6 +541,56 @@ static void write_heartbeat(struct mirror_state *s) {
     if (ftruncate(s->heartbeat_fd, (off_t)length) != 0) {
         // Harmless: a stale tail byte doesn't affect the reader, which only checks mtime and size.
     }
+}
+
+// Take our liveness files away, so a daemon that is gone never reads as alive. Only files that are
+// still ours: the app starts a replacement after waiting a bounded time for us to go; if we outlived
+// that wait, these paths may already belong to the new daemon, and deleting its heartbeat would have
+// its own watchdog shut it down five seconds later.
+static void remove_run_files(struct mirror_state *s, const char *pid_file_path) {
+    if (pid_file_path != NULL && pid_file_is_ours(pid_file_path)) {
+        unlink(pid_file_path);
+    }
+    if (s->heartbeat_fd >= 0) {
+        if (same_file(s->heartbeat_fd, s->heartbeat_file_path)) {
+            unlink(s->heartbeat_file_path);
+        }
+        close(s->heartbeat_fd);
+        s->heartbeat_fd = -1;
+    }
+}
+
+// Note that `origin` pressed (down) or let go of `target`. Returns whether the target should hear it:
+// not a release while another control still holds the same button.
+static int note_key_hold(struct mirror_state *s, unsigned short target, int origin, int down) {
+    int at = -1;
+    int others = 0;
+    for (int i = 0; i < s->hold_count; i++) {
+        if (s->holds[i].target != target) {
+            continue;
+        }
+        if (s->holds[i].origin == origin) {
+            at = i;
+        } else {
+            others++;
+        }
+    }
+    if (down) {
+        if (at < 0 && s->hold_count < MAX_KEY_HOLDS) {
+            s->holds[s->hold_count++] = (struct key_hold){target, origin};
+        }
+        return 1;
+    }
+    if (at >= 0) {
+        s->holds[at] = s->holds[--s->hold_count];
+    }
+    return others == 0;
+}
+
+// Every button and axis row of the target forgotten: it was just told to let go of all of them.
+static void forget_holds(struct mirror_state *s) {
+    s->hold_count = 0;
+    mapping_forget_drives(&s->mapping);
 }
 
 /*
@@ -542,6 +619,7 @@ static void release_target_holds(struct mirror_state *s) {
         }
     }
     emit_event(s->target_fd, EV_SYN, SYN_REPORT, 0);
+    forget_holds(s);
 }
 
 // Every target axis written back to its rest, and every key the node reports down released. The
@@ -611,18 +689,21 @@ static int compute_loop_timeout(const struct mirror_state *s) {
     return timeout_ms;
 }
 
-// Release whatever the mapping in force is currently driving on the target: buttons its analog rows
-// hold down, and axes its one-way rows push off rest. Called before that mapping is replaced.
+// Release what is held on the target through the mapping in force: every button, since a button's
+// release will go wherever the new table sends it, and the axes its one-way rows push off rest.
+// Called before that mapping is replaced.
 static void release_mapping_holds(struct mirror_state *s) {
     int wrote = 0;
+    for (int code = 0; code < KEY_CNT; code++) {
+        if (s->key_down[code]) {
+            emit_event(s->target_fd, EV_KEY, (unsigned short)code, 0);
+            s->key_down[code] = 0;
+            wrote = 1;
+        }
+    }
     for (int i = 0; i < s->mapping.count; i++) {
         const struct binding *b = &s->mapping.entries[i];
         if (b->target_kind == BIND_KEY) {
-            if (s->mapping.pressed[i] && b->target_code < KEY_CNT) {
-                emit_event(s->target_fd, EV_KEY, b->target_code, 0);
-                s->key_down[b->target_code] = 0;
-                wrote = 1;
-            }
             continue;
         }
         if (b->target_code >= ABS_CNT || s->mapping.drive[i] <= 0.0f) {
@@ -638,6 +719,7 @@ static void release_mapping_holds(struct mirror_state *s) {
     if (wrote) {
         emit_event(s->target_fd, EV_SYN, SYN_REPORT, 0);
     }
+    forget_holds(s);
 }
 
 // Take the sink down and give the user's setting back.
@@ -808,64 +890,94 @@ enum control_command {
     CONTROL_RUMBLE_TEST,
 };
 
+static enum control_command parse_control(const char *line) {
+    static const struct {
+        const char *word;
+        enum control_command command;
+    } words[] = {
+        {"reload", CONTROL_RELOAD},
+        {"capture button", CONTROL_CAPTURE_BUTTON},
+        {"capture stick", CONTROL_CAPTURE_STICK},
+        {"capture chord", CONTROL_CAPTURE_CHORD},
+        {"capture off", CONTROL_CAPTURE_OFF},
+        {"monitor on", CONTROL_MONITOR_ON},
+        {"monitor off", CONTROL_MONITOR_OFF},
+        {"rumble test", CONTROL_RUMBLE_TEST},
+    };
+    for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
+        if (strcmp(line, words[i].word) == 0) {
+            return words[i].command;
+        }
+    }
+    return CONTROL_NONE;
+}
+
 // The nodes "hide <node>" lines asked for: a firmware twin that appeared after the start.
 struct late_hides {
     char paths[MAX_HIDE_NODES][64];
     int count;
 };
 
-static void collect_hides(const char *buffer, struct late_hides *late) {
-    static const char word[] = "hide /dev/input/event";
-    for (const char *at = strstr(buffer, word); at != NULL; at = strstr(at + 1, word)) {
-        const char *path = at + 5;
-        size_t length = strcspn(path, "\n");
-        if (late->count < MAX_HIDE_NODES && length < sizeof(late->paths[0])) {
-            memcpy(late->paths[late->count], path, length);
-            late->paths[late->count++][length] = '\0';
+// What the app asked for since the last look, oldest first. One command is the usual case; several
+// wait only when the loop was held up, and then they are pairs like "capture off" and "reload", or
+// "monitor on" and "monitor off", where losing one or swapping them leaves the pad in the wrong mode.
+#define MAX_CONTROL_QUEUE 32
+struct control_queue {
+    enum control_command items[MAX_CONTROL_QUEUE];
+    int count;
+    struct late_hides late;
+};
+
+static void queue_control_line(struct control_queue *queue, char *line) {
+    line[strcspn(line, "\r")] = '\0';
+    static const char hide[] = "hide /dev/input/event";
+    if (strncmp(line, hide, sizeof(hide) - 1) == 0) {
+        const char *path = line + 5;
+        struct late_hides *late = &queue->late;
+        if (late->count < MAX_HIDE_NODES && strlen(path) < sizeof(late->paths[0])) {
+            strcpy(late->paths[late->count++], path);
         }
+        return;
     }
+    enum control_command command = parse_control(line);
+    if (command == CONTROL_NONE) {
+        return;
+    }
+    if (queue->count == MAX_CONTROL_QUEUE) {
+        // The oldest goes: the newest ones are what the app wants now.
+        memmove(&queue->items[0], &queue->items[1], (MAX_CONTROL_QUEUE - 1) * sizeof(queue->items[0]));
+        queue->count--;
+    }
+    queue->items[queue->count++] = command;
 }
 
-// `late` (NULL to ignore them) gets the nodes to hide, which come beside the command: neither replaces
-// the other when both arrive between polls.
-static enum control_command drain_control(int fd, struct late_hides *late) {
+static void drain_control(int fd, struct control_queue *queue) {
     char buffer[1024];
-    enum control_command command = CONTROL_NONE;
-    if (late != NULL) {
-        late->count = 0;
-    }
+    size_t held = 0;  // the start of a line whose end is still to be read
+    memset(queue, 0, sizeof(*queue));
 
     for (;;) {
-        ssize_t got = read(fd, buffer, sizeof(buffer) - 1);
+        ssize_t got = read(fd, buffer + held, sizeof(buffer) - 1 - held);
         if (got <= 0) {
             break;
         }
-        buffer[got] = '\0';
-        if (late != NULL) {
-            collect_hides(buffer, late);
+        buffer[held + (size_t)got] = '\0';
+        char *line = buffer;
+        for (char *end = strchr(line, '\n'); end != NULL; end = strchr(line, '\n')) {
+            *end = '\0';
+            queue_control_line(queue, line);
+            line = end + 1;
         }
-        // A command is a short word written in one call, and a write below PIPE_BUF is atomic, so a
-        // command never arrives split across two reads. Where several arrived between polls the last
-        // one read wins, which is the state the app most recently asked for.
-        if (strstr(buffer, "capture button") != NULL) {
-            command = CONTROL_CAPTURE_BUTTON;
-        } else if (strstr(buffer, "capture stick") != NULL) {
-            command = CONTROL_CAPTURE_STICK;
-        } else if (strstr(buffer, "capture chord") != NULL) {
-            command = CONTROL_CAPTURE_CHORD;
-        } else if (strstr(buffer, "capture off") != NULL) {
-            command = CONTROL_CAPTURE_OFF;
-        } else if (strstr(buffer, "monitor on") != NULL) {
-            command = CONTROL_MONITOR_ON;
-        } else if (strstr(buffer, "monitor off") != NULL) {
-            command = CONTROL_MONITOR_OFF;
-        } else if (strstr(buffer, "reload") != NULL) {
-            command = CONTROL_RELOAD;
-        } else if (strstr(buffer, "rumble test") != NULL) {
-            command = CONTROL_RUMBLE_TEST;
+        held = strlen(line);
+        if (held == sizeof(buffer) - 1) {
+            held = 0;  // no command is this long: noise
         }
+        memmove(buffer, line, held);
     }
-    return command;
+    if (held > 0) {
+        buffer[held] = '\0';
+        queue_control_line(queue, buffer);
+    }
 }
 
 // Flip mouse mode if its combo has been held past the threshold. Checked every loop because the hold
@@ -923,9 +1035,10 @@ static int forward_event(struct mirror_state *s, const struct input_event *ev) {
     // One event in, several possibly out: a mapping may change an event's very type, and more than
     // one binding may name the same source.
     struct input_event mapped[MAX_MAPPED_EVENTS];
+    int rows[MAX_MAPPED_EVENTS];
     int bound = 0;
     int count = mapping_apply(&s->mapping, s->source_axes, s->target_axes, ev,
-                              mapped, MAX_MAPPED_EVENTS, &bound);
+                              mapped, MAX_MAPPED_EVENTS, &bound, rows);
 
     // The face-button swap corrects a pad whose layout we had to GUESS at. A binding is the user
     // telling us, so it wins: swapping on top of one would invert exactly what they just set, which
@@ -937,6 +1050,10 @@ static int forward_event(struct mirror_state *s, const struct input_event *ev) {
         struct input_event *out = &mapped[i];
         if (swap && out->type == EV_KEY) {
             out->code = swap_nintendo_face_button(out->code);
+        }
+        if (out->type == EV_KEY && out->value != 2 &&
+            !note_key_hold(s, out->code, rows[i] >= 0 ? rows[i] : MAX_BINDINGS + ev->code, out->value != 0)) {
+            continue;
         }
         // Post-swap: this is what the TARGET believes.
         if (out->type == EV_KEY && out->code < KEY_CNT) {
@@ -952,47 +1069,131 @@ static int forward_event(struct mirror_state *s, const struct input_event *ev) {
     return 0;
 }
 
-// Everything one batch of source events does: the capture step, the combos, Back, the
-// pointer, and forwarding. Shared by the evdev and usbfs sources. Returns -1 when the target can no
-// longer be written, which ends the run.
+// Everything one source event does: the capture step, the combos, Back, the pointer, and forwarding.
+// Shared by the evdev and usbfs sources. Returns -1 when the target can no longer be written, which
+// ends the run.
+static int process_event(struct mirror_state *s, struct input_event *event) {
+    if (event->type == EV_KEY && event->code < KEY_CNT) {
+        s->source_down[event->code] = event->value != 0;
+    }
+
+    // The pointer keeps its own view of the sticks current in every mode. Tracked only while
+    // it was up, a stick still deflected when it went down (R3 is half of the toggle combo,
+    // and pressing it moves the stick) was remembered that way, and the next time the pointer
+    // came up it scrolled or drifted on its own until that stick was touched.
+    mouse_observe(&s->mouse, event);
+
+    // Capture first and alone: while the wizard has a step open the controller drives the
+    // wizard and nothing else — not the combos, not the mouse, and above all not the target.
+    if (capture_feed(&s->capture, event, s->source_axes, s->abs_neutral, now_ms())) {
+        return 0;
+    }
+
+    // Follow the hold combos' buttons regardless of which feature is enabled.
+    if (event->type == EV_KEY) {
+        feed_hold_combos(s, event);
+    }
+
+    if (handle_back(s, event)) {
+        return 0;
+    }
+
+    if (s->mouse.mode) {
+        // The pointer reports back what it cannot do itself. R1 asks for the notification
+        // shade because a mouse has no way to drag it down; the commands are idempotent
+        // enough that a stale view of it just costs the user one extra press.
+        if (mouse_handle_event(&s->mouse, event) == MOUSE_ACTION_TOGGLE_SHADE) {
+            run_command(s->shade_open ? "cmd statusbar collapse"
+                                      : "cmd statusbar expand-notifications");
+            s->shade_open = !s->shade_open;
+        }
+        return 0;
+    }
+
+    if (forward_event(s, event) != 0) {
+        return -1;
+    }
+    return 0;
+}
+
+// The source's buttons and axes as they are now. A pointer only so the host tests can stand in.
+static int query_source_state(int fd, const struct axis_range *axes, unsigned char *down, int *values) {
+    unsigned char bits[KEY_CNT / 8 + 1];
+    memset(bits, 0, sizeof(bits));
+    if (ioctl(fd, EVIOCGKEY(sizeof(bits)), bits) < 0) {
+        return -1;
+    }
+    for (int code = 0; code < KEY_CNT; code++) {
+        down[code] = (bits[code / 8] >> (code % 8)) & 1;
+    }
+    for (int code = 0; code < ABS_CNT; code++) {
+        struct input_absinfo info;
+        if (axes[code].present) {
+            if (ioctl(fd, EVIOCGABS(code), &info) < 0) {
+                return -1;
+            }
+            values[code] = info.value;
+        }
+    }
+    return 0;
+}
+static int (*read_source_state)(int fd, const struct axis_range *axes, unsigned char *down,
+                                int *values) = query_source_state;
+
+// The kernel dropped events of a source we were too slow to read (SYN_DROPPED). Ask it where every
+// control is now and act on what changed, or a release lost in the gap leaves its button held.
+static int resync_source(struct mirror_state *s) {
+    unsigned char down[KEY_CNT];
+    int values[ABS_CNT];
+    fprintf(stderr, "source: events dropped; reading the pad's state again\n");
+    if (read_source_state(s->source_fd, s->source_axes, down, values) != 0) {
+        release_target_holds(s);
+        memset(s->source_down, 0, sizeof(s->source_down));
+        return 0;
+    }
+    struct input_event event;
+    memset(&event, 0, sizeof(event));
+    event.type = EV_KEY;
+    for (int code = 0; code < KEY_CNT; code++) {
+        if (down[code] != s->source_down[code]) {
+            event.code = (unsigned short)code;
+            event.value = down[code];
+            if (process_event(s, &event) != 0) {
+                return -1;
+            }
+        }
+    }
+    event.type = EV_ABS;
+    for (int code = 0; code < ABS_CNT; code++) {
+        if (s->source_axes[code].present) {
+            event.code = (unsigned short)code;
+            event.value = values[code];
+            if (process_event(s, &event) != 0) {
+                return -1;
+            }
+        }
+    }
+    return 0;
+}
+
 static int process_events(struct mirror_state *s, struct input_event *events, size_t event_count) {
     for (size_t i = 0; i < event_count; i++) {
         struct input_event *event = &events[i];
-
-        // The pointer keeps its own view of the sticks current in every mode. Tracked only while
-        // it was up, a stick still deflected when it went down (R3 is half of the toggle combo,
-        // and pressing it moves the stick) was remembered that way, and the next time the pointer
-        // came up it scrolled or drifted on its own until that stick was touched.
-        mouse_observe(&s->mouse, event);
-
-        // Capture first and alone: while the wizard has a step open the controller drives the
-        // wizard and nothing else — not the combos, not the mouse, and above all not the target.
-        if (capture_feed(&s->capture, event, s->source_axes, s->abs_neutral, now_ms())) {
+        if (event->type == EV_SYN && event->code == SYN_DROPPED) {
+            s->source_dropped = 1;
             continue;
         }
-
-        // Follow the hold combos' buttons regardless of which feature is enabled.
-        if (event->type == EV_KEY) {
-            feed_hold_combos(s, event);
-        }
-
-        if (handle_back(s, event)) {
-            continue;
-        }
-
-        if (s->mouse.mode) {
-            // The pointer reports back what it cannot do itself. R1 asks for the notification
-            // shade because a mouse has no way to drag it down; the commands are idempotent
-            // enough that a stale view of it just costs the user one extra press.
-            if (mouse_handle_event(&s->mouse, event) == MOUSE_ACTION_TOGGLE_SHADE) {
-                run_command(s->shade_open ? "cmd statusbar collapse"
-                                          : "cmd statusbar expand-notifications");
-                s->shade_open = !s->shade_open;
+        if (s->source_dropped) {
+            // Stale up to the next report, which then closes the frame the resync wrote.
+            if (event->type != EV_SYN || event->code != SYN_REPORT) {
+                continue;
             }
-            continue;
+            s->source_dropped = 0;
+            if (resync_source(s) != 0) {
+                return -1;
+            }
         }
-
-        if (forward_event(s, event) != 0) {
+        if (process_event(s, event) != 0) {
             return -1;
         }
     }
@@ -1147,13 +1348,13 @@ static dev_t own_rdev_for(const dev_t *owned, int count, dev_t node, dev_t fallb
 }
 
 static void hide_checked(const char *path, struct hidden_node *slot, unsigned short vendor, const dev_t *owned,
-                         int owned_count, dev_t source_rdev, dev_t target_rdev) {
+                         int owned_count, dev_t source_rdev, dev_t target_rdev, const struct hidden_record *record) {
     struct stat st;
     dev_t own = source_rdev;
     if (stat(path, &st) == 0) {
         own = own_rdev_for(owned, owned_count, st.st_rdev, source_rdev);
     }
-    hide_node(path, slot, vendor, own, target_rdev);
+    hide_node(path, slot, vendor, own, target_rdev, record);
 }
 
 // "sdl:<path>#<n>", as the scan lists a pad: SDL's device path and the pad's order there (0-15).
@@ -1391,6 +1592,56 @@ static int run_scan(int argc, char **argv) {
     return scanned == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
+static void begin_capture(struct mirror_state *s, enum capture_want want) {
+    // The step swallows every release, so whatever is held now would stay held in the game behind it.
+    release_target_holds(s);
+    capture_begin(&s->capture, want, now_ms());
+    reset_combos(s);
+}
+
+static void run_control(struct mirror_state *s, enum control_command command, const char *config_path) {
+    switch (command) {
+        case CONTROL_CAPTURE_BUTTON:
+            begin_capture(s, CAPTURE_BUTTON);
+            break;
+        case CONTROL_CAPTURE_STICK:
+            begin_capture(s, CAPTURE_STICK);
+            break;
+        case CONTROL_CAPTURE_CHORD:
+            begin_capture(s, CAPTURE_CHORD);
+            break;
+        case CONTROL_CAPTURE_OFF:
+            capture_end(&s->capture);
+            reset_combos(s);
+            break;
+        case CONTROL_MONITOR_ON:
+            monitor_begin(&s->capture, now_ms());
+            monitor_ranges(&s->capture, s->target_axes, s->abs_last);
+            break;
+        case CONTROL_MONITOR_OFF:
+            monitor_end(&s->capture);
+            break;
+        case CONTROL_RUMBLE_TEST:
+            pad_out_rumble(&s->pad, 0xffff, 0xffff, 500);
+            break;
+        case CONTROL_RELOAD: {
+            struct config running;
+            running_config(s, &running);
+            struct config next = running;
+            if (parse_config(config_path, &running, &next) == 0) {
+                apply_config(s, &next);
+            } else {
+                // Keep running exactly as we were. The app notices because the generation it is
+                // waiting for never shows up in the heartbeat, and can put its toggle back.
+                fprintf(stderr, "reload: keeping the running config\n");
+            }
+            break;
+        }
+        case CONTROL_NONE:
+            break;
+    }
+}
+
 // Put back what a crashed session left behind: hidden nodes first (a pad missing from every game is
 // the worse loss), then a USB pad it took from its kernel driver, then the vibration setting. Any of
 // the files may be absent.
@@ -1572,11 +1823,13 @@ int main(int argc, char **argv) {
         restore_from_state_file(hidden_state_path);
     }
     if (open_source(&s, source_path, "/sys", input_driver) != 0) {
+        remove_run_files(&s, pid_file_path);
         return EXIT_FAILURE;
     }
     if (!keep_running) {
         // Stopped while the pad was opening: leave now, before anything is grabbed or hidden.
         close_source(&s);
+        remove_run_files(&s, pid_file_path);
         return EXIT_SUCCESS;
     }
     // The node to grab and hide as our own source: the evdev source, or the node SDL's pad keeps.
@@ -1586,6 +1839,7 @@ int main(int argc, char **argv) {
     if (s.target_fd < 0) {
         fprintf(stderr, "Failed to open target %s: %s\n", target_path, strerror(errno));
         close_source(&s);
+        remove_run_files(&s, pid_file_path);
         return EXIT_FAILURE;
     }
 
@@ -1648,6 +1902,7 @@ int main(int argc, char **argv) {
         }
         close(s.target_fd);
         close_source(&s);
+        remove_run_files(&s, pid_file_path);
         return EXIT_FAILURE;
     }
     for (int i = 0; i < s.sibling_count; i++) {
@@ -1656,6 +1911,7 @@ int main(int argc, char **argv) {
         }
     }
 
+    s.running = 1;
     write_heartbeat(&s);
 
     // Heal anything a previous crashed session left hidden before we hide this session's set —
@@ -1686,8 +1942,9 @@ int main(int argc, char **argv) {
             owned[owned_count++] = st.st_rdev;
         }
     }
+    struct hidden_record record = {hidden_state_path, hidden, hide_count};
     for (int i = 0; i < hide_count; i++) {
-        hide_checked(hide_paths[i], &hidden[i], hide_vendor, owned, owned_count, source_rdev, target_rdev);
+        hide_checked(hide_paths[i], &hidden[i], hide_vendor, owned, owned_count, source_rdev, target_rdev, &record);
     }
     write_hidden_state(hidden_state_path, hidden, hide_count);
 
@@ -1767,57 +2024,28 @@ int main(int argc, char **argv) {
 
         // Settings first: applying them before this batch of events means the events are handled
         // under the config the user has already asked for, never under the one they just replaced.
-        enum control_command command = CONTROL_NONE;
         if (control_index >= 0 && (fds[control_index].revents & POLLIN)) {
-            struct late_hides late;
-            command = drain_control(s.control_fd, &late);
-            for (int i = 0; i < late.count; i++) {
+            struct control_queue queue;
+            drain_control(s.control_fd, &queue);
+            const struct late_hides *late = &queue.late;
+            for (int i = 0; i < late->count; i++) {
                 // Already hidden and not back: hiding it again would only lose its record.
-                int slot = access(late.paths[i], F_OK) == 0 ? hide_slot_for(hidden, &hide_count, late.paths[i]) : -1;
+                int slot = access(late->paths[i], F_OK) == 0 ? hide_slot_for(hidden, &hide_count, late->paths[i]) : -1;
                 if (slot < 0) {
-                    fprintf(stderr, "hide: nothing to do for %s\n", late.paths[i]);
+                    fprintf(stderr, "hide: nothing to do for %s\n", late->paths[i]);
                     continue;
                 }
-                hide_checked(late.paths[i], &hidden[slot], hide_vendor, owned, owned_count, source_rdev, target_rdev);
-                fprintf(stderr, "hide: %s %s\n", late.paths[i], hidden[slot].active ? "hidden live" : "not hidden");
+                record.count = hide_count;
+                hide_checked(late->paths[i], &hidden[slot], hide_vendor, owned, owned_count, source_rdev, target_rdev, &record);
+                fprintf(stderr, "hide: %s %s\n", late->paths[i], hidden[slot].active ? "hidden live" : "not hidden");
             }
-            if (late.count > 0) {
+            if (late->count > 0) {
                 write_hidden_state(hidden_state_path, hidden, hide_count);
             }
-        }
-        if (command == CONTROL_CAPTURE_BUTTON) {
-            capture_begin(&s.capture, CAPTURE_BUTTON, now_ms());
-            reset_combos(&s);
-        } else if (command == CONTROL_CAPTURE_STICK) {
-            capture_begin(&s.capture, CAPTURE_STICK, now_ms());
-            reset_combos(&s);
-        } else if (command == CONTROL_CAPTURE_CHORD) {
-            capture_begin(&s.capture, CAPTURE_CHORD, now_ms());
-            reset_combos(&s);
-        } else if (command == CONTROL_CAPTURE_OFF) {
-            capture_end(&s.capture);
-            reset_combos(&s);
-        } else if (command == CONTROL_MONITOR_ON) {
-            monitor_begin(&s.capture, now_ms());
-            monitor_ranges(&s.capture, s.target_axes, s.abs_last);
-        } else if (command == CONTROL_MONITOR_OFF) {
-            monitor_end(&s.capture);
-        } else if (command == CONTROL_RUMBLE_TEST) {
-            pad_out_rumble(&s.pad, 0xffff, 0xffff, 500);
-        }
-        if (command == CONTROL_RELOAD) {
-            struct config running;
-            running_config(&s, &running);
-            struct config next = running;
-            if (parse_config(config_path, &running, &next) == 0) {
-                apply_config(&s, &next);
-            } else {
-                // Keep running exactly as we were. The app notices because the generation it is
-                // waiting for never shows up in the heartbeat, and can put its toggle back.
-                fprintf(stderr, "reload: keeping the running config\n");
+            for (int i = 0; i < queue.count; i++) {
+                run_control(&s, queue.items[i], config_path);
             }
         }
-
         // The controller went away: unplugged, powered off, or dropped its Bluetooth link.
         //
         // This has to end the run rather than be waited out. A dead source never reports POLLIN
@@ -1903,18 +2131,6 @@ int main(int argc, char **argv) {
     if (s.source_fd >= 0) {
         close(s.source_fd);
     }
-    // Remove only files that are still ours. The app starts a replacement after waiting a bounded
-    // time for us to go; if we outlived that wait, these paths may already belong to the new daemon,
-    // and deleting its heartbeat would have its own watchdog shut it down five seconds later.
-    if (pid_file_path != NULL && pid_file_is_ours(pid_file_path)) {
-        unlink(pid_file_path);
-    }
-    if (heartbeat_file_path != NULL && s.heartbeat_fd >= 0 &&
-        same_file(s.heartbeat_fd, heartbeat_file_path)) {
-        unlink(heartbeat_file_path);
-    }
-    if (s.heartbeat_fd >= 0) {
-        close(s.heartbeat_fd);
-    }
+    remove_run_files(&s, pid_file_path);
     return EXIT_SUCCESS;
 }
