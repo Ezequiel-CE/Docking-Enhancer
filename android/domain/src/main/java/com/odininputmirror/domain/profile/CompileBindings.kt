@@ -12,7 +12,9 @@ import com.odininputmirror.domain.model.MappingSlot
  *
  * Recomputed on every push and never stored: a derived table saved to disk is exactly what went stale
  * in the old seeding. A binding whose source already is its target is left out, so an identity
- * profile with no remaps compiles to nothing and the daemon forwards everything untouched.
+ * profile with no remaps compiles to nothing and the daemon forwards everything untouched. Except on
+ * an axis something else drives too: forwarded raw, the resting stick's noise would go on writing over
+ * a D-pad held as that stick. In the table, the daemon combines the two.
  */
 fun compileBindings(
     sources: Map<GamepadRole, ControlRef>,
@@ -24,9 +26,13 @@ fun compileBindings(
         val wanted = remaps.map[role] ?: RoleTarget(role)
         // A remap onto a role this target lacks lands nowhere; the role keeps its own place instead.
         val targets = landing(source, wanted, slots).ifEmpty { landing(source, RoleTarget(role), slots) }
-        targets.filter { it.source != it.target }.forEach { bindings += it }
+        bindings += targets
     }
-    return ControllerMapping(bindings)
+    val moved = bindings.filter { it.source != it.target }
+    val sharedAxes = moved.filter { it.target.kind != ControlKind.BUTTON }.map { it.target.code }.toSet()
+    return ControllerMapping(
+        bindings.filter { it.source != it.target || (it.target.kind != ControlKind.BUTTON && it.target.code in sharedAxes) },
+    )
 }
 
 /**
