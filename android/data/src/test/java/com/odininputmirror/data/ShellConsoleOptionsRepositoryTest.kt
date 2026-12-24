@@ -145,4 +145,39 @@ class ShellConsoleOptionsRepositoryTest {
         assertThrows(IllegalStateException::class.java) { repository.followDock(false) }
         assertTrue(store.restoreOff)
     }
+
+    // PServer was busy just as the console docked: the next ticks try again, a few times.
+    @Test
+    fun aSeparationThatDidNotLandIsTriedAgain() {
+        store.wanted = true
+        val repository = repository()
+        repository.options(docked = false)
+        console.deliver = false
+        assertThrows(IllegalStateException::class.java) { repository.followDock(true) }
+        console.deliver = true
+        repository.followDock(true)
+        repository.followDock(true)
+        assertEquals(listOf(SEPARATION_ON), console.commands)
+    }
+
+    @Test
+    fun aSeparationThatNeverLandsIsGivenUp() {
+        store.wanted = true
+        val repository = repository()
+        repository.options(docked = false)
+        console.deliver = false
+        val failures = (1..20).count { runCatching { repository.followDock(true) }.isFailure }
+        assertEquals(5, failures)
+    }
+
+    @Test
+    fun aDockWhoseSupportCouldNotBeReadIsNotForgotten() {
+        store.wanted = true
+        console.probe = ""
+        val repository = repository()
+        repository.followDock(true)
+        console.probe = "charging\ndone\n"
+        repository.followDock(true)
+        assertEquals(listOf(SEPARATION_ON), console.commands)
+    }
 }

@@ -37,6 +37,9 @@ internal class ShellConsoleOptionsRepository(
     private var support: Support? = null
     private var dockedBefore = false
 
+    // Ticks left to switch the separation on for this dock; 0 once done, given up or not wanted.
+    private var triesLeft = 0
+
     private fun support(): Support {
         support?.let { return it }
         val lines = shell.read(PROBE).lines().map { it.trim() }
@@ -87,6 +90,7 @@ internal class ShellConsoleOptionsRepository(
             }
             store.wanted = false
             store.restoreOff = false
+            triesLeft = 0
             return
         }
         store.wanted = true
@@ -99,9 +103,23 @@ internal class ShellConsoleOptionsRepository(
     override fun followDock(docked: Boolean) {
         val arrived = docked && !dockedBefore
         dockedBefore = docked
-        // Only on arrival: switched off from the console's own menu mid-game, it stays off.
-        if (arrived && store.wanted && support().charging) {
-            separateForDock()
+        // Only on arrival: switched off from the console's own menu mid-game, it stays off. A try that
+        // did not land is made again on the next ticks, or one busy moment cost the whole dock.
+        if (arrived) {
+            triesLeft = MAX_TRIES
+        }
+        if (!docked) {
+            triesLeft = 0
+        }
+        if (triesLeft > 0 && store.wanted) {
+            triesLeft--
+            val charging = support().charging
+            if (charging) {
+                separateForDock()
+            }
+            if (charging || support != null) {
+                triesLeft = 0
+            }
         }
         if (!docked && store.restoreOff && support().charging) {
             deliver(SEPARATION_OFF)
@@ -121,6 +139,7 @@ internal class ShellConsoleOptionsRepository(
     internal companion object {
         const val SCREEN_OFF = "close_screen_when_output_video"
         const val CHARGING_SEPARATION = "is_charging_separation"
+        private const val MAX_TRIES = 5
         const val BACKLIGHT = "/sys/class/backlight/panel0-backlight/bl_power"
 
         // 0 stops the battery charging while the charger goes on powering the console, 1 charges it.

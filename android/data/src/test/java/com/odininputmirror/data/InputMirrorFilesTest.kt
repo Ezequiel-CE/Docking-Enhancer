@@ -70,4 +70,21 @@ class InputMirrorFilesTest {
         assertFalse(files.pidFile.exists())
         assertFalse(files.heartbeatFile.exists())
     }
+
+    // The supervisor starts a mirror while the screen lists controllers: both may install.
+    @Test
+    fun installingFromTwoThreadsLeavesAWholeBinary() {
+        val slow = InputMirrorFiles(temp.root) { Thread.sleep(2); ByteArrayInputStream(asset) }
+        val failures = java.util.concurrent.atomic.AtomicInteger()
+        repeat(20) {
+            java.io.File(temp.root, "bin/input_mirror").delete()
+            val threads = List(4) {
+                Thread { runCatching { slow.ensureBinaryInstalled() }.onFailure { failures.incrementAndGet() } }
+            }
+            threads.forEach { it.start() }
+            threads.forEach { it.join() }
+            assertArrayEquals(asset, java.io.File(temp.root, "bin/input_mirror").readBytes())
+        }
+        org.junit.Assert.assertEquals(0, failures.get())
+    }
 }

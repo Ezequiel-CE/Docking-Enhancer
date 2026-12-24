@@ -8,7 +8,8 @@ import java.io.File
  * A scan starts SDL and lists each pad it finds, for about a second, so it runs only when something
  * that could change its answer has: the hidraw nodes and the device behind each (a pad switching
  * mode keeps its node's name), the USB devices and their numbers, the pad the mirror holds or
- * the binary; otherwise the last answer is read from [cacheFile]. The pad a running mirror holds is
+ * the binary; otherwise the last answer is read from [cacheFile]. Each change is scanned once more on
+ * the next read: a pad slower to answer than one scan waits would else stay missing. The pad a running mirror holds is
  * skipped (`--skip`: opening it again would send it SDL's init a second time) and its line kept
  * from the previous answer, so the list never loses it.
  * The script runs as root, so the cache is written where the daemon's own files are.
@@ -47,7 +48,10 @@ internal class SdlScanner(
         fi
         # The held pad, not the mirror's pid: a restart on the same pad changes nothing a scan answers.
         sig="¤(ls -l /sys/class/hidraw 2>/dev/null | tr '\n' ' ')|¤(ls /sys/bus/usb/devices 2>/dev/null | tr '\n' ' ')|¤(cat /sys/bus/usb/devices/*/devnum 2>/dev/null | tr '\n' ' ')|¤skip|¤(ls -l "¤B" 2>/dev/null)"
-        if [ "¤sig" != "¤(cat "¤C.sig" 2>/dev/null)" ]; then
+        old="¤(cat "¤C.sig" 2>/dev/null)"
+        if [ "¤sig" != "¤old" ]; then
+          # Not settled yet: the next read scans again and records it as final.
+          [ "¤sig again" != "¤old" ] && sig="¤sig again"
           held=
           [ -n "¤skip" ] && held=¤( (grep -F "	sdl:¤skip#" "¤C"; grep '^pad' "¤HB") 2>/dev/null | head -1)
           if "¤B" --scan ¤{skip:+--skip "¤skip"} > "¤C.tmp" 2>/dev/null; then

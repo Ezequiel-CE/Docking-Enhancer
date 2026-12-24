@@ -596,6 +596,38 @@ class RootMirrorProcessRepositoryTest {
     private companion object {
         val FAKE_BINARY = "fake-binary".toByteArray()
     }
+
+    // The clock went back after the last beat: a dead daemon would read as alive until it caught up.
+    @Test
+    fun aHeartbeatFromTheFutureIsNotFresh() {
+        writeHeartbeat(ageMs = -60_000L)
+        assertFalse(repository.isRunning())
+        assertNull(repository.readHeartbeat())
+        // A file system rounding up is no clock change.
+        writeHeartbeat(ageMs = -500L)
+        assertTrue(repository.isRunning())
+    }
+
+    @Test
+    fun aStartInTheFutureHasNoGrace() {
+        settings.state = MirrorSettings(expectedRunning = true, startedAt = now + 60_000L)
+        assertFalse(repository.isRunning())
+    }
+
+    // Still opening its pad, a daemon can yet fail: alive, so nothing launches another, but no mirror.
+    @Test
+    fun aDaemonStillOpeningItsPadIsAliveButHasNotAnswered() {
+        files.heartbeatFile.writeText("$now\nstate opening\ngeneration 3\n")
+        files.heartbeatFile.setLastModified(now)
+        assertTrue(repository.isRunning())
+        assertFalse(repository.answeredSinceLaunch())
+        assertNull(repository.appliedConfigGeneration())
+
+        files.heartbeatFile.writeText("$now\nstate running\ngeneration 3\n")
+        files.heartbeatFile.setLastModified(now)
+        assertTrue(repository.answeredSinceLaunch())
+        assertEquals(3L, repository.appliedConfigGeneration())
+    }
 }
 
 private class FakeSettingsRepository(

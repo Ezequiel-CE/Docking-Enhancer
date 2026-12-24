@@ -85,6 +85,7 @@ internal class ControllerProfiles(
     private fun sdlBindings(key: MappingKey): ControllerMapping {
         val target = devices.targetTraits() ?: return ControllerMapping()
         val slots = mappingSlots(target)
+        noteMappingFromBeforeSdl(key)
         val user = profiles.users(key).firstOrNull { it.fingerprint == SDL_LAYOUT }
         val resolved = if (user != null) {
             ResolvedProfile(ProfileSource.User, user.mapping, SDL_LAYOUT)
@@ -99,6 +100,33 @@ internal class ControllerProfiles(
         val claimed = named.values.toSet()
         val sources = SDL_SOURCES.filter { (role, ref) -> role !in named && ref !in claimed } + named
         return compileBindings(sources, slots, remaps)
+    }
+
+    /**
+     * Record, once, how much this pad had mapped before SDL read it, for the card to say so.
+     *
+     * Those mappings are kept under the pad's vendor:product and name the codes of the kernel's layout.
+     * Here they would press the wrong buttons, so they are not used; silently, the pad just seemed to
+     * have forgotten them.
+     */
+    private fun noteMappingFromBeforeSdl(key: MappingKey) {
+        if (profiles.isMigrated(key)) return
+        val before = kernelKeyOf(key)
+        val lost = if (before == null) {
+            0
+        } else {
+            val old = if (legacy.isSeeded(before)) 0 else legacy.get(before).bindings.size
+            old + profiles.users(before).sumOf { it.mapping.entries.size } + profiles.remaps(before).map.size
+        }
+        profiles.markMigrated(key, lost)
+    }
+
+    // The vendor and product inside an SDL key ("sdl:" and a GUID, each number low byte first).
+    private fun kernelKeyOf(key: MappingKey): MappingKey? {
+        val guid = key.value.removePrefix("sdl:")
+        if (guid.length != 32) return null
+        fun number(at: Int) = guid.substring(at + 2, at + 4) + guid.substring(at, at + 2)
+        return MappingKey("${number(8)}:${number(16)}".lowercase())
     }
 
     // What the old seeder would have written for this pad: the database entry over the REAL pad.

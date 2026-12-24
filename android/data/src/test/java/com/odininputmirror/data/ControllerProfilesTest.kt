@@ -253,4 +253,29 @@ class ControllerProfilesTest {
         assertTrue(subject.bindingsFor(sdlKey, "sdl:/dev/hidraw0#0").isEmpty)
         assertEquals(ProfileSource.Sdl, subject.lastSource(sdlKey))
     }
+
+    // Mapped before SDL read this pad: that mapping speaks the old layout and is not used, so the
+    // card has to say it is gone, once, until the user maps the pad again.
+    @Test
+    fun aMappingMadeBeforeSdlIsReportedAsLostOnce() {
+        val store = FakeProfiles()
+        val kernelKey = MappingKey("054c:09cc")
+        store.users[kernelKey] = listOf(UserProfile(SdlMapping.parseFields(listOf("a:b1", "b:b0")), real))
+        val subject = profiles(FakeDevices(target, read = null, real = real, identity = identity), store)
+        assertTrue(subject.bindingsFor(sdlKey, "sdl:/dev/hidraw0#0").isEmpty)
+        assertEquals(2, store.migrationLost(sdlKey))
+        assertEquals(1, store.users(kernelKey).size)
+        store.lost[sdlKey] = 0
+        subject.bindingsFor(sdlKey, "sdl:/dev/hidraw0#0")
+        assertEquals(0, store.migrationLost(sdlKey))
+    }
+
+    @Test
+    fun aPadNeverMappedLosesNothing() {
+        val store = FakeProfiles()
+        profiles(FakeDevices(target, read = null, real = real, identity = identity), store)
+            .bindingsFor(sdlKey, "sdl:/dev/hidraw0#0")
+        assertEquals(0, store.migrationLost(sdlKey))
+        assertTrue(store.isMigrated(sdlKey))
+    }
 }
