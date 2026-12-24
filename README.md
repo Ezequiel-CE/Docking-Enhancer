@@ -71,21 +71,14 @@ controller is drawn there, as an Xbox, PlayStation or Switch pad.
 <table>
 <tr>
 <td width="50%"><img src="docs/images/mapping.png" alt="Mapping screen: the controller in the middle and its buttons on both sides"></td>
-<td width="50%"><img src="docs/images/presets.png" alt="Presets screen: swap the face buttons, or use the d-pad as the left stick"></td>
-</tr>
-<tr>
-<td><b>Change one button.</b> Pick it and choose what it should do.</td>
-<td><b>Presets.</b> Swap the face buttons, or use the d-pad as the left stick.</td>
-</tr>
-<tr>
-<td><img src="docs/images/map-all.png" alt="Map all buttons screen, asking for the Cross button"></td>
-<td><img src="docs/images/try-it.png" alt="Try it screen, with Triangle and R1 lit and the left stick moved"></td>
-</tr>
-<tr>
-<td><b>Map all buttons.</b> Press each one as it lights up. For pads that arrive with the wrong buttons.</td>
-<td><b>Try it.</b> Watch every button light up and the sticks move as you play with them.</td>
+<td width="50%"><img src="docs/images/try-it.png" alt="Try it screen, with Triangle and R1 lit and the left stick moved"></td>
 </tr>
 </table>
+
+- **Change one button** — pick it and choose what it should do
+- **Presets** — swap the face buttons, or use the d-pad as the left stick
+- **Map all buttons** — press each one as it lights up, for pads that arrive with the wrong buttons
+- **Try it** — watch every button light up and the sticks move as you play with them
 
 **Reset** puts everything back. Pads SDL does not read are mapped from the bundled
 [controller database](third-party/gamecontrollerdb/NOTICE.md).
