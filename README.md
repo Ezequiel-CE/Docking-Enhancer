@@ -12,11 +12,7 @@
 
 <br>
 
-<img src="docking-enhancer-ui.png" alt="Docking Enhancer" width="820">
-
-<br><br>
-
-<img src="docking-enhancer-ui-2.png" alt="Controller mapping editor, showing a pad mapped from its bundled profile" width="820">
+<img src="docs/images/home.png" alt="Main screen: a PS4 controller playing as the Odin, with the shortcuts, rumble and dock options below" width="820">
 
 </div>
 
@@ -31,29 +27,68 @@ It runs without root, using a privileged service the stock firmware already ship
 
 ## Features
 
-- **Automatic** — starts on its own while docked, and survives reboots
-- **Fast start** — reacts to the dock and to a controller connecting the moment they happen, instead
-  of waiting for the next status check
-- **On/off notices** — a short "Docking Enhancer activated" / "deactivated" toast whenever the mirror
-  starts or stops, and the firmware's own "controller connected" pop-up is silenced
-- **Favorite controller** — tap the star next to a pad and it is the only one ever mirrored; while
-  it is away the mirror waits for it instead of grabbing another. Pads are told apart by their real
-  MAC/serial (or USB port), so two of the same model no longer look like one
-- **Hides the external pad** while mirroring, so games see one controller instead of a phantom player 2
-- **Mapping** — your controller drawn on screen (Xbox, PlayStation or Switch): swap what any button
-  does, use a preset, map all buttons in one guided pass driven from the pad itself, or try it and
-  watch every button and stick light up. Pads the bundled
-  [SDL database](third-party/gamecontrollerdb/NOTICE.md) knows arrive already mapped
-- **Virtual mouse** — Select + R3 (changeable in Settings) turns the pad into a pointer for tapping through Android UI
-- **Back** on a tap of Home (holding Home to power the pad off sends nothing), and **Close app** on Select + Start held 3s; both can be moved to other buttons in Settings
+### Playing
+
+- **Automatic** — starts on its own the moment you dock and a controller connects, and comes back
+  after a reboot or an app update
+- **One controller, player 1** — the external pad is hidden while mirroring, so games never see a
+  phantom player 2
+- **Xbox, PlayStation and Switch pads** — read with [SDL3](https://libsdl.org)'s own drivers, over USB
+  or Bluetooth. Pads SDL has no driver for are read through Android's kernel instead
 - **Rumble** — game vibration goes to the controller in your hands, as strong as you set it
-- **Console options** — turn the console's own screen off while docked, and power it from the charger
-  instead of the battery, on handhelds whose firmware supports it
+- **Favorite controller** — tap the star next to a pad and it is the only one ever mirrored; while it
+  is away the mirror waits for it. Two pads of the same model are told apart
 - **Nintendo layout aware** — swaps A/B and X/Y when targeting the Odin's Nintendo profile
-- **Gamepad-navigable UI** — set it up without touching the screen
-- **Settings & diagnostics** — the ⚙ gear has the shortcuts' buttons, rumble strength and whether the
-  status notification is allowed, and exports a troubleshooting report (see [Reporting a problem](#reporting-a-problem))
 - **~0.04 ms of added latency** — a fraction of one 60Hz frame ([measured](docs/TECHNICAL.md#latency))
+
+### Shortcuts on the controller
+
+| Shortcut | Default buttons | What it does |
+| --- | --- | --- |
+| **Back** | Tap Home | Goes back. Holding Home, as to power the pad off, does nothing |
+| **Close app** | Hold Select + Start for 3 seconds | Closes the app in front |
+| **Mouse mode** | Hold Select + R3 for half a second | Left stick moves a pointer, right stick scrolls, A and B click, R1 opens the notification shade |
+
+Each one has its own switch, and **⚙ Settings** lets you move it to other buttons.
+
+### When docked
+
+- **Screen off** — turns the console's own screen off
+- **Charging separation** — powers the console from the charger instead of the battery
+
+These two appear only on handhelds whose firmware supports them.
+
+### Made for the couch
+
+The whole app can be used with the controller, without touching the screen. A short notice tells you
+when the mirror starts and stops, and replaces the firmware's own "controller connected" pop-up.
+
+## Mapping
+
+Most controllers arrive already mapped. To change something, press **Mapping** on the main screen: your
+controller is drawn there, as an Xbox, PlayStation or Switch pad.
+
+<table>
+<tr>
+<td width="50%"><img src="docs/images/mapping.png" alt="Mapping screen: the controller in the middle and its buttons on both sides"></td>
+<td width="50%"><img src="docs/images/presets.png" alt="Presets screen: swap the face buttons, or use the d-pad as the left stick"></td>
+</tr>
+<tr>
+<td><b>Change one button.</b> Pick it and choose what it should do.</td>
+<td><b>Presets.</b> Swap the face buttons, or use the d-pad as the left stick.</td>
+</tr>
+<tr>
+<td><img src="docs/images/map-all.png" alt="Map all buttons screen, asking for the Cross button"></td>
+<td><img src="docs/images/try-it.png" alt="Try it screen, with Triangle and R1 lit and the left stick moved"></td>
+</tr>
+<tr>
+<td><b>Map all buttons.</b> Press each one as it lights up. For pads that arrive with the wrong buttons.</td>
+<td><b>Try it.</b> Watch every button light up and the sticks move as you play with them.</td>
+</tr>
+</table>
+
+**Reset** puts everything back. Pads SDL does not read are mapped from the bundled
+[controller database](third-party/gamecontrollerdb/NOTICE.md).
 
 ## Install
 
@@ -102,23 +137,24 @@ of silently doing nothing.
 ## Reporting a problem
 
 Controller not detected, mirror not starting, buttons wrong? A diagnostics report is what makes it
-fixable:
+fixable. It lives in **⚙ Settings**, at the top right of the main screen:
 
 1. Reproduce the problem once (dock, connect the pad, press the buttons that misbehave).
-2. Open the app, tap the **⚙ gear** at the top right, and find **Report a problem**.
+2. Open the app, then **⚙ Settings**, and find **Report a problem**.
 3. Tap **Share** to send it straight from the share sheet, or **Save to Downloads** to get a
    text file in `Downloads/DockingEnhancer/` (Android 10+) that you can copy over USB.
 4. [Open an issue](../../issues/new) describing what you did and what happened, and attach the file.
 
 The report includes the app version, the device model, every input device Android and the kernel
 see, which controllers the app picked, the mirror's own output and the app's recent history.
-Bluetooth addresses are masked. **Clear logs** starts the history fresh, which helps when you want a
+Bluetooth addresses and serial numbers are masked. **Clear logs** starts the history fresh, which helps when you want a
 report that only covers the problem.
 
 ## How it works
 
-A small native daemon reads the external controller, grabs it exclusively, and replays every event
-onto the internal controller's `/dev/input` node. While mirroring it also unlinks the external pad's
+A small native daemon reads the external controller (through SDL3 when it has a driver for it, from the
+kernel otherwise), holds it exclusively, and replays every event onto the internal controller's
+`/dev/input` node. While mirroring it also unlinks the external pad's
 node so Android drops it from the device list, and puts it back on exit.
 
 Privileged work goes through the stock firmware's `PServerBinder` service via a raw binder
