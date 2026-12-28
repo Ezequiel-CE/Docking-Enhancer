@@ -36,6 +36,13 @@ import kotlinx.coroutines.delay
 private const val DESIGN_WIDTH = 1280f
 private const val DESIGN_HEIGHT = 720f
 
+/** How many pixels one unit of the sheet is on the screen a window without a [DesignCanvas] is on. */
+@Composable
+internal fun designScale(): Float {
+    val screen = LocalContext.current.resources.displayMetrics
+    return minOf(screen.widthPixels / DESIGN_WIDTH, screen.heightPixels / DESIGN_HEIGHT).coerceAtLeast(0.1f)
+}
+
 /**
  * Lays the app out on a 1280 x 720 sheet scaled to whatever screen it is on.
  *

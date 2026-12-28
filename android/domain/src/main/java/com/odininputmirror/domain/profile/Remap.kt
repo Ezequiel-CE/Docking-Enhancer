@@ -23,6 +23,15 @@ data class Remaps(val map: Map<GamepadRole, RoleTarget> = emptyMap()) {
     fun with(role: GamepadRole, target: RoleTarget): Remaps =
         if (target == RoleTarget(role)) Remaps(map - role) else Remaps(map + (role to target))
 
+    /** The labels are traded as [swapFaceButtons] does, whatever the other buttons do. */
+    val facesSwapped: Boolean get() = swapFaceButtons().map.all { (role, target) -> map[role] == target }
+
+    /** These with the face buttons traded, or acting as themselves again; the others stay as they are. */
+    fun withFacesSwapped(swapped: Boolean): Remaps {
+        val faces = swapFaceButtons().map
+        return Remaps(map - faces.keys + if (swapped) faces else emptyMap())
+    }
+
     companion object {
         /** Nintendo-style labels: A and B trade places, as do X and Y. */
         fun swapFaceButtons() = Remaps(

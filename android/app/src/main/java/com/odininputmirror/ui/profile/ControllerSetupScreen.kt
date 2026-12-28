@@ -511,7 +511,7 @@ private fun PickScreen(
                         fontSize = 18.sp,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    (Shortcut.entries - Shortcut.QUICK_MENU).chunked(3).forEach { line ->
+                    Shortcut.entries.chunked(3).forEach { line ->
                         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             line.forEach { shortcut ->
                                 ShortcutCard(

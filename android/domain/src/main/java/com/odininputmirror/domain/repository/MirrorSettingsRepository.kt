@@ -17,6 +17,7 @@ interface MirrorSettingsRepository {
     fun setVirtualMouseEnabled(enabled: Boolean)
 
     fun setTouchpadMouseEnabled(enabled: Boolean)
+    fun setQuickMenuEnabled(enabled: Boolean)
     fun setRumbleEnabled(enabled: Boolean)
     /** [percent] of the vibration a game asks for, 0 to 100. */
     fun setRumbleStrength(percent: Int)

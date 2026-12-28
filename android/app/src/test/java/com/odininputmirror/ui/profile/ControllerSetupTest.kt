@@ -420,6 +420,7 @@ class ControllerSetupTest {
         override fun setComboHoldKillAppEnabled(enabled: Boolean) = Unit
         override fun setVirtualMouseEnabled(enabled: Boolean) = Unit
         override fun setTouchpadMouseEnabled(enabled: Boolean) = Unit
+        override fun setQuickMenuEnabled(enabled: Boolean) = Unit
         override fun setPopupMessagesEnabled(enabled: Boolean) = Unit
         override fun setRumbleEnabled(enabled: Boolean) = Unit
         override fun setRumbleStrength(percent: Int) = Unit

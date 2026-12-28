@@ -36,6 +36,7 @@ internal val ComboAction.title: String
         ComboAction.KILL_APP -> "Close app"
         ComboAction.MOUSE -> "Mouse mode"
         ComboAction.BACK -> "Back"
+        ComboAction.MENU -> "Quick menu"
     }
 
 internal val ComboAction.gesture: String
@@ -43,6 +44,7 @@ internal val ComboAction.gesture: String
         ComboAction.KILL_APP -> "Hold for 3 seconds"
         ComboAction.MOUSE -> "Hold for half a second"
         ComboAction.BACK -> "Tap"
+        ComboAction.MENU -> "Hold for half a second"
     }
 
 private val ComboAction.does: String
@@ -50,6 +52,7 @@ private val ComboAction.does: String
         ComboAction.KILL_APP -> "close the app"
         ComboAction.MOUSE -> "turn on the mouse"
         ComboAction.BACK -> "go back"
+        ComboAction.MENU -> "open the quick menu"
     }
 
 /**

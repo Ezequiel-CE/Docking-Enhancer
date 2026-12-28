@@ -47,6 +47,7 @@ internal const val KEY_HOME_AS_BACK = "home_as_back"
 internal const val KEY_COMBO_HOLD_KILL_APP = "combo_hold_kill_app"
 internal const val KEY_VIRTUAL_MOUSE = "virtual_mouse"
 internal const val KEY_TOUCHPAD_MOUSE = "touchpad_mouse"
+internal const val KEY_QUICK_MENU = "quick_menu"
 internal const val KEY_RUMBLE = "rumble"
 internal const val KEY_RUMBLE_STRENGTH = "rumble_strength"
 internal const val KEY_SEPARATE_CHARGING_IN_DOCK = "separate_charging_in_dock"
@@ -54,6 +55,7 @@ internal const val KEY_SEPARATE_CHARGING_RESTORE_OFF = "separate_charging_restor
 internal const val KEY_TRIGGER_KILL_APP = "trigger_kill_app"
 internal const val KEY_TRIGGER_MOUSE = "trigger_mouse"
 internal const val KEY_TRIGGER_BACK = "trigger_back"
+internal const val KEY_TRIGGER_MENU = "trigger_menu"
 internal const val KEY_POPUP_MESSAGES = "popup_messages"
 internal const val KEY_AUTO_MIRROR_ENABLED = "auto_mirror_enabled"
 // Generation of the live options (see MirrorSettings.configGeneration docs).
@@ -99,6 +101,9 @@ internal const val CAPTURE_OFF_COMMAND = "capture off\n"
 internal const val MONITOR_ON_COMMAND = "monitor on\n"
 internal const val MONITOR_OFF_COMMAND = "monitor off\n"
 internal const val RUMBLE_TEST_COMMAND = "rumble test\n"
+// The daemon gives the controller back to the game 5 s after the last "keep".
+internal const val MENU_KEEP_COMMAND = "menu keep\n"
+internal const val MENU_CLOSE_COMMAND = "menu close\n"
 internal const val HIDE_COMMAND = "hide "
 // Give the daemon time to run its cleanup on SIGTERM before escalating to SIGKILL: restore hidden
 // nodes, destroy its uinput devices, hand a claimed USB pad back to its driver, and put the

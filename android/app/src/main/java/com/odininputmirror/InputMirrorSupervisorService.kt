@@ -22,7 +22,10 @@ import com.odininputmirror.domain.model.ControllerMapping
 import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
 import com.odininputmirror.domain.model.MirrorStatus
+import com.odininputmirror.domain.model.PadFamily
 import com.odininputmirror.domain.usecase.AutoMirrorDecision
+import com.odininputmirror.quickmenu.OverlayQuickMenu
+import com.odininputmirror.quickmenu.QuickMenuHost
 
 class InputMirrorSupervisorService : Service() {
     @Volatile
@@ -34,6 +37,7 @@ class InputMirrorSupervisorService : Service() {
     private val eventHandler = Handler(Looper.getMainLooper())
     private var displayManager: DisplayManager? = null
     private var inputManager: InputManager? = null
+    private var quickMenu: QuickMenuHost? = null
     // The mirror notice currently on screen; touched only on the main thread.
     private var shownToast: Toast? = null
 
@@ -87,7 +91,12 @@ class InputMirrorSupervisorService : Service() {
         runCatching { startForeground(NOTIFICATION_ID, buildNotification(supervisorState)) }
             .onFailure { AppLog.w(TAG, "Could not enter the foreground", it) }
         registerSystemListeners()
+        quickMenu = QuickMenuHost(this, graph, OverlayQuickMenu(this) { externalFamily() })
     }
+
+    private fun externalFamily(): PadFamily = MirrorStateStore.snapshot.value?.let { snapshot ->
+        snapshot.devices.firstOrNull { it.path == snapshot.status.source }?.family
+    } ?: PadFamily.XBOX
 
     private fun registerSystemListeners() {
         displayManager = getSystemService(DisplayManager::class.java)?.also { manager ->
@@ -149,6 +158,8 @@ class InputMirrorSupervisorService : Service() {
 
     override fun onDestroy() {
         unregisterSystemListeners()
+        quickMenu?.destroy()
+        quickMenu = null
         running = false
         worker?.interrupt()
         worker = null
@@ -538,6 +549,7 @@ class InputMirrorSupervisorService : Service() {
                 favoriteExternalName = settings.favoriteExternalName,
                 rumble = settings.rumble,
                 rumbleStrength = settings.rumbleStrength,
+                quickMenu = settings.quickMenu,
                 comboTriggers = settings.comboTriggers,
                 console = consoleOptions,
                 rumbleState = heartbeat?.rumble,

@@ -8,6 +8,9 @@
          would hide the status entirely. Declared (and requested at launch) so the app does not
          depend on one vendor's leniency. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- The quick menu is drawn over the game. The app gives itself this one through the console's own
+         service, so the user is not sent to Android's settings for it. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <application
         android:name=".MainApplication"

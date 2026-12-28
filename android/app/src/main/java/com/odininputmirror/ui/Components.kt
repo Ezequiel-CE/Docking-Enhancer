@@ -147,7 +147,13 @@ internal fun SwitchButton(name: String, on: Boolean, onToggle: () -> Unit) {
 
 /** An option that works with or without a mirror, so it is never dimmed. */
 @Composable
-internal fun SwitchRow(name: String, does: String, on: Boolean, onFocus: () -> Unit = {}, onToggle: () -> Unit) {
+internal fun SwitchRow(
+    name: String,
+    does: String,
+    on: Boolean,
+    onFocus: () -> Unit = {},
+    onToggle: () -> Unit,
+) {
     FocusBox(
         onClick = onToggle,
         shape = CardShape,
@@ -310,4 +316,28 @@ internal fun FavoriteStar(on: Boolean, onClick: () -> Unit, modifier: Modifier =
             .semantics { contentDescription = if (on) "Remove favorite" else "Make favorite" },
         onFocus = onFocus,
     ) { Icon24(STAR, if (on) Palette.favorite else Palette.textPrimary, 28.dp, outline = !on) }
+}
+
+/** A switch and what it does on one line. [dim] while it does nothing: it can still be set, for when it does. */
+@Composable
+internal fun SwitchLine(name: String, does: String, on: Boolean, dim: Boolean, onFocus: () -> Unit, onToggle: () -> Unit) {
+    FocusBox(
+        onClick = onToggle,
+        shape = CardShape,
+        modifier = Modifier.fillMaxWidth().height(52.dp).switchState(on),
+        background = if (dim) Color.Transparent else Palette.surface,
+        edge = BorderStroke(if (dim) 4.dp else 0.dp, Palette.surface),
+        role = Role.Switch,
+        onFocus = onFocus,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(name, color = if (dim) Palette.textDim else Palette.textPrimary, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(does, Modifier.weight(1f), color = if (dim) Palette.textDim else Palette.textSecondary, fontSize = 18.sp, maxLines = 1)
+            SwitchMark(on, dim)
+        }
+    }
 }

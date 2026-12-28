@@ -51,6 +51,7 @@ internal class RootMirrorProcessRepository(
                 comboHoldKillApp = request.comboHoldKillApp,
                 virtualMouse = request.virtualMouse,
                 touchpadMouse = request.touchpadMouse,
+                quickMenu = request.quickMenu,
                 rumble = request.rumble,
                 rumbleStrength = request.rumbleStrength,
                 triggers = request.comboTriggers,
@@ -62,6 +63,7 @@ internal class RootMirrorProcessRepository(
         val configArg = " --config-file ${files.configFile.absolutePath.shellQuote()}"
         val controlFifoArg = " --control-fifo ${files.controlFifo.absolutePath.shellQuote()}"
         val captureArg = " --capture-file ${files.captureFile.absolutePath.shellQuote()}"
+        val menuArg = " --menu-file ${files.menuFile.absolutePath.shellQuote()}"
         val homeAsBackArg = if (request.homeAsBack) " --home-as-back" else ""
         val comboHoldKillAppArg = if (request.comboHoldKillApp) " --combo-hold-kill-app" else ""
         val virtualMouseArg = if (request.virtualMouse) " --virtual-mouse" else ""
@@ -81,7 +83,7 @@ internal class RootMirrorProcessRepository(
         // sends the whole line to /dev/null afterwards, and a redirect INSIDE the group is applied
         // after the group's own, so it wins for the daemon alone.
         val invocation =
-            "nice -n -20 ${binary.absolutePath.shellQuote()} ${request.source.shellQuote()} ${request.target.shellQuote()}$homeAsBackArg$comboHoldKillAppArg$virtualMouseArg$nintendoLayoutArg$hideNodeArgs$hiddenStateArg$configArg$controlFifoArg$captureArg$pidFileArg$heartbeatFileArg"
+            "nice -n -20 ${binary.absolutePath.shellQuote()} ${request.source.shellQuote()} ${request.target.shellQuote()}$homeAsBackArg$comboHoldKillAppArg$virtualMouseArg$nintendoLayoutArg$hideNodeArgs$hiddenStateArg$configArg$controlFifoArg$captureArg$menuArg$pidFileArg$heartbeatFileArg"
         val launch = "{ $invocation >>${files.daemonLogFile.absolutePath.shellQuote()} 2>&1; }"
         files.prepareDaemonLog(
             "=== ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(nowMillis()))} " +
@@ -203,6 +205,7 @@ internal class RootMirrorProcessRepository(
                 comboHoldKillApp = settings.comboHoldKillApp,
                 virtualMouse = settings.virtualMouse,
                 touchpadMouse = settings.touchpadMouse,
+                quickMenu = settings.quickMenu,
                 rumble = settings.rumble,
                 rumbleStrength = settings.rumbleStrength,
                 triggers = settings.comboTriggers,
@@ -397,6 +400,7 @@ private fun configJson(
     comboHoldKillApp: Boolean,
     virtualMouse: Boolean,
     touchpadMouse: Boolean,
+    quickMenu: Boolean,
     rumble: Boolean,
     rumbleStrength: Int,
     triggers: ComboTriggers,
@@ -408,12 +412,14 @@ private fun configJson(
       "combo_hold_kill_app": $comboHoldKillApp,
       "virtual_mouse": $virtualMouse,
       "touchpad_mouse": $touchpadMouse,
+      "quick_menu": $quickMenu,
       "rumble": $rumble,
       "rumble_strength": $rumbleStrength,
       "triggers": {
         "kill_app": ${triggers.killApp.codes},
         "mouse": ${triggers.mouse.codes},
-        "back": ${triggers.back.codes}
+        "back": ${triggers.back.codes},
+        "menu": ${triggers.menu.codes}
       },
       "mapping": {
         "bindings": [${mapping.configBindingRows()}]
@@ -429,7 +435,7 @@ private fun configJson(
  * turns "nobody is listening" into an immediate failure, which is exactly the signal the caller
  * needs to fall back to a restart.
  */
-private fun writeControlCommand(fifo: File, command: String): Boolean {
+internal fun writeControlCommand(fifo: File, command: String): Boolean {
     val descriptor = runCatching {
         Os.open(fifo.absolutePath, OsConstants.O_WRONLY or OsConstants.O_NONBLOCK, 0)
     }.getOrNull() ?: return false

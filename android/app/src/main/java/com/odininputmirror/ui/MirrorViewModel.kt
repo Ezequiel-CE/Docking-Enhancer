@@ -70,6 +70,7 @@ data class MirrorUiState(
     // telling that owner their device "doesn't have it" would be flatly wrong.
     val serviceUnresponsive: Boolean = false,
     val virtualMouse: Boolean = false,
+    val quickMenu: Boolean = false,
     val rumble: Boolean = true,
     val comboTriggers: ComboTriggers = ComboTriggers.DEFAULT,
     // What the running mirror reports about rumble; null while it is not running.
@@ -311,6 +312,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 homeAsBack = status.homeAsBack,
                 comboHoldKillApp = status.comboHoldKillApp,
                 virtualMouse = status.virtualMouse,
+                quickMenu = status.quickMenu,
                 rumble = status.rumble,
                 comboTriggers = status.comboTriggers,
                 rumbleState = status.rumbleState,
@@ -565,6 +567,23 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 MirrorStateStore.wake()
             } catch (error: Exception) {
                 _state.update { it.copy(virtualMouse = !nextValue, error = error.message ?: error.toString()) }
+            }
+        }
+    }
+
+    fun toggleQuickMenu(nextValue: Boolean) {
+        val current = _state.value
+        if (current.busy) return
+        _state.update { it.copy(quickMenu = nextValue) }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    AppLog.i(TAG, "User: quick menu $nextValue")
+                    graph.settingsRepository.setQuickMenuEnabled(nextValue)
+                }
+                MirrorStateStore.wake()
+            } catch (error: Exception) {
+                _state.update { it.copy(quickMenu = !nextValue, error = error.message ?: error.toString()) }
             }
         }
     }

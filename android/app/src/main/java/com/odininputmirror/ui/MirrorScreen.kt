@@ -523,9 +523,12 @@ private fun Options(
                 Tile("Mouse mode", "Hold for half a second", state.virtualMouse, dim, tile, state.comboTriggers.mouse, onFocus) {
                     viewModel.toggleVirtualMouse(!state.virtualMouse)
                 }
-                Tile("Rumble", "Games shake this controller", state.rumble, dim, tile, null, onFocus) {
-                    viewModel.toggleRumble(!state.rumble)
+                Tile("Quick menu", "Hold for half a second", state.quickMenu, dim, tile, state.comboTriggers.menu, onFocus) {
+                    viewModel.toggleQuickMenu(!state.quickMenu)
                 }
+            }
+            SwitchLine("Rumble", "Games shake this controller", state.rumble, dim = !state.enabled, onFocus) {
+                viewModel.toggleRumble(!state.rumble)
             }
         }
         if (!state.console.isEmpty) {
@@ -568,14 +571,14 @@ private fun Tile(
     FocusBox(
         onClick = onToggle,
         shape = CardShape,
-        modifier = modifier.height(164.dp).switchState(on),
+        modifier = modifier.height(140.dp).switchState(on),
         background = if (dim) Color.Transparent else Palette.surface,
         edge = BorderStroke(if (dim) 4.dp else 0.dp, Palette.surface),
         role = Role.Switch,
         onFocus = onFocus,
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 16.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {

@@ -61,6 +61,9 @@ class InputMirrorGraph private constructor(context: Context, forceDockMode: Bool
         files = files,
         shell = shell,
     )
+    /** Created by whoever draws the menu: it only sees what happens from then on. */
+    fun quickMenuChannel() = QuickMenuChannel(files, shell, appContext.packageName)
+
     // Read only to migrate what the old editor saved; ControllerProfiles clears it once carried over.
     val mappingRepository: MappingRepository = AndroidMappingRepository(appContext)
     val profileRepository: ProfileRepository = AndroidProfileRepository(appContext)

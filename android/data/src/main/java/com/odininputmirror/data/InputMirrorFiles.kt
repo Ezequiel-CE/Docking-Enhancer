@@ -58,6 +58,10 @@ internal class InputMirrorFiles(
     val captureFile: File
         get() = File(filesDir, "input_mirror.capture")
 
+    // What happens in the quick menu, written by the daemon and emptied each time it opens.
+    val menuFile: File
+        get() = File(filesDir, "input_mirror.menu")
+
     val controlFifo: File
         get() = File(filesDir, "input_mirror.ctl")
 

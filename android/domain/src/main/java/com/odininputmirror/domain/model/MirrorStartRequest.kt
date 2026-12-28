@@ -9,6 +9,7 @@ data class MirrorStartRequest(
     val targetGuid: String? = null,
     val virtualMouse: Boolean = false,
     val touchpadMouse: Boolean = false,
+    val quickMenu: Boolean = false,
     val rumble: Boolean = true,
     val rumbleStrength: Int = 100,
     val comboTriggers: ComboTriggers = ComboTriggers.DEFAULT,

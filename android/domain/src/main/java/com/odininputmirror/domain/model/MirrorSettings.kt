@@ -10,6 +10,8 @@ data class MirrorSettings(
     val virtualMouse: Boolean = false,
     // The pad's own touchpad moves the pointer while the rest of it keeps playing.
     val touchpadMouse: Boolean = false,
+    // The quick menu's combo is on. A button given the menu opens it either way.
+    val quickMenu: Boolean = false,
     // Game vibration goes to the external controller instead of the handheld.
     val rumble: Boolean = true,
     // How hard it plays there, 0 to 100 percent of what the game asked for.

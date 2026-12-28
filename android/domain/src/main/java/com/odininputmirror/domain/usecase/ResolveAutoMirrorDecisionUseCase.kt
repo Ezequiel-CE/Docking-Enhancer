@@ -59,6 +59,7 @@ class ResolveAutoMirrorDecisionUseCase {
             comboHoldKillApp = settings.comboHoldKillApp,
             virtualMouse = settings.virtualMouse,
             touchpadMouse = settings.touchpadMouse,
+            quickMenu = settings.quickMenu,
             rumble = settings.rumble,
             rumbleStrength = settings.rumbleStrength,
             comboTriggers = settings.comboTriggers,

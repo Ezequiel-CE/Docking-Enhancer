@@ -7,6 +7,7 @@ enum class ComboAction(val needsTwoButtons: Boolean) {
     KILL_APP(needsTwoButtons = true),
     MOUSE(needsTwoButtons = true),
     BACK(needsTwoButtons = false),
+    MENU(needsTwoButtons = true),
 }
 
 /**
@@ -19,17 +20,20 @@ data class ComboTriggers(
     val killApp: ComboTrigger = ComboTrigger(listOf(ComboCodes.SELECT, ComboCodes.START)),
     val mouse: ComboTrigger = ComboTrigger(listOf(ComboCodes.SELECT, ComboCodes.THUMBR)),
     val back: ComboTrigger = ComboTrigger(listOf(ComboCodes.HOME)),
+    val menu: ComboTrigger = ComboTrigger(listOf(ComboCodes.SELECT, ComboCodes.THUMBL)),
 ) {
     fun of(action: ComboAction): ComboTrigger = when (action) {
         ComboAction.KILL_APP -> killApp
         ComboAction.MOUSE -> mouse
         ComboAction.BACK -> back
+        ComboAction.MENU -> menu
     }
 
     fun with(action: ComboAction, trigger: ComboTrigger): ComboTriggers = when (action) {
         ComboAction.KILL_APP -> copy(killApp = trigger)
         ComboAction.MOUSE -> copy(mouse = trigger)
         ComboAction.BACK -> copy(back = trigger)
+        ComboAction.MENU -> copy(menu = trigger)
     }
 
     companion object {
@@ -42,6 +46,7 @@ object ComboCodes {
     const val SELECT = 314
     const val START = 315
     const val HOME = 316
+    const val THUMBL = 317
     const val THUMBR = 318
 
     // evdev's KEY_CNT: the first number that is not a button.
@@ -103,7 +108,7 @@ object ButtonNames {
         ComboCodes.SELECT to "Select",
         ComboCodes.START to "Start",
         ComboCodes.HOME to "Home",
-        317 to "L3",
+        ComboCodes.THUMBL to "L3",
         ComboCodes.THUMBR to "R3",
         544 to "D-pad up",
         545 to "D-pad down",

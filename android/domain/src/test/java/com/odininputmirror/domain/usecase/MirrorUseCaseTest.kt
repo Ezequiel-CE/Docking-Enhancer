@@ -614,7 +614,7 @@ class MirrorUseCaseTest {
         val decision = ResolveAutoMirrorDecisionUseCase()(
             dockActive = true,
             devices = listOf(localController(), externalController()),
-            settings = MirrorSettings(virtualMouse = true, touchpadMouse = true, configGeneration = 7L),
+            settings = MirrorSettings(virtualMouse = true, touchpadMouse = true, quickMenu = true, configGeneration = 7L),
             mirrorRunning = false,
         )
 
@@ -622,6 +622,7 @@ class MirrorUseCaseTest {
         assertEquals(7L, start.request.configGeneration)
         assertTrue(start.request.virtualMouse)
         assertTrue(start.request.touchpadMouse)
+        assertTrue(start.request.quickMenu)
     }
 
     @Test
@@ -1189,6 +1190,10 @@ private class FakeMirrorSettingsRepository(
 
     override fun setPopupMessagesEnabled(enabled: Boolean) {
         state = state.copy(popupMessages = enabled)
+    }
+
+    override fun setQuickMenuEnabled(enabled: Boolean) {
+        state = state.copy(quickMenu = enabled)
     }
 
     override fun setTouchpadMouseEnabled(enabled: Boolean) {

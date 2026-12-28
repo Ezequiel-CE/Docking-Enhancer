@@ -193,6 +193,7 @@ class RootMirrorProcessRepositoryTest {
                 comboHoldKillApp = false,
                 virtualMouse = true,
                 touchpadMouse = true,
+                quickMenu = true,
                 comboTriggers = ComboTriggers.DEFAULT.with(ComboAction.BACK, ComboTrigger(listOf(314, 304))),
                 configGeneration = 3L,
             )
@@ -207,6 +208,9 @@ class RootMirrorProcessRepositoryTest {
         assertTrue(config.contains("\"kill_app\": [314, 315]"))
         assertTrue(config.contains("\"mouse\": [314, 318]"))
         assertTrue(config.contains("\"back\": [314, 304]"))
+        assertTrue(config.contains("\"quick_menu\": true"))
+        assertTrue(config.contains("\"menu\": [314, 317]"))
+        assertTrue(shell.launchedDaemons.single().contains(" --menu-file '${files.menuFile.absolutePath}'"))
     }
 
     /**
@@ -312,6 +316,7 @@ class RootMirrorProcessRepositoryTest {
         assertTrue(config.contains("\"virtual_mouse\": false"))
         assertTrue(config.contains("\"touchpad_mouse\": true"))
         assertTrue(config.contains("\"mouse\": [310, 311]"))
+        assertTrue(config.contains("\"quick_menu\": false"))
         assertTrue(config.contains("\"bindings\": [[0, 304, 0, 0, 307, 0]]"))
         // The reload must never travel through PServer: that queue is serialized process-wide, and
         // keeping a toggle off it is the whole reason the fifo exists.
@@ -699,6 +704,10 @@ private class FakeSettingsRepository(
 
     override fun setPopupMessagesEnabled(enabled: Boolean) {
         state = state.copy(popupMessages = enabled)
+    }
+
+    override fun setQuickMenuEnabled(enabled: Boolean) {
+        state = state.copy(quickMenu = enabled)
     }
 
     override fun setTouchpadMouseEnabled(enabled: Boolean) {
