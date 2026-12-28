@@ -32,6 +32,7 @@ _Static_assert((int)SDLM_BUTTON_RIGHT_SHOULDER == (int)SDL_GAMEPAD_BUTTON_RIGHT_
 _Static_assert((int)SDLM_BUTTON_DPAD_UP == (int)SDL_GAMEPAD_BUTTON_DPAD_UP, "sdl_map button values");
 _Static_assert((int)SDLM_BUTTON_DPAD_RIGHT == (int)SDL_GAMEPAD_BUTTON_DPAD_RIGHT, "sdl_map button values");
 _Static_assert((int)SDLM_BUTTON_MISC1 == (int)SDL_GAMEPAD_BUTTON_MISC1, "sdl_map button values");
+_Static_assert((int)SDLM_BUTTON_TOUCHPAD == (int)SDL_GAMEPAD_BUTTON_TOUCHPAD, "sdl_map button values");
 _Static_assert((int)SDLM_AXIS_LEFTX == (int)SDL_GAMEPAD_AXIS_LEFTX, "sdl_map axis values");
 _Static_assert((int)SDLM_AXIS_RIGHTY == (int)SDL_GAMEPAD_AXIS_RIGHTY, "sdl_map axis values");
 _Static_assert((int)SDLM_AXIS_LEFT_TRIGGER == (int)SDL_GAMEPAD_AXIS_LEFT_TRIGGER, "sdl_map axis values");
@@ -146,6 +147,7 @@ static void fill_info(SDL_Gamepad *pad, struct sdl_info *info) {
     info->product = SDL_GetGamepadProduct(pad);
     info->can_rumble = SDL_GetBooleanProperty(SDL_GetGamepadProperties(pad),
                                               SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
+    info->has_touchpad = SDL_GetNumGamepadTouchpads(pad) > 0;
 }
 
 static void signal_ready(char ok) {
@@ -304,6 +306,18 @@ static void *thread_main(void *unused) {
                     count += sdl_map_axis(e.gaxis.axis, e.gaxis.value, slot, room);
                 }
                 break;
+            case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN:
+            case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION:
+            case SDL_EVENT_GAMEPAD_TOUCHPAD_UP:
+                if (e.gtouchpad.which == id && e.gtouchpad.touchpad == 0) {
+                    last_input = now_ms();
+                    count += sdl_map_touch(e.gtouchpad.finger,
+                                           e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN ? SDLM_TOUCH_DOWN
+                                           : e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_UP ? SDLM_TOUCH_UP
+                                                                                     : SDLM_TOUCH_MOVE,
+                                           e.gtouchpad.x, e.gtouchpad.y, slot, room);
+                }
+                break;
             case SDL_EVENT_GAMEPAD_REMOVED:
                 if (e.gdevice.which == id && pad != NULL) {
                     // EOF on the pipe: the loop ends the run the way a dead evdev node does.
@@ -316,7 +330,8 @@ static void *thread_main(void *unused) {
             default:
                 break;
             }
-            if (count >= BATCH_MAX) {
+            // Room for the largest thing one event becomes, so a touch is never cut in half.
+            if (count > BATCH_MAX - SDLM_TOUCH_EVENTS) {
                 flush(batch, &count);
             }
             have = SDL_PollEvent(&e);

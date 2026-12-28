@@ -49,6 +49,8 @@ struct config {
     int home_as_back;
     int combo_hold_kill_app;
     int virtual_mouse;
+    // The pad's touchpad moves the pointer, whatever the mode.
+    int touchpad_mouse;
     // A short rumble on the external pad when the mirror takes it, so the user feels which one it is.
     int activation_buzz;
     // Game vibration goes to the external pad (through the rumble sink) instead of the handheld.

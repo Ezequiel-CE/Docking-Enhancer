@@ -192,6 +192,7 @@ class RootMirrorProcessRepositoryTest {
                 homeAsBack = true,
                 comboHoldKillApp = false,
                 virtualMouse = true,
+                touchpadMouse = true,
                 comboTriggers = ComboTriggers.DEFAULT.with(ComboAction.BACK, ComboTrigger(listOf(314, 304))),
                 configGeneration = 3L,
             )
@@ -202,6 +203,7 @@ class RootMirrorProcessRepositoryTest {
         assertTrue(config.contains("\"home_as_back\": true"))
         assertTrue(config.contains("\"combo_hold_kill_app\": false"))
         assertTrue(config.contains("\"virtual_mouse\": true"))
+        assertTrue(config.contains("\"touchpad_mouse\": true"))
         assertTrue(config.contains("\"kill_app\": [314, 315]"))
         assertTrue(config.contains("\"mouse\": [314, 318]"))
         assertTrue(config.contains("\"back\": [314, 304]"))
@@ -296,6 +298,7 @@ class RootMirrorProcessRepositoryTest {
                 configGeneration = 9L,
                 homeAsBack = true,
                 virtualMouse = false,
+                touchpadMouse = true,
                 comboTriggers = ComboTriggers.DEFAULT.with(ComboAction.MOUSE, ComboTrigger(listOf(310, 311))),
             ),
             ControllerMapping(listOf(Binding(ControlRef.button(304), ControlRef.button(307)))),
@@ -307,6 +310,7 @@ class RootMirrorProcessRepositoryTest {
         assertTrue(config.contains("\"generation\": 9"))
         assertTrue(config.contains("\"home_as_back\": true"))
         assertTrue(config.contains("\"virtual_mouse\": false"))
+        assertTrue(config.contains("\"touchpad_mouse\": true"))
         assertTrue(config.contains("\"mouse\": [310, 311]"))
         assertTrue(config.contains("\"bindings\": [[0, 304, 0, 0, 307, 0]]"))
         // The reload must never travel through PServer: that queue is serialized process-wide, and
@@ -675,6 +679,10 @@ private class FakeSettingsRepository(
 
     override fun setComboHoldKillAppEnabled(enabled: Boolean) {
         state = state.copy(comboHoldKillApp = enabled)
+    }
+
+    override fun setTouchpadMouseEnabled(enabled: Boolean) {
+        state = state.copy(touchpadMouse = enabled)
     }
 
     override fun setVirtualMouseEnabled(enabled: Boolean) {

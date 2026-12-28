@@ -35,6 +35,9 @@ enum sdl_map_button_id {
     SDLM_BUTTON_TOUCHPAD = 20,
 };
 
+// The touchpad's click. No pad has this code of its own: it is only ever ours.
+#define SDLM_CODE_TOUCHPAD BTN_TRIGGER_HAPPY9
+
 enum sdl_map_axis_id {
     SDLM_AXIS_LEFTX = 0,
     SDLM_AXIS_LEFTY = 1,
@@ -83,6 +86,17 @@ void sdl_map_display_name(const char *guid, unsigned vendor, const char *type, c
 
 /** One button change. Returns the events written (0 for a button the mirror does not carry). */
 int sdl_map_button(struct sdl_map_state *st, int sdl_button, int down, struct input_event *out, int max);
+
+enum sdl_map_touch_phase { SDLM_TOUCH_DOWN, SDLM_TOUCH_MOVE, SDLM_TOUCH_UP };
+
+/** The most events one touch becomes. */
+#define SDLM_TOUCH_EVENTS 4
+
+/**
+ * One finger on the touchpad, `x` and `y` in 0..1 as SDL gives them, as the kernel's multitouch events
+ * on a surface of 1920 by 1080. All of them or, short of room, none.
+ */
+int sdl_map_touch(int finger, enum sdl_map_touch_phase phase, float x, float y, struct input_event *out, int max);
 
 /** One axis change, SDL's value passed through (its Y grows downward, as evdev's does). */
 int sdl_map_axis(int sdl_axis, int value, struct input_event *out, int max);

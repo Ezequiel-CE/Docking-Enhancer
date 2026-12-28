@@ -349,6 +349,7 @@ struct mirror_state {
     int home_as_back;
     int combo_hold_kill_app;
     int virtual_mouse;
+    int touchpad_mouse;
     int activation_buzz;
     int swap_nintendo_layout;
 
@@ -421,6 +422,7 @@ struct mirror_state {
     int sdl_active;
     int sdl_usb;
     int sdl_can_rumble;
+    int has_touchpad;  // SDL reports its touches; no other source does
     int grab_fd;
     // An sdl: source's other evdev nodes (a DualShock's touchpad and motion sensors): grabbed too, so
     // Android reads none of the pad's nodes while SDL drives it, never polled.
@@ -462,6 +464,7 @@ static void running_config(const struct mirror_state *s, struct config *out) {
     out->home_as_back = s->home_as_back;
     out->combo_hold_kill_app = s->combo_hold_kill_app;
     out->virtual_mouse = s->virtual_mouse;
+    out->touchpad_mouse = s->touchpad_mouse;
     out->activation_buzz = s->activation_buzz;
     out->rumble = s->rumble;
     out->rumble_strength = s->rumble_strength;
@@ -851,6 +854,8 @@ static void apply_config(struct mirror_state *s, const struct config *next) {
     s->home_as_back = next->home_as_back;
     s->combo_hold_kill_app = next->combo_hold_kill_app;
     s->virtual_mouse = next->virtual_mouse;
+    s->touchpad_mouse = next->touchpad_mouse;
+    mouse_set_touchpad(&s->mouse, s->touchpad_mouse && s->has_touchpad);
     s->activation_buzz = next->activation_buzz;
     s->config_generation = next->generation;
     if (s->rumble != next->rumble) {
@@ -1076,6 +1081,12 @@ static int forward_event(struct mirror_state *s, const struct input_event *ev) {
 // Shared by the evdev and usbfs sources. Returns -1 when the target can no longer be written, which
 // ends the run.
 static int process_event(struct mirror_state *s, struct input_event *event) {
+    // The touchpad first: with the option on it is a mouse of its own, while everything else plays on.
+    // Its touches are never anyone else's; its click is, with the option off.
+    if (mouse_touch_event(&s->mouse, event, SDLM_CODE_TOUCHPAD)) {
+        return 0;
+    }
+
     if (event->type == EV_KEY && event->code < KEY_CNT) {
         s->source_down[event->code] = event->value != 0;
     }
@@ -1445,6 +1456,7 @@ static int choose_sdl(struct mirror_state *s, const char *source_path, const cha
     s->sdl_active = 1;
     s->sdl_usb = usb;
     s->sdl_can_rumble = info.can_rumble;
+    s->has_touchpad = info.has_touchpad;
     snprintf(s->input_driver, sizeof(s->input_driver), "sdl %s", info.driver);
     char syspath[256] = "";
     if (sdl_syspath(sysfs_root, path, syspath, sizeof(syspath)) != 0) {

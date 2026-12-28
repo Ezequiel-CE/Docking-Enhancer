@@ -150,6 +150,7 @@ record says `null`), and exits.
   "home_as_back": true,
   "combo_hold_kill_app": false,
   "virtual_mouse": false,
+  "touchpad_mouse": false,
   "rumble": true,
   "rumble_strength": 100,
   "activation_buzz": true,
@@ -169,6 +170,11 @@ on its own.
 
 `rumble_strength` is a percentage (clamped to 0-100) applied to every vibration the pad gets, the
 activation buzz included. Changing it on a running daemon plays a short sample at the new strength.
+
+`touchpad_mouse` lets the pad's own touchpad move the pointer while everything else plays on. It needs a
+pad SDL reports touches for (PS4, PS5) and has no command-line flag. The daemon makes its uinput mouse
+when the option comes on and keeps it until it goes off or the run ends, sharing it with Mouse mode:
+adding or removing an input device cuts a vibration in progress.
 
 `triggers` names the buttons behind each shortcut, as the pad's own codes (before any remap). `kill_app`
 and `mouse` take exactly two buttons, `back` one or two. A missing block or action keeps its running
@@ -273,7 +279,8 @@ adb install -r .\android\app\build\outputs\apk\debug\app-debug.apk
 The daemon is one binary split across a few translation units — `input_mirror.c` holds the mirror
 loop and its handlers, `config.c` the live configuration and control fifo, `hide_nodes.c` the
 hide/restore/heal of `/dev/input` entries, `mapping.c` the per-controller remapping, `capture.c` the
-wizard's capture step, `combos.c` the shortcut buttons, `mouse.c` the virtual pointer, and `evdev.c` the few write primitives the rest
+wizard's capture step, `combos.c` the shortcut buttons, `mouse.c` the virtual pointer, `touchpad.c` what fingers on a
+pad's touchpad mean for it, and `evdev.c` the few write primitives the rest
 share. The build script compiles every `.c` in that directory, so adding a module means dropping a
 file in rather than editing the script.
 

@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
@@ -132,6 +133,27 @@ internal fun SwitchMark(on: Boolean, dim: Boolean = false) {
 }
 
 internal fun Modifier.switchState(on: Boolean): Modifier = semantics { stateDescription = if (on) "On" else "Off" }
+
+/** An option that works with or without a mirror, so it is never dimmed. */
+@Composable
+internal fun SwitchRow(name: String, does: String, on: Boolean, onFocus: () -> Unit = {}, onToggle: () -> Unit) {
+    FocusBox(
+        onClick = onToggle,
+        shape = CardShape,
+        modifier = Modifier.fillMaxWidth().height(76.dp).switchState(on),
+        background = Palette.surface,
+        role = Role.Switch,
+        onFocus = onFocus,
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(name, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(does, color = Palette.textSecondary, fontSize = 17.sp, maxLines = 1)
+            }
+            SwitchMark(on)
+        }
+    }
+}
 
 /** A button of the controller, as a keycap. */
 @Composable

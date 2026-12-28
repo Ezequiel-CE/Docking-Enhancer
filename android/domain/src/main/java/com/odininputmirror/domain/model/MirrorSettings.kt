@@ -8,6 +8,8 @@ data class MirrorSettings(
     val homeAsBack: Boolean = false,
     val comboHoldKillApp: Boolean = false,
     val virtualMouse: Boolean = false,
+    // The pad's own touchpad moves the pointer while the rest of it keeps playing.
+    val touchpadMouse: Boolean = false,
     // Game vibration goes to the external controller instead of the handheld.
     val rumble: Boolean = true,
     // How hard it plays there, 0 to 100 percent of what the game asked for.

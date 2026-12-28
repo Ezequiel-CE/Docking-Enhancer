@@ -19,6 +19,7 @@ static const unsigned short button_codes[] = {
     [SDLM_BUTTON_LEFT_SHOULDER] = BTN_TL,
     [SDLM_BUTTON_RIGHT_SHOULDER] = BTN_TR,
     [SDLM_BUTTON_MISC1] = KEY_RECORD,
+    [SDLM_BUTTON_TOUCHPAD] = SDLM_CODE_TOUCHPAD,
 };
 
 static const unsigned short axis_codes[] = {
@@ -156,6 +157,21 @@ int sdl_map_button(struct sdl_map_state *st, int sdl_button, int down, struct in
         return 0;
     }
     return sdlm_put(out, max, EV_KEY, button_codes[sdl_button], down ? 1 : 0);
+}
+
+int sdl_map_touch(int finger, enum sdl_map_touch_phase phase, float x, float y, struct input_event *out, int max) {
+    if (max < SDLM_TOUCH_EVENTS) {
+        return 0;
+    }
+    int count = sdlm_put(out, max, EV_ABS, ABS_MT_SLOT, finger);
+    if (phase != SDLM_TOUCH_MOVE) {
+        count += sdlm_put(out + count, max - count, EV_ABS, ABS_MT_TRACKING_ID, phase == SDLM_TOUCH_DOWN ? finger : -1);
+    }
+    if (phase != SDLM_TOUCH_UP) {
+        count += sdlm_put(out + count, max - count, EV_ABS, ABS_MT_POSITION_X, (int)(x * 1920.0f + 0.5f));
+        count += sdlm_put(out + count, max - count, EV_ABS, ABS_MT_POSITION_Y, (int)(y * 1080.0f + 0.5f));
+    }
+    return count;
 }
 
 int sdl_map_axis(int sdl_axis, int value, struct input_event *out, int max) {

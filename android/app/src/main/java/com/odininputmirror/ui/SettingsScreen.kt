@@ -136,6 +136,11 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, family: PadFamily, onC
                     onChange = viewModel::setRumbleStrength,
                     onTest = viewModel::testRumble,
                 )
+                SwitchRow(
+                    "Touchpad as mouse",
+                    "PlayStation pads: one finger points, two scroll",
+                    state.touchpadMouse,
+                ) { viewModel.setTouchpadMouse(!state.touchpadMouse) }
             }
             Column(Modifier.weight(1f).focusGroup(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
                 Notifications()

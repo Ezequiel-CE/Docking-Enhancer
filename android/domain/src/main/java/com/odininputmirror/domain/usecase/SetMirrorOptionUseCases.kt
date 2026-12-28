@@ -26,6 +26,12 @@ class SetRumbleStrengthUseCase(
     operator fun invoke(percent: Int) = mirrorSettingsRepository.setRumbleStrength(percent.coerceIn(0, 100))
 }
 
+class SetTouchpadMouseEnabledUseCase(
+    private val mirrorSettingsRepository: MirrorSettingsRepository,
+) {
+    operator fun invoke(enabled: Boolean) = mirrorSettingsRepository.setTouchpadMouseEnabled(enabled)
+}
+
 class SetVirtualMouseEnabledUseCase(
     private val mirrorSettingsRepository: MirrorSettingsRepository,
 ) {

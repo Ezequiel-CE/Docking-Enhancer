@@ -24,6 +24,7 @@ import com.odininputmirror.domain.usecase.SetManualExternalControllerUseCase
 import com.odininputmirror.domain.usecase.SetManualInternalControllerUseCase
 import com.odininputmirror.domain.usecase.SetRumbleEnabledUseCase
 import com.odininputmirror.domain.usecase.SetRumbleStrengthUseCase
+import com.odininputmirror.domain.usecase.SetTouchpadMouseEnabledUseCase
 import com.odininputmirror.domain.usecase.SetVirtualMouseEnabledUseCase
 import com.odininputmirror.domain.usecase.StartMirrorUseCase
 import com.odininputmirror.domain.usecase.StopMirrorUseCase
@@ -146,6 +147,7 @@ class InputMirrorGraph private constructor(context: Context, forceDockMode: Bool
     val setHomeAsBackEnabled = SetHomeAsBackEnabledUseCase(settingsRepository)
     val setComboHoldKillAppEnabled = SetComboHoldKillAppEnabledUseCase(settingsRepository)
     val setVirtualMouseEnabled = SetVirtualMouseEnabledUseCase(settingsRepository)
+    val setTouchpadMouseEnabled = SetTouchpadMouseEnabledUseCase(settingsRepository)
     val setRumbleEnabled = SetRumbleEnabledUseCase(settingsRepository)
     val setRumbleStrength = SetRumbleStrengthUseCase(settingsRepository)
     val setAutoMirrorEnabled = SetAutoMirrorEnabledUseCase(settingsRepository)

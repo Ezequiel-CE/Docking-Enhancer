@@ -163,10 +163,12 @@ class MirrorUseCaseTest {
         SetHomeAsBackEnabledUseCase(settings)(true)
         SetComboHoldKillAppEnabledUseCase(settings)(true)
         SetVirtualMouseEnabledUseCase(settings)(true)
+        SetTouchpadMouseEnabledUseCase(settings)(true)
 
         assertTrue(settings.state.homeAsBack)
         assertTrue(settings.state.comboHoldKillApp)
         assertTrue(settings.state.virtualMouse)
+        assertTrue(settings.state.touchpadMouse)
         assertTrue(settings.state.expectedRunning)
         assertEquals("/dev/input/event9", settings.state.source)
         assertEquals("/dev/input/event2", settings.state.target)
@@ -612,13 +614,14 @@ class MirrorUseCaseTest {
         val decision = ResolveAutoMirrorDecisionUseCase()(
             dockActive = true,
             devices = listOf(localController(), externalController()),
-            settings = MirrorSettings(virtualMouse = true, configGeneration = 7L),
+            settings = MirrorSettings(virtualMouse = true, touchpadMouse = true, configGeneration = 7L),
             mirrorRunning = false,
         )
 
         val start = decision as AutoMirrorDecision.Start
         assertEquals(7L, start.request.configGeneration)
         assertTrue(start.request.virtualMouse)
+        assertTrue(start.request.touchpadMouse)
     }
 
     @Test
@@ -1182,6 +1185,10 @@ private class FakeMirrorSettingsRepository(
 
     override fun setComboHoldKillAppEnabled(enabled: Boolean) {
         state = state.copy(comboHoldKillApp = enabled)
+    }
+
+    override fun setTouchpadMouseEnabled(enabled: Boolean) {
+        state = state.copy(touchpadMouse = enabled)
     }
 
     override fun setVirtualMouseEnabled(enabled: Boolean) {

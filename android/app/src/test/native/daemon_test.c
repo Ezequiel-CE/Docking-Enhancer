@@ -27,6 +27,7 @@
 #include "../../main/native/sdl_map.c"
 #include "../../main/native/sdl_resolve.c"
 #include "../../main/native/sdl_scan.c"
+#include "../../main/native/touchpad.c"
 #include "../../main/native/usb_state.c"
 #include "../../main/native/vibrate_setting.c"
 
@@ -1391,12 +1392,11 @@ static void test_sdl_pump_interval_backs_off_when_idle(void) {
     CHECK(sdl_pump_interval_ms(600000) == 8);
 }
 
-static void test_sdl_map_drops_touchpad(void) {
+static void test_sdl_map_drops_what_it_does_not_carry(void) {
     struct sdl_map_state st;
     sdl_map_init(&st);
     struct input_event out[4];
-    CHECK(sdl_map_button(&st, 20, 1, out, 4) == 0);  // TOUCHPAD
-    CHECK(sdl_map_button(&st, 16, 1, out, 4) == 0);  // RIGHT_PADDLE1
+    CHECK(sdl_map_button(&st, 21, 1, out, 4) == 0);  // MISC2
     CHECK(sdl_map_axis(9, 5, out, 4) == 0);
 }
 
@@ -1404,7 +1404,7 @@ static void test_sdl_map_drops_touchpad(void) {
 // one in Select's place sends the touchpad click, and Capture sends Share. Only that pad is swapped,
 // told apart by the device version in its GUID (0x0179): SDL names every pad with these ids "PS4
 // Controller", so the name CRC is the same for all. A real DualShock (measured: 0x0100) keeps Share as
-// Select and its touchpad click dropped.
+// Select and its touchpad click apart.
 static void test_sdl_map_gamesir_ps4_swaps_select_and_capture(void) {
     CHECK(sdl_map_quirks_for_guid("03008fe54c050000cc09000079016800") == SDLM_QUIRK_TOUCHPAD_IS_SELECT);
     CHECK(sdl_map_quirks_for_guid("03008fe54c050000cc09000000016800") == 0);  // a real DualShock 4
@@ -1416,7 +1416,7 @@ static void test_sdl_map_gamesir_ps4_swaps_select_and_capture(void) {
     sdl_map_init(&st);
     struct input_event out[4];
     CHECK(sdl_map_button(&st, 4, 1, out, 4) == 1 && out[0].code == BTN_SELECT);  // BACK, a real DualShock
-    CHECK(sdl_map_button(&st, 20, 1, out, 4) == 0);
+    CHECK(sdl_map_button(&st, 20, 1, out, 4) == 1 && out[0].code == SDLM_CODE_TOUCHPAD);
 
     sdl_map_set_quirks(&st, SDLM_QUIRK_TOUCHPAD_IS_SELECT);
     CHECK(sdl_map_button(&st, 20, 1, out, 4) == 1 && out[0].type == EV_KEY && out[0].code == BTN_SELECT && out[0].value == 1);
@@ -2987,6 +2987,237 @@ static void the_heartbeat_tells_opening_from_running(void) {
     CHECK(access(path, F_OK) != 0);
 }
 
+// ---- the touchpad as a mouse ----------------------------------------------------------------------
+
+static int pointer_read_fd = -1;
+static int pointers_made = 0;
+static int fake_pointer(void) {
+    int fds[2];
+    if (pipe(fds) != 0) {
+        perror("pipe");
+        exit(2);
+    }
+    fcntl(fds[0], F_SETFL, O_NONBLOCK);
+    if (pointer_read_fd >= 0) close(pointer_read_fd);
+    pointer_read_fd = fds[0];
+    pointers_made++;
+    return fds[1];
+}
+
+static int read_pointer(struct input_event *out, int max) {
+    ssize_t got = read(pointer_read_fd, out, sizeof(*out) * (size_t)max);
+    return got <= 0 ? 0 : (int)(got / (ssize_t)sizeof(*out));
+}
+
+// A mirror of a pad with a touchpad, with the option as given and a pointer the test can read.
+static void touch_state(struct mirror_state *s, int on) {
+    fresh_state(s);
+    make_pointer = fake_pointer;
+    pointers_made = 0;
+    s->sdl_active = 1;
+    s->has_touchpad = 1;
+    struct config next;
+    running_config(s, &next);
+    next.touchpad_mouse = on;
+    apply_config(s, &next);
+}
+
+static void set_touchpad(struct mirror_state *s, int on) {
+    struct config next;
+    running_config(s, &next);
+    next.touchpad_mouse = on;
+    apply_config(s, &next);
+}
+
+static void send_event(struct mirror_state *s, unsigned short type, unsigned short code, int value) {
+    struct input_event ev = {.type = type, .code = code, .value = value};
+    CHECK(process_event(s, &ev) == 0);
+}
+
+// One report of one finger, as the SDL thread writes it.
+static void touch(struct mirror_state *s, int finger, enum sdl_map_touch_phase phase, float x, float y) {
+    struct input_event out[4];
+    int n = sdl_map_touch(finger, phase, x, y, out, 4);
+    CHECK(n > 0);
+    for (int i = 0; i < n; i++) {
+        CHECK(process_event(s, &out[i]) == 0);
+    }
+    send_event(s, EV_SYN, SYN_REPORT, 0);
+}
+
+static int sum_of(const struct input_event *ev, int count, unsigned short code) {
+    int sum = 0;
+    for (int i = 0; i < count; i++) {
+        if (ev[i].type == EV_REL && ev[i].code == code) sum += ev[i].value;
+    }
+    return sum;
+}
+
+static void a_finger_moves_the_pointer_without_a_jump(void) {
+    struct mirror_state s;
+    touch_state(&s, 1);
+    struct input_event out[32];
+    touch(&s, 0, SDLM_TOUCH_DOWN, 0.5f, 0.5f);
+    CHECK(read_pointer(out, 32) == 0);  // laying it down moves nothing
+    touch(&s, 0, SDLM_TOUCH_MOVE, 0.55f, 0.4f);
+    int n = read_pointer(out, 32);
+    CHECK(sum_of(out, n, REL_X) == 96 && sum_of(out, n, REL_Y) == -108);
+    CHECK(n > 0 && out[n - 1].type == EV_SYN);
+    touch(&s, 0, SDLM_TOUCH_UP, 0.55f, 0.4f);
+    touch(&s, 0, SDLM_TOUCH_DOWN, 0.1f, 0.9f);  // somewhere else: still no jump
+    CHECK(read_pointer(out, 32) == 0);
+    CHECK(!find_event(out, n, EV_KEY, BTN_LEFT, 1));  // and a tap is no click
+}
+
+static void the_rest_of_the_pad_keeps_playing(void) {
+    struct mirror_state s;
+    touch_state(&s, 1);
+    touch(&s, 0, SDLM_TOUCH_DOWN, 0.5f, 0.5f);
+    struct input_event out[16];
+    read_target(out, 16);
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    touch(&s, 0, SDLM_TOUCH_MOVE, 0.6f, 0.5f);
+    int n = read_target(out, 16);
+    CHECK(find_event(out, n, EV_KEY, BTN_SOUTH, 1));
+    for (int i = 0; i < n; i++) {
+        CHECK(out[i].type != EV_ABS);  // no touch ever reaches the game
+    }
+}
+
+static void two_fingers_scroll(void) {
+    struct mirror_state s;
+    touch_state(&s, 1);
+    struct input_event out[64];
+    touch(&s, 0, SDLM_TOUCH_DOWN, 0.4f, 0.2f);
+    touch(&s, 1, SDLM_TOUCH_DOWN, 0.6f, 0.2f);
+    for (int i = 1; i <= 10; i++) {
+        touch(&s, 0, SDLM_TOUCH_MOVE, 0.4f, 0.2f + 0.05f * (float)i);
+        touch(&s, 1, SDLM_TOUCH_MOVE, 0.6f, 0.2f + 0.05f * (float)i);
+    }
+    int n = read_pointer(out, 64);
+    CHECK(sum_of(out, n, REL_WHEEL) == 9);  // half the pad down: the content follows the fingers
+    CHECK(sum_of(out, n, REL_X) == 0 && sum_of(out, n, REL_Y) == 0);
+    // One finger lifts first. The other, still sliding, must not drag the pointer.
+    touch(&s, 1, SDLM_TOUCH_UP, 0.6f, 0.7f);
+    touch(&s, 0, SDLM_TOUCH_MOVE, 0.5f, 0.9f);
+    CHECK(read_pointer(out, 64) == 0);
+    touch(&s, 0, SDLM_TOUCH_UP, 0.5f, 0.9f);
+    touch(&s, 0, SDLM_TOUCH_DOWN, 0.5f, 0.5f);
+    touch(&s, 0, SDLM_TOUCH_MOVE, 0.6f, 0.5f);
+    n = read_pointer(out, 64);
+    CHECK(sum_of(out, n, REL_X) == 192);  // all lifted: one finger points again
+}
+
+static void the_touchpad_press_is_a_left_click(void) {
+    struct mirror_state s;
+    touch_state(&s, 1);
+    struct input_event out[16];
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 1);
+    int n = read_pointer(out, 16);
+    CHECK(find_event(out, n, EV_KEY, BTN_LEFT, 1));
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 0);
+    n = read_pointer(out, 16);
+    CHECK(find_event(out, n, EV_KEY, BTN_LEFT, 0));
+    CHECK(read_target(out, 16) == 0);  // never the game's
+}
+
+static void the_option_off_ignores_the_touchpad(void) {
+    struct mirror_state s;
+    touch_state(&s, 0);
+    CHECK(pointers_made == 0);
+    touch(&s, 0, SDLM_TOUCH_DOWN, 0.5f, 0.5f);
+    touch(&s, 0, SDLM_TOUCH_MOVE, 0.9f, 0.5f);
+    CHECK(s.mouse.uinput_fd == -1);
+    // Turned on with the finger down: what it moved before is not owed.
+    set_touchpad(&s, 1);
+    CHECK(pointers_made == 1);
+    struct input_event out[16];
+    touch(&s, 0, SDLM_TOUCH_MOVE, 0.9f, 0.55f);
+    int n = read_pointer(out, 16);
+    CHECK(sum_of(out, n, REL_X) == 0 && sum_of(out, n, REL_Y) == 54);
+}
+
+static void a_pad_without_a_touchpad_gets_no_pointer(void) {
+    struct mirror_state s;
+    touch_state(&s, 0);
+    s.has_touchpad = 0;
+    set_touchpad(&s, 1);
+    CHECK(pointers_made == 0);
+}
+
+// Adding or removing an input device cuts a vibration in progress, so the pointer is made once.
+static void one_pointer_serves_the_touchpad_and_mouse_mode(void) {
+    struct mirror_state s;
+    touch_state(&s, 1);
+    CHECK(pointers_made == 1);
+    enter_mouse_mode(&s);
+    CHECK(s.mouse.mode == 1 && pointers_made == 1);
+    leave_mouse_mode(&s);
+    CHECK(s.mouse.mode == 0 && s.mouse.uinput_fd >= 0);
+    enter_mouse_mode(&s);
+    CHECK(pointers_made == 1);
+    set_touchpad(&s, 0);  // Mouse mode still needs it
+    CHECK(s.mouse.uinput_fd >= 0);
+    leave_mouse_mode(&s);
+    CHECK(s.mouse.uinput_fd == -1);
+}
+
+static void turning_the_option_off_lets_go_of_the_click(void) {
+    struct mirror_state s;
+    touch_state(&s, 1);
+    struct input_event out[16];
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 1);
+    read_pointer(out, 16);
+    set_touchpad(&s, 0);
+    int n = read_pointer(out, 16);
+    CHECK(find_event(out, n, EV_KEY, BTN_LEFT, 0));
+    CHECK(s.mouse.uinput_fd == -1);
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 0);  // its release means nothing now
+}
+
+static void a_click_held_two_ways_ends_with_the_last(void) {
+    struct mirror_state s;
+    touch_state(&s, 1);
+    struct input_event out[32];
+    enter_mouse_mode(&s);
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 1);
+    read_pointer(out, 32);
+    send_event(&s, EV_KEY, BTN_SOUTH, 0);
+    int n = read_pointer(out, 32);
+    CHECK(!find_event(out, n, EV_KEY, BTN_LEFT, 0));
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    leave_mouse_mode(&s);  // A's share ends here, the touchpad's does not
+    n = read_pointer(out, 32);
+    CHECK(!find_event(out, n, EV_KEY, BTN_LEFT, 0));
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 0);
+    n = read_pointer(out, 32);
+    CHECK(find_event(out, n, EV_KEY, BTN_LEFT, 0));
+}
+
+static void the_end_of_the_run_lets_go_of_the_click(void) {
+    struct mirror_state s;
+    touch_state(&s, 1);
+    struct input_event out[16];
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 1);
+    read_pointer(out, 16);
+    mouse_destroy(&s.mouse);
+    int n = read_pointer(out, 16);
+    CHECK(find_event(out, n, EV_KEY, BTN_LEFT, 0));
+}
+
+static void the_config_carries_the_touchpad_option(void) {
+    struct config current, next;
+    default_config(&current);
+    read_triggers("{\"generation\": 1, \"touchpad_mouse\": true}", &current, &next);
+    CHECK(next.touchpad_mouse == 1);
+    current.touchpad_mouse = 1;
+    read_triggers("{\"generation\": 2}", &current, &next);
+    CHECK(next.touchpad_mouse == 1);
+    read_triggers("{\"generation\": 3, \"touchpad_mouse\": false}", &current, &next);
+    CHECK(next.touchpad_mouse == 0);
+}
+
 int main(void) {
     run_command = record_command;
     struct {
@@ -3049,7 +3280,7 @@ int main(void) {
         {"sdl map trigger range", test_sdl_map_trigger_range},
         {"sdl map face buttons match the odin", test_sdl_map_face_buttons_match_the_odin},
         {"sdl pump interval backs off when idle", test_sdl_pump_interval_backs_off_when_idle},
-        {"sdl map drops touchpad", test_sdl_map_drops_touchpad},
+        {"sdl map drops what it does not carry", test_sdl_map_drops_what_it_does_not_carry},
         {"sdl map gamesir ps4 swaps select and capture", test_sdl_map_gamesir_ps4_swaps_select_and_capture},
         {"sdl map display name", test_sdl_map_display_name},
         {"sdl axis ranges cover sticks and triggers", test_sdl_axis_ranges_cover_sticks_and_triggers},
@@ -3121,6 +3352,17 @@ int main(void) {
         {"battery not reported yet is unknown", battery_not_reported_yet_is_unknown},
         {"battery is read again soon when it matters", battery_is_read_again_soon_when_it_matters},
         {"heartbeat carries the battery", heartbeat_carries_the_battery},
+        {"a finger moves the pointer without a jump", a_finger_moves_the_pointer_without_a_jump},
+        {"the rest of the pad keeps playing", the_rest_of_the_pad_keeps_playing},
+        {"two fingers scroll", two_fingers_scroll},
+        {"the touchpad press is a left click", the_touchpad_press_is_a_left_click},
+        {"the option off ignores the touchpad", the_option_off_ignores_the_touchpad},
+        {"a pad without a touchpad gets no pointer", a_pad_without_a_touchpad_gets_no_pointer},
+        {"one pointer serves the touchpad and mouse mode", one_pointer_serves_the_touchpad_and_mouse_mode},
+        {"turning the option off lets go of the click", turning_the_option_off_lets_go_of_the_click},
+        {"a click held two ways ends with the last", a_click_held_two_ways_ends_with_the_last},
+        {"the end of the run lets go of the click", the_end_of_the_run_lets_go_of_the_click},
+        {"the config carries the touchpad option", the_config_carries_the_touchpad_option},
     };
     size_t count = sizeof(tests) / sizeof(tests[0]);
     for (size_t i = 0; i < count; i++) {

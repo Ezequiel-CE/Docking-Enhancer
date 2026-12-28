@@ -21,6 +21,7 @@ struct sdl_info {
     char guid[33];     // SDL's joystick GUID, 32 hex digits
     unsigned short vendor, product;
     int can_rumble;
+    int has_touchpad;
     int n;             // its order among the pads sharing its path (start fills it in)
 };
 

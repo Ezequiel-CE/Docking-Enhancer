@@ -3,6 +3,8 @@
 
 #include <linux/input.h>
 
+#include "touchpad.h"
+
 /*
  * Virtual mouse mode: the grabbed controller drives a self-created uinput pointer instead of the
  * target node.
@@ -26,7 +28,7 @@ struct axis {
 };
 
 struct mouse_state {
-    int uinput_fd;  // the pointer; exists only while [mode] is on
+    int uinput_fd;  // the pointer; exists while [mode] or [touch_on] is
     int touch_fd;   // cursor-hiding touch helper, created once per run and kept
     int mode;       // the pointer is live and the source is driving it
 
@@ -37,11 +39,18 @@ struct mouse_state {
     double residual_y;
     double wheel_accum;  // carry sub-click scroll between frames
 
-    int left_click_down;
+    // The pad's touchpad drives the pointer too. While it does, the pointer outlives [mode].
+    int touch_on;
+    struct touchpad touchpad;
+
+    int left_click_down;  // who holds it: CLICK_BUTTON, CLICK_TOUCHPAD, or both
     int right_click_down;
 
     struct axis left_x, left_y, right_x, right_y;
 };
+
+#define CLICK_BUTTON 1
+#define CLICK_TOUCHPAD 2
 
 /** What the caller must do about an event the pointer could not handle by itself. */
 enum mouse_action {
@@ -101,7 +110,20 @@ int mouse_create_touch_device(struct mouse_state *m);
  */
 int mouse_enter(struct mouse_state *m);
 
-/** Release held clicks, destroy the pointer, and flush the touch helper so the cursor hides at once. */
+/**
+ * Let the touchpad drive the pointer, or stop. The pointer is made here, once: adding or removing an
+ * input device mid-game cuts a vibration in progress, so it is never made per touch. Turning it off
+ * lets go of the touchpad's click, and takes the pointer away unless mouse mode is using it.
+ */
+void mouse_set_touchpad(struct mouse_state *m, int on);
+
+/**
+ * Take a touch, or the touchpad's click (`click_code`) while it drives the pointer. Returns 1 when the
+ * event was the touchpad's: nobody else should see it. Movement is written at the end of each report.
+ */
+int mouse_touch_event(struct mouse_state *m, const struct input_event *ev, unsigned short click_code);
+
+/** Release held clicks, destroy the pointer unless the touchpad drives it, and flush the touch helper so the cursor hides at once. */
 void mouse_leave(struct mouse_state *m);
 
 /** Emit accumulated cursor/scroll motion, at most once per frame interval. */

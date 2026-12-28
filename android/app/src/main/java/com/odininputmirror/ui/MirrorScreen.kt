@@ -524,10 +524,10 @@ private fun Options(
             Group("When docked", Modifier.width(300.dp)) {
                 state.console.screenOff?.let { on ->
                     val name = console.inSentence.removePrefix("the ").replaceFirstChar(Char::uppercase)
-                    DockRow("Screen off", "$name screen goes dark", on, onFocus) { viewModel.toggleScreenOff(!on) }
+                    SwitchRow("Screen off", "$name screen goes dark", on, onFocus) { viewModel.toggleScreenOff(!on) }
                 }
                 state.console.chargingSeparation?.let { on ->
-                    DockRow("Charging separation", "Skips the battery", on, onFocus) {
+                    SwitchRow("Charging separation", "Skips the battery", on, onFocus) {
                         viewModel.toggleChargingSeparation(!on)
                     }
                 }
@@ -578,27 +578,6 @@ private fun Tile(
             Box(Modifier.height(36.dp)) {
                 if (trigger != null) KeyCaps(trigger.codes.map(ButtonNames::label), dim)
             }
-        }
-    }
-}
-
-/** One of the console's own options: they work with or without a mirror, so they are never dimmed. */
-@Composable
-private fun DockRow(name: String, does: String, on: Boolean, onFocus: () -> Unit, onToggle: () -> Unit) {
-    FocusBox(
-        onClick = onToggle,
-        shape = CardShape,
-        modifier = Modifier.fillMaxWidth().height(76.dp).switchState(on),
-        background = Palette.surface,
-        role = Role.Switch,
-        onFocus = onFocus,
-    ) {
-        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(name, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                Text(does, color = Palette.textSecondary, fontSize = 17.sp, maxLines = 1)
-            }
-            SwitchMark(on)
         }
     }
 }
