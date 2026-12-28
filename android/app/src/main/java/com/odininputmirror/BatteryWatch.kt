@@ -17,7 +17,7 @@ class BatteryWatch {
     private var pending: Int? = null
     private var pendingSince = 0L
 
-    /** The level to announce now, if any. [padId] is null when the mirrored pad was not listed. */
+    /** The charge to announce now, as read, if a level was crossed. [padId] is null when the mirrored pad was not listed. */
     fun next(now: Long, running: Boolean, padId: String?, battery: PadBattery?): Int? {
         if (!running) {
             reset(null)
@@ -27,7 +27,8 @@ class BatteryWatch {
             if (this.padId != null) reset(padId)
             this.padId = padId
         }
-        val level = battery?.takeUnless { it.charging }?.let { LEVELS.firstOrNull { level -> it.percent <= level } }
+        val percent = battery?.takeUnless { it.charging }?.percent
+        val level = percent?.let { LEVELS.firstOrNull { level -> it <= level } }
         if (level == null || level >= said) {
             pending = null
             return null
@@ -42,7 +43,7 @@ class BatteryWatch {
         }
         pending = null
         said = level
-        return level
+        return percent
     }
 
     private fun reset(padId: String?) {

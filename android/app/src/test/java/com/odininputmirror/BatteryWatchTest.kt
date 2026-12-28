@@ -26,9 +26,17 @@ class BatteryWatchTest {
         assertEquals(emptyList<Int>(), hold(5))
     }
 
+    // A pad that counts in tens goes from 25 to 15: the warning says what the screen says.
     @Test
-    fun `starting below ten only says ten`() {
-        assertEquals(listOf(10), hold(8))
+    fun `the warning carries the charge read, not the level it crossed`() {
+        assertEquals(emptyList<Int>(), hold(25))
+        assertEquals(listOf(15), hold(15))
+        assertEquals(listOf(5), hold(5))
+    }
+
+    @Test
+    fun `starting below ten warns once`() {
+        assertEquals(listOf(8), hold(8))
         assertEquals(emptyList<Int>(), hold(15))
     }
 
@@ -42,7 +50,7 @@ class BatteryWatchTest {
     @Test
     fun `nothing is said while charging`() {
         assertEquals(emptyList<Int>(), hold(5, charging = true))
-        assertEquals(listOf(10), hold(5))
+        assertEquals(listOf(5), hold(5))
     }
 
     @Test
@@ -57,7 +65,7 @@ class BatteryWatchTest {
     // Down to 5 for a moment while already at 18: the lower level needs its own confirmation.
     @Test
     fun `each level is confirmed on its own`() {
-        assertEquals(listOf(20), hold(18))
+        assertEquals(listOf(18), hold(18))
         assertNull(watch.next(now + 2_500, true, "pad-a", PadBattery(5, false)))
         assertNull(watch.next(now + 5_000, true, "pad-a", PadBattery(18, false)))
     }
@@ -73,7 +81,7 @@ class BatteryWatchTest {
     // The heartbeat is unreadable for a tick or two around a daemon restart.
     @Test
     fun `a daemon restarted under a running mirror repeats nothing`() {
-        assertEquals(listOf(20), hold(18))
+        assertEquals(listOf(18), hold(18))
         now += 2_500
         assertNull(watch.next(now, running = true, padId = "pad-a", battery = null))
         assertEquals(emptyList<Int>(), hold(18))
@@ -81,18 +89,18 @@ class BatteryWatchTest {
 
     @Test
     fun `a new mirror session warns again`() {
-        assertEquals(listOf(10), hold(8))
+        assertEquals(listOf(8), hold(8))
         now += 2_500
         assertNull(watch.next(now, running = false, padId = null, battery = null))
-        assertEquals(listOf(10), hold(8))
+        assertEquals(listOf(8), hold(8))
     }
 
     @Test
     fun `another pad is another session`() {
-        assertEquals(listOf(10), hold(8, pad = "pad-a"))
+        assertEquals(listOf(8), hold(8, pad = "pad-a"))
         // Not listed for a moment is not another pad.
         assertEquals(emptyList<Int>(), hold(8, pad = null))
         assertEquals(emptyList<Int>(), hold(8, pad = "pad-a"))
-        assertEquals(listOf(10), hold(8, pad = "pad-b"))
+        assertEquals(listOf(8), hold(8, pad = "pad-b"))
     }
 }
