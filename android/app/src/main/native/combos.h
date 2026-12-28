@@ -2,7 +2,8 @@
  * The controller shortcuts: which buttons fire each action, and when.
  *
  * Two shapes. A HOLD fires once after its two buttons have been held together long enough, and lets
- * both through to the game meanwhile. A TAP (Back) swallows the button that completes it, so the game
+ * both through to the game meanwhile, except the quick menu's: input_mirror.c keeps the press that
+ * completes it back until it knows whether it was held. A TAP (Back) swallows the button that completes it, so the game
  * never sees it, and fires on the release of a short press.
  *
  * Codes are the SOURCE pad's, before any mapping.

@@ -3761,6 +3761,156 @@ static void the_menu_combo_leaves_the_shade_alone_in_mouse_mode(void) {
     run_command = record_command;
 }
 
+// What the game has been told since the last look, as "code value" pairs, reports left out.
+static const char *game_heard(void) {
+    static char text[256];
+    struct input_event out[32];
+    int n = read_target(out, 32);
+    text[0] = '\0';
+    for (int i = 0; i < n; i++) {
+        if (out[i].type != EV_KEY) continue;
+        size_t used = strlen(text);
+        snprintf(text + used, sizeof(text) - used, "%x %d,", out[i].code, out[i].value);
+    }
+    return text;
+}
+
+static void tap_time_passes(struct mirror_state *s) {
+    s->menu_tap.release_at_ms = now_ms() - 1;
+    finish_menu_tap(s);
+}
+
+static void combo_state(struct mirror_state *s) {
+    menu_state(s);
+    s->quick_menu = 1;
+    s->menu_trigger = TRIGGER_DEFAULT_MENU;
+}
+
+// Select + R1 is Save state in many RetroArch setups: opening the menu must not press it.
+static void the_menu_combo_opens_without_the_game_hearing_it(void) {
+    struct mirror_state s;
+    combo_state(&s);
+    send_event(&s, EV_KEY, BTN_SELECT, 1);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    CHECK(strcmp(game_heard(), "13a 1,") == 0);
+    s.menu_combo.armed_at_ms -= MENU_HOLD_MS + 1;
+    maybe_toggle_menu(&s);
+    CHECK(s.menu.open);
+    send_event(&s, EV_KEY, BTN_TR, 0);
+    send_event(&s, EV_KEY, BTN_SELECT, 0);
+    CHECK(strcmp(game_heard(), "13a 0,") == 0);
+    close_menu(&s, 1);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    CHECK(strcmp(game_heard(), "137 1,") == 0);
+    run_command = record_command;
+}
+
+static void a_short_menu_combo_reaches_the_game_as_a_tap(void) {
+    struct mirror_state s;
+    combo_state(&s);
+    send_event(&s, EV_KEY, BTN_SELECT, 1);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    game_heard();
+    send_event(&s, EV_KEY, BTN_TR, 0);
+    CHECK(strcmp(game_heard(), "137 1,") == 0);  // a game that looks once a frame has to find it down
+    CHECK(compute_loop_timeout(&s) <= MENU_TAP_MS);
+    send_event(&s, EV_KEY, BTN_SELECT, 0);  // both let go of at once: Select stays for the whole tap
+    CHECK(strcmp(game_heard(), "") == 0);
+    tap_time_passes(&s);
+    CHECK(strcmp(game_heard(), "137 0,13a 0,") == 0);
+    CHECK(!s.menu.open);
+
+    // Select let go of first, R1 still down.
+    send_event(&s, EV_KEY, BTN_SELECT, 1);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    send_event(&s, EV_KEY, BTN_SELECT, 0);
+    CHECK(strcmp(game_heard(), "13a 1,137 1,") == 0);
+    tap_time_passes(&s);
+    CHECK(strcmp(game_heard(), "13a 0,") == 0);
+    send_event(&s, EV_KEY, BTN_TR, 0);
+    CHECK(strcmp(game_heard(), "137 0,") == 0);
+    run_command = record_command;
+}
+
+static void quick_taps_of_the_menu_combo_all_count(void) {
+    struct mirror_state s;
+    combo_state(&s);
+    send_event(&s, EV_KEY, BTN_SELECT, 1);
+    for (int i = 0; i < 2; i++) {
+        send_event(&s, EV_KEY, BTN_TR, 1);
+        send_event(&s, EV_KEY, BTN_TR, 0);
+    }
+    tap_time_passes(&s);
+    CHECK(strcmp(game_heard(), "13a 1,137 1,137 0,137 1,137 0,") == 0);
+    run_command = record_command;
+}
+
+static void a_button_is_held_back_only_for_the_menu_combo(void) {
+    struct mirror_state s;
+    combo_state(&s);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    CHECK(strcmp(game_heard(), "137 1,") == 0);
+    send_event(&s, EV_KEY, BTN_TR, 0);
+    CHECK(strcmp(game_heard(), "137 0,") == 0);
+    send_event(&s, EV_KEY, BTN_SELECT, 1);
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    CHECK(strcmp(game_heard(), "13a 1,130 1,") == 0);
+    send_event(&s, EV_KEY, BTN_SOUTH, 0);
+    s.quick_menu = 0;
+    game_heard();
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    CHECK(strcmp(game_heard(), "137 1,") == 0);
+
+    // The user's own pair, in either order: what completes it waits.
+    combo_state(&s);
+    s.menu_trigger = pair(BTN_TL, BTN_TR);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    send_event(&s, EV_KEY, BTN_TL, 1);
+    CHECK(strcmp(game_heard(), "137 1,") == 0);
+
+    // The menu switched off meanwhile: nothing is waiting for it any more.
+    struct config next;
+    running_config(&s, &next);
+    next.binding_count = s.mapping.count;
+    memcpy(next.bindings, s.mapping.entries, sizeof(next.bindings[0]) * (size_t)s.mapping.count);
+    next.quick_menu = 0;
+    apply_config(&s, &next);
+    CHECK(strcmp(game_heard(), "136 1,") == 0);
+    send_event(&s, EV_KEY, BTN_TL, 0);
+    CHECK(strcmp(game_heard(), "136 0,") == 0);
+    run_command = record_command;
+}
+
+// A new table of buttons in the middle of the tap: its releases are still owed to the game.
+static void a_table_changed_mid_tap_leaves_nothing_held(void) {
+    struct mirror_state s;
+    combo_state(&s);
+    send_event(&s, EV_KEY, BTN_SELECT, 1);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    send_event(&s, EV_KEY, BTN_TR, 0);
+    send_event(&s, EV_KEY, BTN_SELECT, 0);
+    struct config next;
+    running_config(&s, &next);
+    next.binding_count = 1;
+    next.bindings[0] = row_of(BTN_TL, SHORTCUT_BACK);
+    apply_config(&s, &next);
+    CHECK(!s.key_down[BTN_TR] && !s.key_down[BTN_SELECT]);
+    run_command = record_command;
+}
+
+static void a_short_menu_combo_still_opens_the_shade_in_mouse_mode(void) {
+    struct mirror_state s;
+    combo_state(&s);
+    enter_mouse_mode(&s);
+    send_event(&s, EV_KEY, BTN_SELECT, 1);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    CHECK(last_command[0] == '\0');
+    send_event(&s, EV_KEY, BTN_TR, 0);
+    CHECK(strstr(last_command, "statusbar") != NULL);
+    leave_mouse_mode(&s);
+    run_command = record_command;
+}
+
 static void the_menu_combo_is_off_until_asked_for(void) {
     struct mirror_state s;
     menu_state(&s);
@@ -4026,6 +4176,12 @@ int main(void) {
         {"what opened the menu closes it", what_opened_the_menu_closes_it},
         {"the menu combo is off until asked for", the_menu_combo_is_off_until_asked_for},
         {"the menu combo leaves the shade alone in mouse mode", the_menu_combo_leaves_the_shade_alone_in_mouse_mode},
+        {"the menu combo opens without the game hearing it", the_menu_combo_opens_without_the_game_hearing_it},
+        {"a short menu combo reaches the game as a tap", a_short_menu_combo_reaches_the_game_as_a_tap},
+        {"quick taps of the menu combo all count", quick_taps_of_the_menu_combo_all_count},
+        {"a button is held back only for the menu combo", a_button_is_held_back_only_for_the_menu_combo},
+        {"a table changed mid tap leaves nothing held", a_table_changed_mid_tap_leaves_nothing_held},
+        {"a short menu combo still opens the shade in mouse mode", a_short_menu_combo_still_opens_the_shade_in_mouse_mode},
         {"a menu nobody shows gives the controller back", a_menu_nobody_shows_gives_the_controller_back},
         {"nothing else fires under the menu", nothing_else_fires_under_the_menu},
         {"the menu reads the buttons as they were when it opened", the_menu_reads_the_buttons_as_they_were_when_it_opened},

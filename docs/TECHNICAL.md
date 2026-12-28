@@ -180,7 +180,9 @@ pad SDL reports touches for (PS4, PS5) and has no command-line flag. The daemon 
 when the option comes on and keeps it until it goes off or the run ends, sharing it with Mouse mode:
 adding or removing an input device cuts a vibration in progress.
 
-`quick_menu` turns the menu's combo on. A button given shortcut `1` opens the menu either way.
+`quick_menu` turns the menu's combo on. A button given shortcut `1` opens the menu either way. The press that
+completes the combo is held back: held for half a second it opens the menu and the game never gets it,
+let go of sooner it reaches the game as a 50 ms tap.
 
 Extra buttons arrive on codes of their own: `KEY_RECORD` (Share, Capture, the PS5's mic), the paddles on
 `BTN_TRIGGER_HAPPY5` to `8` as xpad numbers them (right upper and lower, left upper and lower), and the

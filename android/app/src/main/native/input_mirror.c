@@ -53,6 +53,9 @@ static const long long MOUSE_TOGGLE_HOLD_MS = 500;
 
 // The quick menu's combo is held as long.
 static const long long MENU_HOLD_MS = 500;
+// How long a button held back for the menu's combo then stays down in the game, when the combo was let
+// go of too soon. A game that reads the pad once a frame misses a press shorter than one.
+static const long long MENU_TAP_MS = 50;
 
 // Home-as-Back sends Back only for a press shorter than this. Holding Home is how many pads power
 // off (8BitDo ~3 s), and that hold ends in a release, either the user letting go or the one the
@@ -338,6 +341,17 @@ struct key_hold {
     int origin;  // the binding's row, or MAX_BINDINGS + the source's code for a button none claims
 };
 
+// The press that completes the menu's combo waits until it is known what it was: held, it opened the
+// menu and the game never hears of it; let go of sooner, the game gets it as a tap.
+struct menu_tap {
+    int withheld;
+    struct input_event press;
+    // The tap being delivered: the releases of the combo's buttons, kept until it has lasted.
+    struct input_event owed[TRIGGER_MAX_KEYS];
+    int owed_count;
+    long long release_at_ms;
+};
+
 struct mirror_state {
     int source_fd;
     int target_fd;
@@ -368,6 +382,7 @@ struct mirror_state {
     int quick_menu;
     struct trigger menu_trigger;
     struct hold_combo menu_combo;
+    struct menu_tap menu_tap;
     struct quick_menu menu;
 
     // Buttons whose press ran a shortcut: the rest of that press is swallowed, whatever the table has
@@ -631,6 +646,7 @@ static void forget_holds(struct mirror_state *s) {
  * is up, and the game underneath would sit there holding a direction nobody is pressing.
  */
 static void release_target_holds(struct mirror_state *s) {
+    memset(&s->menu_tap, 0, sizeof(s->menu_tap));
     for (int code = 0; code < KEY_CNT; code++) {
         if (s->key_down[code]) {
             emit_event(s->target_fd, EV_KEY, (unsigned short)code, 0);
@@ -709,6 +725,12 @@ static int compute_loop_timeout(const struct mirror_state *s) {
     }
     if (s->menu.open && timeout_ms > 500) {
         timeout_ms = 500;
+    }
+    if (s->menu_tap.owed_count > 0) {
+        long long left = s->menu_tap.release_at_ms - now_ms();
+        if (left < timeout_ms) {
+            timeout_ms = left > 0 ? (int)left : 0;
+        }
     }
     // A rumble on a usbfs pad has no kernel timer to end it: wake up when its stop is due.
     long long due = motor_out_due(&s->pad);
@@ -841,6 +863,9 @@ static void rumble_sync(struct mirror_state *s) {
     s->rumble_state = RUMBLE_OK;
 }
 
+static int deliver_withheld_press(struct mirror_state *s);
+static int deliver_owed_releases(struct mirror_state *s);
+
 /*
  * Adopt a freshly parsed config.
  *
@@ -852,6 +877,11 @@ static void rumble_sync(struct mirror_state *s) {
  * Turning a flag ON needs no such care — every feature here starts from an idle state.
  */
 static void apply_config(struct mirror_state *s, const struct config *next) {
+    // A press waiting for a menu that is now off, or on other buttons, is an ordinary one.
+    if (s->quick_menu != next->quick_menu || !trigger_same(&s->menu_trigger, &next->menu_trigger)) {
+        deliver_withheld_press(s);
+    }
+    deliver_owed_releases(s);  // while the table they were pressed under is still the one in force
     if (s->virtual_mouse && !next->virtual_mouse) {
         if (s->mouse.mode) {
             leave_mouse_mode(s);
@@ -1233,6 +1263,86 @@ static int forward_event(struct mirror_state *s, const struct input_event *ev) {
     return 0;
 }
 
+// Hand an event to whoever has the controller: the pointer, or the game.
+static int deliver_event(struct mirror_state *s, const struct input_event *event) {
+    if (s->mouse.mode) {
+        // The pointer reports back what it cannot do itself. R1 asks for the notification
+        // shade because a mouse has no way to drag it down; the commands are idempotent
+        // enough that a stale view of it just costs the user one extra press.
+        if (mouse_handle_event(&s->mouse, event) == MOUSE_ACTION_TOGGLE_SHADE) {
+            run_command(s->shade_open ? "cmd statusbar collapse"
+                                      : "cmd statusbar expand-notifications");
+            s->shade_open = !s->shade_open;
+        }
+        return 0;
+    }
+    return forward_event(s, event);
+}
+
+static int deliver_owed_releases(struct mirror_state *s) {
+    struct menu_tap *tap = &s->menu_tap;
+    int count = tap->owed_count;
+    tap->owed_count = 0;
+    for (int i = 0; i < count; i++) {
+        if (deliver_event(s, &tap->owed[i]) != 0) {
+            return -1;
+        }
+        emit_event(s->target_fd, EV_SYN, SYN_REPORT, 0);
+    }
+    return 0;
+}
+
+// Checked every loop: once the tap has lasted, its releases follow.
+static int finish_menu_tap(struct mirror_state *s) {
+    return s->menu_tap.owed_count > 0 && now_ms() >= s->menu_tap.release_at_ms ? deliver_owed_releases(s) : 0;
+}
+
+static int deliver_withheld_press(struct mirror_state *s) {
+    if (!s->menu_tap.withheld) {
+        return 0;
+    }
+    s->menu_tap.withheld = 0;
+    int result = deliver_event(s, &s->menu_tap.press);
+    emit_event(s->target_fd, EV_SYN, SYN_REPORT, 0);
+    return result;
+}
+
+// Keep the press that completes the menu's combo from the game (see struct menu_tap). Returns 1 if the
+// event was taken, 0 if it goes on as usual, -1 when the target can no longer be written.
+static int hold_back_for_menu(struct mirror_state *s, const struct input_event *ev) {
+    struct menu_tap *tap = &s->menu_tap;
+    if (ev->type != EV_KEY || (!trigger_key_matches(s->menu_trigger.codes[0], ev->code) &&
+                               !trigger_key_matches(s->menu_trigger.codes[1], ev->code))) {
+        return 0;
+    }
+    if (tap->withheld) {
+        if (ev->value != 0) {
+            return 1;
+        }
+        if (deliver_withheld_press(s) != 0) {
+            return -1;
+        }
+        tap->release_at_ms = now_ms() + MENU_TAP_MS;
+        tap->owed[tap->owed_count++] = *ev;
+        return 1;
+    }
+    if (tap->owed_count > 0) {
+        if (ev->value == 0 && tap->owed_count < TRIGGER_MAX_KEYS) {
+            tap->owed[tap->owed_count++] = *ev;
+            return 1;
+        }
+        if (deliver_owed_releases(s) != 0) {
+            return -1;
+        }
+    }
+    if (ev->value == 1 && s->quick_menu && hold_combo_pending(&s->menu_combo)) {
+        tap->withheld = 1;
+        tap->press = *ev;
+        return 1;
+    }
+    return 0;
+}
+
 // Everything one source event does: the capture step, the combos, Back, the pointer, and forwarding.
 // Shared by the evdev and usbfs sources. Returns -1 when the target can no longer be written, which
 // ends the run.
@@ -1286,26 +1396,11 @@ static int process_event(struct mirror_state *s, struct input_event *event) {
         return 0;
     }
 
-    if (s->mouse.mode) {
-        // The press that completes the menu's combo is not also a click, or R1's notification shade.
-        if (s->quick_menu && event->type == EV_KEY && event->value == 1 && hold_combo_pending(&s->menu_combo)) {
-            return 0;
-        }
-        // The pointer reports back what it cannot do itself. R1 asks for the notification
-        // shade because a mouse has no way to drag it down; the commands are idempotent
-        // enough that a stale view of it just costs the user one extra press.
-        if (mouse_handle_event(&s->mouse, event) == MOUSE_ACTION_TOGGLE_SHADE) {
-            run_command(s->shade_open ? "cmd statusbar collapse"
-                                      : "cmd statusbar expand-notifications");
-            s->shade_open = !s->shade_open;
-        }
-        return 0;
+    int held_back = hold_back_for_menu(s, event);
+    if (held_back != 0) {
+        return held_back < 0 ? -1 : 0;
     }
-
-    if (forward_event(s, event) != 0) {
-        return -1;
-    }
-    return 0;
+    return deliver_event(s, event);
 }
 
 // The source's buttons and axes as they are now. A pointer only so the host tests can stand in.
@@ -2281,6 +2376,7 @@ int main(int argc, char **argv) {
         maybe_fire_kill_combo(&s);
         maybe_fire_close_shortcut(&s);
         maybe_toggle_menu(&s);
+        finish_menu_tap(&s);
         if (quick_menu_expired(&s.menu, now_ms())) {
             fprintf(stderr, "menu: nobody is showing it; resuming forwarding\n");
             close_menu(&s, 1);
