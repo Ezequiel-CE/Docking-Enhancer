@@ -17,6 +17,7 @@ class StandIn(ExtrasCheck):
     def __init__(self, fault=None):
         self.passed, self.failed, self.fault = 0, [], fault
         self.rows, self.held, self.down = [], 0, set()
+        self.lines, self.menu_open, self.mouse, self.options = [], False, False, {}
 
     def begin(self, mode):
         self.codes = {**KEYS, **EXTRA_CODES[mode]}
@@ -26,8 +27,38 @@ class StandIn(ExtrasCheck):
     def announced(self):
         return [] if self.fault == "silent" else list(EXTRA_CODES["ps5edge"].values())
 
-    def bind(self, rows):
-        self.rows = rows
+    def bind(self, rows, **options):
+        self.rows, self.options = rows, options
+
+    def sh(self, command):  # only ever empties the menu file here
+        self.lines = []
+
+    def menu(self):
+        return list(self.lines)
+
+    def pointer(self):
+        return self.mouse
+
+    def toggle_menu(self):
+        self.menu_open = not self.menu_open
+        self.lines = ["open"] if self.menu_open else self.lines + ["close"]
+
+    # What pressing these runs, and what the menu hears of it.
+    def run_shortcuts(self, before, now, seconds):
+        for row in self.rows:
+            if row[3] == 4 and any(c == row[1] and now & ~before & BUTTONS[n] for n, c in self.codes.items()):
+                if row[4] == extras_check.MENU:
+                    self.toggle_menu()
+                elif row[4] == extras_check.MOUSE and self.fault != "no mouse":
+                    self.mouse = not self.mouse
+        combo = parse_buttons("back+l3")
+        if (self.options.get("quick_menu") or self.fault == "combo always") and now & combo == combo:
+            self.toggle_menu()
+        if self.menu_open:
+            for bits, value in ((before & ~now, 0), (now & ~before, 1)):
+                self.lines += [f"{n} {value}" for n in ("a", "b") if bits & BUTTONS[n]]
+        if self.menu_open and seconds >= 5 and self.fault != "menu stays":
+            self.toggle_menu()
 
     def targets(self, bits):
         out = set()
@@ -43,13 +74,16 @@ class StandIn(ExtrasCheck):
                     out.add(code)
             elif row[3] == 0:
                 out.add(row[4])
+            elif row[3] == 4 and self.fault == "shortcut leaks":
+                out.add(code)
             elif self.fault == "leaks":
                 out.add(code)
         return out
 
     def hold(self, names="", seconds=0):
         before, self.held = self.held, parse_buttons(names) if names else 0
-        now = self.targets(self.held)
+        self.run_shortcuts(before, self.held, seconds)
+        now = set() if self.menu_open and self.fault != "menu leaks" else self.targets(self.held)
         if self.fault == "early release" and self.held and self.targets(before & ~self.held):
             now -= self.targets(before & ~self.held)
         events = [(1, c, 0) for c in sorted(self.down - now)] + [(1, c, 1) for c in sorted(now - self.down)]
@@ -82,7 +116,8 @@ class ExtrasTest(unittest.TestCase):
             self.assertEqual(failures(mode), [], mode)
 
     def test_each_fault_is_noticed(self):
-        for fault in ("swapped", "leaks", "repeats", "early release", "find leaks", "unplug", "stop"):
+        for fault in ("swapped", "leaks", "repeats", "early release", "find leaks", "unplug", "stop", "shortcut leaks",
+                      "no mouse", "menu leaks", "menu stays", "combo always"):
             for mode in extras_check.EXTRA_CODES:
                 self.assertNotEqual(failures(mode, fault), [], f"{fault} on {mode}")
         self.assertNotEqual(failures("ps5edge", "silent"), [])

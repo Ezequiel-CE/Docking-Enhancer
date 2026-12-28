@@ -3,15 +3,15 @@
 As a DualSense Edge, which SDL reads, and as an 8BitDo Ultimate 2C, which the kernel reads: each button
 does what its row of the table says and nothing without one; held, let go, together and with others; let
 go by an unplug or a stop; and what "Find a button" hears from a button, from one the pad swallows and from
-one it sends as a copy of another.
+one it sends as a copy of another. Then as a shortcut, as the quick menu, and as what another button does.
 
   python tools/pico-pad/test/extras_check.py <adb serial> [mode...]
 
 Same needs as odin_check.py, and like it stops the app: open it again afterwards. extras_test.py runs these
 same steps on the PC against a stand-in.
 
-Left out until the app and the daemon have them: an extra as Back, Home, Recent apps, Mouse mode, Close app
-or Quick menu, and L4 or R4 as what another button does.
+Back, Home and Recent apps really run, so whatever is open gets them. Close app is only tapped, which must
+close nothing: holding it would close what is in front. The panel itself is the app's, which is stopped here.
 """
 import json
 import sys
@@ -25,6 +25,8 @@ from pad import parse_buttons
 EDGE = dict(l4=0x2c6, r4=0x2c4, fnl=0x2c7, fnr=0x2c5)
 EIGHTBITDO = dict(l4=0x132, r4=0x135)
 EXTRA_CODES = {"ps5edge": EDGE, "ps5edgebt": EDGE, "8bitdobt": EIGHTBITDO, "8bitdo": EIGHTBITDO}
+SIDES = dict(l4=0x132, r4=0x135)  # what the built-in pad calls them
+MENU, BACK, HOME, RECENTS, MOUSE, CLOSE = range(1, 7)  # enum shortcut in config.h
 SETTLE = 0.6  # a report over Bluetooth can take 0.4 s, and an event that should not come needs time to show
 
 
@@ -54,7 +56,7 @@ class ExtrasCheck(Check):
 
     def launch(self, mode):
         source, hide, _ = self.source()
-        self.start(source, hide, f"--capture-file {TMP}/capture")
+        self.start(source, hide, f"--capture-file {TMP}/capture --menu-file {TMP}/menu")
         self.until(lambda: self.running() or not self.alive(), 6)
         return self.ok(f"{mode}: the mirror starts", self.alive(), self.sh(f"tail -3 {TMP}/log"))
 
@@ -65,10 +67,10 @@ class ExtrasCheck(Check):
     def order(self, text):
         self.sh(f"timeout 1 sh -c 'echo {text} > {TMP}/ctl'")
 
-    def bind(self, rows):
+    def bind(self, rows, **options):
         self.generation += 1
         config = dict(generation=self.generation, home_as_back=False, rumble=True, rumble_strength=100,
-                      activation_buzz=False, mapping=dict(bindings=rows))
+                      activation_buzz=False, mapping=dict(bindings=rows), **options)
         self.sh(f"echo '{json.dumps(config)}' > {TMP}/config.tmp; mv {TMP}/config.tmp {TMP}/config.json")
         self.order("reload")
         if self.until(lambda: f"generation {self.generation}" in self.heartbeat().splitlines(), 4) is None:
@@ -89,6 +91,14 @@ class ExtrasCheck(Check):
         events = self.hold(names) + self.hold()
         self.order("capture off")
         return self.sh(f"cat {TMP}/capture"), events
+
+    def menu(self):
+        """What the daemon told the app's panel since the menu opened."""
+        lines = self.sh(f"cat {TMP}/menu 2>/dev/null").split("\n")
+        return ["open" if l.startswith("open ") else l for l in lines if l]
+
+    def pointer(self):
+        return self.sh("grep -c 'Docking Enhancer Mouse' /proc/bus/input/devices") != "0"
 
     def leave(self, how):
         """Unplug the pad or stop the mirror with L4 held; the key events it caused."""
@@ -159,10 +169,63 @@ class ExtrasCheck(Check):
             self.ok(f"{mode}: find a button, pressing {names}", heard == want, heard)
             self.same(f"{mode}: find a button, {names} stays out of the game", events, [])
 
+        self.shortcuts(mode, codes)
+        self.sides(mode, codes)
+        self.bind(table)
         self.same(f"{mode}: unplugged with l4 held, a is let go", self.leave("unplug"), up("a"))
         self.bind(table)
         self.same(f"{mode}: works again after the replug", self.hold("l4") + self.hold(), sorted(down("a") + up("a")))
         self.same(f"{mode}: stopped with l4 held, a is let go", self.leave("stop"), up("a"))
+
+    def shortcuts(self, mode, codes):
+        def row(name, shortcut):
+            return [0, codes[name], 0, 4, shortcut, 0]
+
+        for shortcut, what in ((BACK, "Back"), (HOME, "Home"), (RECENTS, "Recent apps"), (CLOSE, "a tap of Close app")):
+            self.bind([row("l4", shortcut)])
+            self.same(f"{mode}: l4 as {what} sends the game nothing", self.hold("l4") + self.hold(), [])
+
+        self.bind([row("l4", MOUSE)])
+        self.ok(f"{mode}: no pointer before Mouse mode", not self.pointer())
+        self.same(f"{mode}: l4 as Mouse mode sends the game nothing", self.hold("l4") + self.hold(), [])
+        self.ok(f"{mode}: and turns it on", self.pointer())
+        self.same(f"{mode}: again, nothing", self.hold("l4") + self.hold(), [])
+        self.ok(f"{mode}: and turns it off", not self.pointer())
+
+        self.bind([row("l4", MENU)])
+        self.hold("a")
+        self.same(f"{mode}: the menu opening lets go of a", self.hold("a+l4"), up("a"))
+        self.hold()
+        self.same(f"{mode}: with the menu open the game gets nothing", self.hold("b") + self.hold("x") + self.hold(), [])
+        self.ok(f"{mode}: the menu gets it", self.menu()[:1] == ["open"] and self.menu()[-2:] == ["b 1", "b 0"], self.menu())
+        self.same(f"{mode}: l4 again, nothing", self.hold("l4") + self.hold(), [])
+        self.ok(f"{mode}: and the menu closes", self.menu()[-1:] == ["close"], self.menu())
+        self.same(f"{mode}: the game has the pad back", self.hold("b") + self.hold(), sorted(down("b") + up("b")))
+
+        self.hold("l4")
+        self.hold("", 6)
+        self.ok(f"{mode}: a menu nobody shows closes by itself", self.menu()[-1:] == ["close"], self.menu())
+        self.same(f"{mode}: and the pad comes back", self.hold("b") + self.hold(), sorted(down("b") + up("b")))
+
+        for on in (True, False):
+            self.sh(f": > {TMP}/menu")
+            self.bind([], quick_menu=on, triggers=dict(menu=[KEYS["back"], KEYS["l3"]]))
+            self.hold("back+l3", 0.5)
+            self.hold()
+            opened = self.menu()[:1] == ["open"]
+            self.ok(f"{mode}: select + l3 {'opens' if on else 'does not open'} the menu", opened == on, self.menu())
+            if opened:
+                self.hold("back+l3", 0.5)
+                self.hold()
+                self.ok(f"{mode}: and closes it", self.menu()[-1:] == ["close"], self.menu())
+
+    def sides(self, mode, codes):
+        """An ordinary button, and the extra itself, as the console's own L4 and R4."""
+        for name, code in SIDES.items():
+            self.bind([[0, KEYS["x"], 0, 0, code, 0], [0, codes[name], 0, 0, code, 0]])
+            for source in ("x", name):
+                self.same(f"{mode}: {source} as {name}", self.hold(source), [(1, code, 1)])
+                self.same(f"{mode}: {source} lets go of {name}", self.hold(), [(1, code, 0)])
 
 
 def main():
