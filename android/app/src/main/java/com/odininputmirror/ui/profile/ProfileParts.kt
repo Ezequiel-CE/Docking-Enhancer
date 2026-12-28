@@ -1,9 +1,13 @@
 package com.odininputmirror.ui.profile
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.wrapContentSize
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -11,12 +15,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import com.odininputmirror.domain.model.PadFamily
 import com.odininputmirror.domain.model.SlotIcon
+import com.odininputmirror.domain.profile.Shortcut
+import com.odininputmirror.domain.profile.SideButton
 import com.odininputmirror.ui.PromptGlyph
 import com.odininputmirror.ui.promptFontFamily
 import com.odininputmirror.ui.theme.Palette
@@ -86,6 +93,32 @@ private val NINTENDO_GLYPHS: Map<SlotIcon, String> = mapOf(
     SlotIcon.VIEW to PromptGlyph.MINUS,
     SlotIcon.MENU to PromptGlyph.PLUS,
 )
+
+internal val SlotIcon.isStickDirection: Boolean
+    get() = when (this) {
+        SlotIcon.LEFT_STICK_UP, SlotIcon.LEFT_STICK_DOWN, SlotIcon.LEFT_STICK_LEFT, SlotIcon.LEFT_STICK_RIGHT,
+        SlotIcon.RIGHT_STICK_UP, SlotIcon.RIGHT_STICK_DOWN, SlotIcon.RIGHT_STICK_LEFT, SlotIcon.RIGHT_STICK_RIGHT,
+        -> true
+        else -> false
+    }
+
+internal val Shortcut.title: String
+    get() = when (this) {
+        Shortcut.QUICK_MENU -> "Quick menu"
+        Shortcut.BACK -> "Back"
+        Shortcut.HOME -> "Home"
+        Shortcut.RECENTS -> "Recent apps"
+        Shortcut.MOUSE -> "Mouse mode"
+        Shortcut.CLOSE_APP -> "Close app"
+    }
+
+/** How the button is pressed for it. */
+internal val Shortcut.how: String
+    get() = when (this) {
+        Shortcut.MOUSE -> "Tap on / off"
+        Shortcut.CLOSE_APP -> "Hold 3 s"
+        else -> "Tap"
+    }
 
 /** What the control is called on a [family] pad. [short] is what fits printed on the drawing. */
 internal fun padName(icon: SlotIcon, family: PadFamily = PadFamily.XBOX, short: Boolean = false): String = when (icon) {
@@ -160,5 +193,16 @@ internal fun ControlGlyph(icon: SlotIcon, size: Dp, family: PadFamily = PadFamil
             softWrap = false,
             overflow = androidx.compose.ui.text.style.TextOverflow.Visible,
         )
+    }
+}
+
+/** A side button, as the label printed on one: the font has no glyph for them. */
+@Composable
+internal fun SideGlyph(button: SideButton, height: Dp) {
+    Box(
+        Modifier.height(height).background(Palette.textPrimary, RoundedCornerShape(8.dp)).padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text(button.name, color = Palette.screen, fontSize = (height.value * 0.66f).sp, fontWeight = FontWeight.Bold, maxLines = 1)
     }
 }

@@ -13,14 +13,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Paint
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
@@ -36,6 +39,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.odininputmirror.domain.model.PadFamily
 import com.odininputmirror.domain.model.SlotIcon
+import com.odininputmirror.domain.profile.ExtraRole
 import com.odininputmirror.domain.profile.StickPositions
 import com.odininputmirror.ui.profile.padName
 import com.odininputmirror.ui.profile.printedColour
@@ -101,6 +105,10 @@ private val PadFamily.shape: PadShape
         PadFamily.NINTENDO -> NINTENDO
     }
 
+// On the PlayStation controller.
+private val TOUCHPAD_AT = Offset(234f, 94f)
+private val TOUCHPAD_SIZE = Size(172f, 96f)
+
 private val DPAD_ARM = svgPath("M-14 -40Q-14 -47 -7 -47H7Q14 -47 14 -40V-23L0 -7L-14 -23Z")
 private val NINTENDO_GRIPS = svgPath("M58 196C104 240 138 300 160 366M582 196C536 240 502 300 480 366")
 
@@ -123,6 +131,23 @@ private val RIGHT_STICK_WAYS = mapOf(
     SlotIcon.RIGHT_STICK_RIGHT to Offset(1f, 0f),
 )
 
+/** The extra buttons a drawing has a place for, by the name each goes by. */
+internal enum class ExtraSpot(val label: String) {
+    L4("L4"),
+    R4("R4"),
+    L5("L5"),
+    R5("R5"),
+    TOUCHPAD(ExtraRole.TOUCHPAD.label),
+    ;
+
+    companion object {
+        /** Null for one nobody knows the place of. */
+        fun of(label: String): ExtraSpot? = entries.firstOrNull { it.label == label }
+    }
+}
+
+internal enum class ExtraLook { IDLE, ASSIGNED, SELECTED }
+
 /**
  * The connected controller, drawn the way its [family] looks. Only a picture: the controls in [lit]
  * light up in [light] and a lit stick leans that way, or follows [sticks] when it says where
@@ -141,6 +166,8 @@ internal fun ControllerDrawing(
     pulsing: Boolean = false,
     /** Read while drawing, so a moving stick only draws the picture again. */
     sticks: () -> StickPositions? = { null },
+    /** Its extra buttons, seen through it, with everything else dimmed; null to leave them out. */
+    extras: Map<ExtraSpot, ExtraLook>? = null,
 ) {
     val measurer = rememberTextMeasurer(cacheSize = 32)
     val glow = if (pulsing) {
@@ -161,7 +188,7 @@ internal fun ControllerDrawing(
     ) {
         scale(size.width / ART_WIDTH, pivot = Offset.Zero) {
             translate(top = ART_TOP) {
-                PadPainter(this, family, shape, lit, lerp(Palette.part, light, glow), marked, measurer, sticks()).paint()
+                PadPainter(this, family, shape, lit, lerp(Palette.part, light, glow), marked, measurer, sticks(), extras).paint()
             }
         }
     }
@@ -176,8 +203,52 @@ private class PadPainter(
     private val marked: Set<SlotIcon>,
     private val measurer: TextMeasurer,
     private val sticks: StickPositions?,
+    private val extras: Map<ExtraSpot, ExtraLook>?,
 ) {
     fun paint() {
+        if (extras == null) return standard()
+        // Its bounds are the sheet's, which starts above the body.
+        val sheet = Rect(0f, -ART_TOP, ART_WIDTH, ART_HEIGHT - ART_TOP)
+        scope.drawIntoCanvas { canvas ->
+            canvas.saveLayer(sheet, Paint().apply { alpha = 0.38f })
+            standard()
+            canvas.restore()
+        }
+        extras.forEach { (spot, look) -> extra(spot, look) }
+    }
+
+    private fun extra(spot: ExtraSpot, look: ExtraLook) = with(scope) {
+        val fill = when (look) {
+            ExtraLook.IDLE -> Palette.part
+            ExtraLook.ASSIGNED -> Palette.custom
+            ExtraLook.SELECTED -> Palette.focus
+        }
+        val edge = when (look) {
+            ExtraLook.IDLE -> Palette.accent
+            ExtraLook.ASSIGNED -> Palette.custom
+            ExtraLook.SELECTED -> Palette.textPrimary
+        }
+        if (spot == ExtraSpot.TOUCHPAD) {
+            if (family == PadFamily.PLAYSTATION) {
+                drawRoundRect(fill, TOUCHPAD_AT, TOUCHPAD_SIZE, CornerRadius(14f))
+                drawRoundRect(edge, TOUCHPAD_AT, TOUCHPAD_SIZE, CornerRadius(14f), style = Stroke(3f))
+            }
+            return@with
+        }
+        // On the grips, as if seen through the pad; a second pair goes beside the first, further in.
+        val left = spot == ExtraSpot.L4 || spot == ExtraSpot.L5
+        val first = spot == ExtraSpot.L4 || spot == ExtraSpot.R4
+        val x = if (first) 118f else 168f
+        val y = if (first) 318f else 300f
+        translate(if (left) x else ART_WIDTH - x, y) {
+            rotate(if (left) 24f else -24f, pivot = Offset.Zero) {
+                drawRoundRect(fill, Offset(-15f, -60f), Size(30f, 120f), CornerRadius(15f))
+                drawRoundRect(edge, Offset(-15f, -60f), Size(30f, 120f), CornerRadius(15f), style = Stroke(3f))
+            }
+        }
+    }
+
+    private fun standard() {
         shoulders()
         scope.drawPath(shape.body, Palette.surface)
         scope.drawPath(shape.body, Palette.accent, style = Stroke(3f))
@@ -267,7 +338,7 @@ private class PadPainter(
                 listOf(177f, 182f, 187f).forEach { line(357f, it, 367f, it) }
             }
             PadFamily.PLAYSTATION -> {
-                pill(null, Offset(234f, 94f), Size(172f, 96f), 14f)
+                pill(null, TOUCHPAD_AT, TOUCHPAD_SIZE, 14f)
                 pill(SlotIcon.VIEW, Offset(207f, 104f), Size(13f, 30f), 6.5f)
                 pill(SlotIcon.MENU, Offset(420f, 104f), Size(13f, 30f), 6.5f)
                 spare(Offset(320f, 282f), 14f)

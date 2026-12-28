@@ -182,10 +182,10 @@ class ControllerSetupTest {
 
     @Test
     fun aKernelPadListsWhatTheDatabaseNames() {
-        onMain { extras.onReported(PadButtons(SDL_SOURCES, mapOf(0x135 to "Right paddle 1", 0x132 to "Left paddle 1"))) }
+        onMain { extras.onReported(PadButtons(SDL_SOURCES, mapOf(0x135 to "R4", 0x132 to "L4"))) }
         openAndAwait()
         assertEquals(listOf(0x135, 0x132), extras.state.value.rows)
-        assertEquals("Left paddle 1", extras.state.value.nameOf(0x132))
+        assertEquals("L4", extras.state.value.nameOf(0x132))
         find(CaptureResult.Button(0x2c0))
         assertEquals(listOf(0x135, 0x132, 0x2c0), extras.state.value.rows)
     }
@@ -205,7 +205,7 @@ class ControllerSetupTest {
         assertEquals(paddle, extras.state.value.picking)
         assertEquals(null, extras.state.value.finding)
         assertEquals(listOf(paddle), extras.state.value.rows)
-        assertEquals(Extras(mapOf(paddle to null)), profiles.extras(padExtras))
+        assertEquals(Extras().withFound(paddle), profiles.extras(padExtras))
 
         onMain { extras.pick(RoleTarget(GamepadRole.A)) }
         awaitUntil("never saved") { settings.bumps == 1 }
@@ -227,6 +227,53 @@ class ControllerSetupTest {
         find(null)
         assertEquals(Finding.Nothing, extras.state.value.finding)
         assertTrue(profiles.extras(padExtras).map.isEmpty())
+    }
+
+    // The pad says it has it, or its database does. Neither has seen this one pad.
+    @Test
+    fun anAnnouncedButtonIsPressedBeforeItIsAskedAbout() {
+        onMain { extras.onReported(sdl(setOf(paddle, ExtraButtons.TOUCHPAD))) }
+        openAndAwait()
+        assertFalse(extras.state.value.isConfirmed(paddle))
+        // This one is in plain sight.
+        assertTrue(extras.state.value.isConfirmed(ExtraButtons.TOUCHPAD))
+
+        onMain { findButton(paddle) }
+        awaitUntil("never listened") { process.capturing }
+        assertEquals(paddle, extras.state.value.checking)
+        process.results += CaptureResult.Button(paddle)
+        awaitUntil("never asked") { extras.state.value.picking == paddle && process.monitoring }
+        assertEquals(null, extras.state.value.checking)
+        assertTrue(extras.state.value.isConfirmed(paddle))
+        assertTrue(profiles.extras(padExtras).isConfirmed(paddle))
+    }
+
+    @Test
+    fun aButtonThatIsNotThereCanBeHiddenAndFoundAgain() {
+        onMain { extras.onReported(sdl(setOf(paddle, ExtraButtons.CAPTURE))) }
+        openAndAwait()
+        onMain { findButton(paddle) }
+        awaitUntil("never ended") { extras.state.value.finding == Finding.Nothing && process.monitoring }
+        assertEquals(paddle, extras.state.value.checking)
+
+        onMain { extras.hideChecked() }
+        awaitUntil("never saved") { settings.bumps == 1 }
+        assertEquals(null, extras.state.value.finding)
+        assertEquals(listOf(ExtraButtons.CAPTURE), extras.state.value.rows)
+        assertEquals(setOf(paddle), profiles.extras(padExtras).hidden)
+
+        find(CaptureResult.Button(paddle))
+        assertEquals(listOf(ExtraButtons.CAPTURE, paddle), extras.state.value.rows)
+    }
+
+    @Test
+    fun lookingForAnyButtonChecksNone() {
+        onMain { extras.onReported(sdl(setOf(paddle))) }
+        openAndAwait()
+        find(null)
+        assertEquals(null, extras.state.value.checking)
+        onMain { extras.hideChecked() }
+        assertEquals(listOf(paddle), extras.state.value.rows)
     }
 
     @Test

@@ -12,6 +12,8 @@ import com.odininputmirror.domain.model.odinFallbackTraits
 import com.odininputmirror.domain.profile.Extras
 import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.profile.RoleTarget
+import com.odininputmirror.domain.profile.SideButton
+import com.odininputmirror.domain.profile.sideButtons
 import com.odininputmirror.domain.profile.UserProfile
 import com.odininputmirror.domain.repository.InputDeviceRepository
 import com.odininputmirror.domain.repository.MirrorSettingsRepository
@@ -47,6 +49,14 @@ class RemapControllerTest {
     private fun openAndAwait() {
         controller.open("Pad", key)
         awaitUntil { controller.state.value.open }
+    }
+
+    // Only what the console's own controller can send reaches a game.
+    @Test
+    fun l4AndR4AreOfferedWhereTheConsoleHasThem() {
+        openAndAwait()
+        assertEquals(SideButton.entries, controller.state.value.sides)
+        assertEquals(emptyList<SideButton>(), sideButtons(odinFallbackTraits().copy(keys = setOf(0x130))))
     }
 
     @Test

@@ -135,7 +135,8 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
                             onPickExtraRow = { viewModel.extraButtons.startPicking(it) },
                             onPickExtra = { viewModel.extraButtons.pick(it) },
                             onCancelExtra = { viewModel.extraButtons.cancelPicking() },
-                            onFindButton = { viewModel.controllerSetup.findButton() },
+                            onFindButton = { viewModel.controllerSetup.findButton(it) },
+                            onHideButton = { viewModel.extraButtons.hideChecked() },
                             onCancelFind = { viewModel.controllerSetup.cancelFind() },
                             onClose = { viewModel.controllerSetup.close() },
                         )

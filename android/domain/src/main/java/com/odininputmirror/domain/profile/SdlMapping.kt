@@ -26,11 +26,11 @@ sealed interface SdlSource {
 /** The buttons past a standard pad's that a database line can name. */
 enum class ExtraRole(val sdlName: String, val label: String) {
     MISC1("misc1", "Share/Capture"),
-    PADDLE1("paddle1", "Right paddle 1"),
-    PADDLE2("paddle2", "Left paddle 1"),
-    PADDLE3("paddle3", "Right paddle 2"),
-    PADDLE4("paddle4", "Left paddle 2"),
-    TOUCHPAD("touchpad", "Touchpad"),
+    PADDLE1("paddle1", "R4"),
+    PADDLE2("paddle2", "L4"),
+    PADDLE3("paddle3", "R5"),
+    PADDLE4("paddle4", "L5"),
+    TOUCHPAD("touchpad", "Touchpad press"),
     ;
 
     companion object {

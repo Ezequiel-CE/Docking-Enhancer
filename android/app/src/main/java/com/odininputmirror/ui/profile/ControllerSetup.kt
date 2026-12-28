@@ -109,12 +109,12 @@ class ControllerSetup(
         }
     }
 
-    /** Ask the user to press a button, and tell them what it arrives as. */
-    fun findButton() {
+    /** Ask the user to press a button, [checking] or any, and tell them what it arrives as. */
+    fun findButton(checking: Int? = null) {
         if (pad == null || wizard.state.value.open || starting?.isActive == true) return
         starting = step {
             test.pause()
-            extras.find()
+            extras.find(checking)
             if (!hidden) test.resume()
         }
     }

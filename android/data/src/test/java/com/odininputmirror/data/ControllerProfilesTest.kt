@@ -16,6 +16,7 @@ import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.profile.RoleTarget
 import com.odininputmirror.domain.profile.SDL_LAYOUT
 import com.odininputmirror.domain.profile.SdlMapping
+import com.odininputmirror.domain.profile.Shortcut
 import com.odininputmirror.domain.profile.UserProfile
 import com.odininputmirror.domain.repository.InputDeviceRepository
 import com.odininputmirror.domain.repository.MappingRepository
@@ -246,7 +247,7 @@ class ControllerProfilesTest {
     private val real2c = Layout((0x130..0x13f).toSet(), setOf(0x00, 0x01, 0x02, 0x05, 0x09, 0x0a, 0x10, 0x11))
     private val key2c = MappingKey("2dc8:301b")
     private val extras2c = MappingKey("kernel:2dc8:301b:0001")
-    private val names2c = mapOf(0x135 to "Right paddle 1", 0x132 to "Left paddle 1")
+    private val names2c = mapOf(0x135 to "R4", 0x132 to "L4")
 
     private fun on2c(
         read: Layout,
@@ -275,6 +276,15 @@ class ControllerProfilesTest {
         val mapping = on2c(targetLayout, store).bindingsFor(key2c, "/dev/input/event9", extras2c)
         assertEquals(listOf(Binding(ControlRef.button(0x135), ControlRef.button(0x130))), mapping.bindings)
         assertEquals(setOf(0x132, 0x2c0), mapping.silent)
+    }
+
+    @Test
+    fun aShortcutOfAKernelPadIsNotSilencedAndAHiddenOneIs() {
+        val store = FakeProfiles()
+        store.extras[extras2c] = Extras().with(0x135, Shortcut.RECENTS).hide(0x132)
+        val mapping = on2c(targetLayout, store).bindingsFor(key2c, "/dev/input/event9", extras2c)
+        assertEquals(mapOf(0x135 to Shortcut.RECENTS), mapping.shortcuts)
+        assertEquals(setOf(0x132), mapping.silent)
     }
 
     // b2 counts over the buttons of the real pad. The twin has others, and would shift it.

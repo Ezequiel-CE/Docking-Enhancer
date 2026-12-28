@@ -81,7 +81,7 @@ class ExtraButtonsTest {
     }
 
     // The 8BitDo Ultimate 2C through the kernel: its paddles arrive as BTN_C and BTN_Z.
-    private val kernelNames = mapOf(0x135 to "Right paddle 1", 0x132 to "Left paddle 1")
+    private val kernelNames = mapOf(0x135 to "R4", 0x132 to "L4")
 
     private fun kernelArrival(result: CaptureResult) =
         ExtraButtons.arrival(result, PadButtons(identity, kernelNames))
@@ -114,10 +114,60 @@ class ExtraButtonsTest {
         assertEquals("a:b0", mapping.format())
     }
 
+    // The one place that says which side is which: names and targets follow it.
+    @Test
+    fun theSidesAreNamedAsTheirButtonIsSent() {
+        assertEquals("L4", ButtonNames.label(SideButton.L4.code))
+        assertEquals("R4", ButtonNames.label(SideButton.R4.code))
+        assertEquals(0x132, SideButton.L4.code)
+        assertEquals(0x135, SideButton.R4.code)
+        assertEquals("R4", ExtraRole.PADDLE1.label)
+        assertEquals("L4", ExtraRole.PADDLE2.label)
+    }
+
+    @Test
+    fun anExtraCanArriveAsL4() {
+        val extras = Extras().with(paddle, SideButton.L4)
+        assertEquals(
+            listOf(Binding(ControlRef.button(paddle), ControlRef.button(SideButton.L4.code))),
+            compileBindings(identity, slots, Remaps(), extras).bindings,
+        )
+        // Already sent as that: nothing to translate, and nothing to keep from the game either.
+        assertTrue(compileBindings(identity, slots, Remaps(), Extras().with(SideButton.L4.code, SideButton.L4)).isEmpty)
+    }
+
+    @Test
+    fun aShortcutIsNoBindingAndTakesTheButton() {
+        val sources = identity + (GamepadRole.X to ControlRef.button(ExtraButtons.CAPTURE))
+        val extras = Extras().with(ExtraButtons.CAPTURE, Shortcut.HOME)
+        val mapping = compileBindings(sources, slots, Remaps(), extras)
+        assertEquals(mapOf(ExtraButtons.CAPTURE to Shortcut.HOME), mapping.shortcuts)
+        assertFalse(mapping.isEmpty)
+        assertTrue(mapping.bindings.none { it.source == ControlRef.button(ExtraButtons.CAPTURE) })
+    }
+
+    @Test
+    fun pressingAnExtraConfirmsIt() {
+        assertFalse(Extras().isConfirmed(paddle))
+        assertTrue(Extras().withFound(paddle).isConfirmed(paddle))
+        assertTrue(Extras().withFound(paddle).with(paddle, SideButton.R4).cleared().isConfirmed(paddle))
+    }
+
+    @Test
+    fun aHiddenExtraIsForgottenUntilItIsPressedOrEverythingIsReset() {
+        val hidden = Extras().withFound(paddle).with(paddle, Shortcut.BACK).hide(paddle)
+        assertEquals(setOf(paddle), hidden.hidden)
+        assertTrue(hidden.map.isEmpty())
+        assertFalse(hidden.isConfirmed(paddle))
+        assertEquals(emptySet<Int>(), hidden.withFound(paddle).hidden)
+        assertEquals(emptySet<Int>(), hidden.cleared().hidden)
+    }
+
     @Test
     fun everyExtraHasAName() {
-        assertEquals("Right paddle 1", ButtonNames.label(paddle))
-        assertEquals("Touchpad", ButtonNames.label(ExtraButtons.TOUCHPAD))
+        assertEquals("R4", ButtonNames.label(paddle))
+        assertEquals("L4", ButtonNames.label(0x2c6))
+        assertEquals("Touchpad press", ButtonNames.label(ExtraButtons.TOUCHPAD))
         ExtraButtons.ALL.forEach { assertFalse(ButtonNames.label(it).startsWith("Button ")) }
     }
 

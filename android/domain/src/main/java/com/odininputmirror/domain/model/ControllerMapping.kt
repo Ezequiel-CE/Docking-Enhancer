@@ -1,5 +1,7 @@
 package com.odininputmirror.domain.model
 
+import com.odininputmirror.domain.profile.Shortcut
+
 /**
  * What one end of a binding refers to.
  *
@@ -49,8 +51,10 @@ data class ControllerMapping(
     val bindings: List<Binding> = emptyList(),
     /** Buttons kept from the game: extra ones nobody gave anything to do. */
     val silent: Set<Int> = emptySet(),
+    /** Buttons that run something on the console instead of reaching the game. */
+    val shortcuts: Map<Int, Shortcut> = emptyMap(),
 ) {
-    val isEmpty: Boolean get() = bindings.isEmpty() && silent.isEmpty()
+    val isEmpty: Boolean get() = bindings.isEmpty() && silent.isEmpty() && shortcuts.isEmpty()
 
     /** What the card reports: how many controls the user actually pinned down. */
     val boundControlCount: Int get() = bindings.size

@@ -93,7 +93,7 @@ internal class ControllerProfiles(
         val extras = profiles.extras(extrasKey)
         // The daemon knows the extra buttons of a pad SDL reads. Of this one it has to be told.
         return compileBindings(sources, slots, profiles.remaps(key), extras)
-            .copy(silent = buttons.extras.keys + extras.map.keys - extras.assigned.keys)
+            .copy(silent = buttons.extras.keys + extras.map.keys + extras.hidden - extras.assigned.keys)
     }
 
     // The extra buttons the database names. Its numbers count over the real pad's own buttons, and what

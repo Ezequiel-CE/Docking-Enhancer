@@ -25,8 +25,12 @@ fun compileBindings(
 ): ControllerMapping {
     val bindings = mutableListOf<Binding>()
     val assigned = extras.assigned.mapKeys { (code, _) -> ControlRef.button(code) }
-    for ((source, target) in assigned) {
-        bindings += landing(source, target, slots)
+    for ((source, use) in assigned) {
+        when (use) {
+            is RoleTarget -> bindings += landing(source, use, slots)
+            is SideButton -> bindings += Binding(source, ControlRef.button(use.code))
+            is Shortcut -> Unit
+        }
     }
     for ((role, source) in sources) {
         // Mapped as another button before it was given something to do: the assignment wins.
@@ -40,6 +44,7 @@ fun compileBindings(
     val sharedAxes = moved.filter { it.target.kind != ControlKind.BUTTON }.map { it.target.code }.toSet()
     return ControllerMapping(
         bindings.filter { it.source != it.target || (it.target.kind != ControlKind.BUTTON && it.target.code in sharedAxes) },
+        shortcuts = extras.assigned.mapNotNull { (code, use) -> (use as? Shortcut)?.let { code to it } }.toMap(),
     )
 }
 

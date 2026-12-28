@@ -1,5 +1,7 @@
 package com.odininputmirror.domain.model
 
+import com.odininputmirror.domain.profile.SideButton
+
 /** A shortcut the external controller can trigger while mirrored. */
 enum class ComboAction(val needsTwoButtons: Boolean) {
     KILL_APP(needsTwoButtons = true),
@@ -92,10 +94,8 @@ object ButtonNames {
     private val names = mapOf(
         304 to "A",
         305 to "B",
-        306 to "C",
         307 to "X",
         308 to "Y",
-        309 to "Z",
         310 to "L1",
         311 to "R1",
         312 to "L2",
@@ -110,12 +110,12 @@ object ButtonNames {
         546 to "D-pad left",
         547 to "D-pad right",
         167 to "Share/Capture",
-        708 to "Right paddle 1",
-        709 to "Right paddle 2",
-        710 to "Left paddle 1",
-        711 to "Left paddle 2",
-        712 to "Touchpad",
-    )
+        708 to "R4",
+        709 to "R5",
+        710 to "L4",
+        711 to "L5",
+        712 to "Touchpad press",
+    ) + SideButton.entries.associate { it.code to it.name }
 
     fun label(code: Int): String = names[ComboCodes.canonical(code)] ?: "Button $code"
 }

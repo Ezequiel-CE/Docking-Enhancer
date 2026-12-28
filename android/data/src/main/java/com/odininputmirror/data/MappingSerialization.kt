@@ -52,14 +52,17 @@ private fun controlRef(kind: Int, code: Int, direction: Int): ControlRef? {
     }
 }
 
-/** The same six values again, as the daemon's config wants them, then a row to nowhere per silent button. */
+/** The same six values again, as the daemon's config wants them, then a row for each button that goes nowhere or runs a shortcut. */
 internal fun ControllerMapping.configBindingRows(): String {
     val bound = bindings.map { b ->
         "[${b.source.kind.wire}, ${b.source.code}, ${b.source.direction}, " +
             "${b.target.kind.wire}, ${b.target.code}, ${b.target.direction}]"
     }
-    return (bound + silent.map { "[${ControlKind.BUTTON.wire}, $it, 0, $NOWHERE, 0, 0]" }).joinToString(", ")
+    val nowhere = silent.map { "[${ControlKind.BUTTON.wire}, $it, 0, $NOWHERE, 0, 0]" }
+    val run = shortcuts.map { (code, does) -> "[${ControlKind.BUTTON.wire}, $code, 0, $SHORTCUT, ${does.wire}, 0]" }
+    return (bound + nowhere + run).joinToString(", ")
 }
 
-// BIND_NONE in config.h.
+// BIND_NONE and BIND_SHORTCUT in config.h.
 private const val NOWHERE = 3
+private const val SHORTCUT = 4

@@ -4,6 +4,7 @@ import com.odininputmirror.domain.model.Binding
 import com.odininputmirror.domain.model.ControlKind
 import com.odininputmirror.domain.model.ControlRef
 import com.odininputmirror.domain.model.ControllerMapping
+import com.odininputmirror.domain.profile.Shortcut
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -23,6 +24,12 @@ class MappingSerializationTest {
         )
 
         assertEquals(mapping, parseMapping(mapping.serialize()))
+    }
+
+    @Test
+    fun theDaemonIsToldWhichButtonsRunAShortcutAndWhichGoNowhere() {
+        val mapping = ControllerMapping(silent = setOf(306), shortcuts = mapOf(309 to Shortcut.QUICK_MENU, 167 to Shortcut.CLOSE_APP))
+        assertEquals("[0, 306, 0, 3, 0, 0], [0, 309, 0, 4, 1, 0], [0, 167, 0, 4, 6, 0]", mapping.configBindingRows())
     }
 
     @Test

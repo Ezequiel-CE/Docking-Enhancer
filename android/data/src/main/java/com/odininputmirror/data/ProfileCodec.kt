@@ -1,11 +1,14 @@
 package com.odininputmirror.data
 
 import com.odininputmirror.domain.model.GamepadRole
+import com.odininputmirror.domain.profile.ExtraUse
 import com.odininputmirror.domain.profile.Extras
 import com.odininputmirror.domain.profile.Layout
 import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.profile.RoleTarget
 import com.odininputmirror.domain.profile.SdlMapping
+import com.odininputmirror.domain.profile.Shortcut
+import com.odininputmirror.domain.profile.SideButton
 import com.odininputmirror.domain.profile.UserProfile
 
 /** Everything stored for one controller: its user profiles, one per layout, and its remaps. */
@@ -33,9 +36,14 @@ internal data class ProfileRecord(
  * lost	2
  * extra	2c4	a	0
  * extra	a7	-	0
+ * extra	2c6	=L4	0
+ * extra	2c8	!HOME	0
+ * confirmed	2c4,2c6
+ * hidden	2c5
  * ```
  *
- * Codes in hex; an extra button with "-" does nothing. Anything unreadable decodes to an empty record rather than failing: a
+ * Codes in hex; an extra button with "-" does nothing, with "=" it is a side button and with "!" it runs
+ * a shortcut. Anything unreadable decodes to an empty record rather than failing: a
  * corrupt entry costs the user their customisation, never the mirror.
  */
 internal object ProfileCodec {
@@ -52,8 +60,11 @@ internal object ProfileCodec {
             add(listOf("remap", role.sdlName, to.role.sdlName, to.direction.toString()).joinToString("\t"))
         }
         record.extras.map.forEach { (code, to) ->
-            add(listOf("extra", code.toString(16), to?.role?.sdlName ?: NOTHING, (to?.direction ?: 0).toString()).joinToString("\t"))
+            val direction = (to as? RoleTarget)?.direction ?: 0
+            add(listOf("extra", code.toString(16), nameOf(to), direction.toString()).joinToString("\t"))
         }
+        if (record.extras.confirmed.isNotEmpty()) add("confirmed\t${hex(record.extras.confirmed)}")
+        if (record.extras.hidden.isNotEmpty()) add("hidden\t${hex(record.extras.hidden)}")
         if (record.lost > 0) add("lost\t${record.lost}")
     }.joinToString("\n")
 
@@ -62,7 +73,9 @@ internal object ProfileCodec {
         if (lines.firstOrNull() != HEADER) return ProfileRecord()
         val users = mutableListOf<UserProfile>()
         val remaps = mutableMapOf<GamepadRole, RoleTarget>()
-        val extras = mutableMapOf<Int, RoleTarget?>()
+        val extras = mutableMapOf<Int, ExtraUse?>()
+        var confirmed = emptySet<Int>()
+        var hidden = emptySet<Int>()
         var lost = 0
         for (line in lines.drop(1)) {
             val parts = line.split('\t')
@@ -81,17 +94,30 @@ internal object ProfileCodec {
                 "extra" -> if (parts.size == 4) {
                     val code = parts[1].toIntOrNull(16)?.takeIf { it in 1..KEY_MAX } ?: continue
                     val direction = parts[3].toIntOrNull()?.coerceIn(-1, 1) ?: continue
-                    extras[code] = if (parts[2] == NOTHING) {
-                        null
-                    } else {
-                        RoleTarget(GamepadRole.fromSdl(parts[2]) ?: continue, direction)
-                    }
+                    extras[code] = if (parts[2] == NOTHING) null else useOf(parts[2], direction) ?: continue
                 }
+                "confirmed" -> if (parts.size == 2) confirmed = buttons(parts[1])
+                "hidden" -> if (parts.size == 2) hidden = buttons(parts[1])
                 "lost" -> if (parts.size == 2) lost = parts[1].toIntOrNull()?.coerceAtLeast(0) ?: 0
             }
         }
-        return ProfileRecord(users, Remaps(remaps), lost, Extras(extras))
+        return ProfileRecord(users, Remaps(remaps), lost, Extras(extras, confirmed, hidden))
     }
+
+    private fun nameOf(use: ExtraUse?): String = when (use) {
+        null -> NOTHING
+        is RoleTarget -> use.role.sdlName
+        is SideButton -> "=${use.name}"
+        is Shortcut -> "!${use.name}"
+    }
+
+    private fun useOf(name: String, direction: Int): ExtraUse? = when (name.firstOrNull()) {
+        '=' -> SideButton.entries.firstOrNull { it.name == name.drop(1) }
+        '!' -> Shortcut.entries.firstOrNull { it.name == name.drop(1) }
+        else -> GamepadRole.fromSdl(name)?.let { RoleTarget(it, direction) }
+    }
+
+    private fun buttons(text: String): Set<Int> = codes(text).orEmpty().filter { it in 1..KEY_MAX }.toSet()
 
     private fun hex(codes: Set<Int>) = codes.sorted().joinToString(",") { it.toString(16) }
 

@@ -7,7 +7,7 @@ import com.odininputmirror.domain.model.MappingSlot
  * What a role should act as: another role, or for a stick role one half of it (1 or -1, evdev
  * sense: right/down positive). Direction 0 means the whole role.
  */
-data class RoleTarget(val role: GamepadRole, val direction: Int = 0)
+data class RoleTarget(val role: GamepadRole, val direction: Int = 0) : ExtraUse
 
 /**
  * The user's preferences, between standard roles. Never mentions a raw code, so a remap survives a

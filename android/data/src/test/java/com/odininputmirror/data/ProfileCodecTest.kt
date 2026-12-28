@@ -6,6 +6,8 @@ import com.odininputmirror.domain.profile.Layout
 import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.profile.RoleTarget
 import com.odininputmirror.domain.profile.SdlMapping
+import com.odininputmirror.domain.profile.Shortcut
+import com.odininputmirror.domain.profile.SideButton
 import com.odininputmirror.domain.profile.UserProfile
 import org.junit.Assert.assertEquals
 import org.junit.Test
@@ -29,6 +31,16 @@ class ProfileCodecTest {
         assertEquals(record, ProfileCodec.decode(ProfileCodec.encode(record)))
         assertEquals(0, record.withUser(UserProfile(SdlMapping.parseFields(listOf("a:b0")), Layout(setOf(0x130), emptySet()))).lost)
         assertEquals(0, record.withRemaps(Remaps.swapFaceButtons()).lost)
+    }
+
+    @Test
+    fun whatAnExtraDoesBesidesPressingAButtonSurvivesToo() {
+        val uses = SideButton.entries + Shortcut.entries
+        val record = ProfileRecord(
+            extras = Extras(uses.withIndex().associate { (i, use) -> 0x2c0 + i to use }, setOf(0x2c1, 0x2c2), setOf(0xa7)),
+        )
+        assertEquals(record, ProfileCodec.decode(ProfileCodec.encode(record)))
+        assertEquals(Extras(), ProfileCodec.decode("v1\nextra\t2c4\t!fly\t0\nconfirmed\tx\nhidden\t300").extras)
     }
 
     @Test

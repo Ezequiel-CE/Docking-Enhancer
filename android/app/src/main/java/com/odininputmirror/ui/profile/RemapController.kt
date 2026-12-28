@@ -5,8 +5,10 @@ import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.model.mappingSlots
 import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.profile.RoleTarget
+import com.odininputmirror.domain.profile.SideButton
 import com.odininputmirror.domain.profile.remapChoices
 import com.odininputmirror.domain.profile.remapRows
+import com.odininputmirror.domain.profile.sideButtons
 import com.odininputmirror.domain.repository.InputDeviceRepository
 import com.odininputmirror.domain.repository.MirrorSettingsRepository
 import com.odininputmirror.domain.repository.ProfileRepository
@@ -26,6 +28,8 @@ data class RemapUiState(
     val controllerName: String = "",
     val rows: List<GamepadRole> = emptyList(),
     val choices: List<RoleTarget> = emptyList(),
+    /** What an extra button can also be, on this console. */
+    val sides: List<SideButton> = emptyList(),
     val remaps: Remaps = Remaps(),
     /** The row whose choice list is open. */
     val picking: GamepadRole? = null,
@@ -66,6 +70,7 @@ class RemapController(
                 controllerName = controllerName,
                 rows = remapRows(slots),
                 choices = remapChoices(slots),
+                sides = sideButtons(traits),
                 remaps = remaps,
             )
         }
