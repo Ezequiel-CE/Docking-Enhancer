@@ -14,6 +14,7 @@ import re
 import sys
 import time
 
+from extras_check import EXTRA_CODES
 from odin_check import APP, NO_MOTORS, WANT, Check
 
 PREFS = "/data/data/com.odininputmirror/shared_prefs/input_mirror.xml"
@@ -64,6 +65,12 @@ class AppCheck(Check):
         seen = self.sh("for e in /sys/class/input/event*; do [ \"$(cat $e/device/id/vendor)$(cat $e/device/id/product)\" = 20200111 ] && "
                        "[ -e /dev/input/${e##*/} ] && ! grep -q Mouse $e/device/name && echo ${e##*/}; done")
         self.ok(f"{mode}: no twin left for the games", seen == "", seen)
+        if mode == "8bitdobt":
+            # The kernel reads it, so the daemon hears of L4 and R4 only from the app: a row for each, and one
+            # that goes nowhere (target 3) while it has nothing to do.
+            rows = self.sh(f"cat {APP}/input_mirror.config.json").replace(" ", "")
+            for name, code in EXTRA_CODES["8bitdobt"].items():
+                self.ok(f"{mode}: the app tells the daemon about {name}", f"[0,{code}," in rows)
         if mode not in NO_MOTORS:
             self.ok(f"{mode}: rumble available", self.beat("rumble") == "ok", self.beat("rumble"))
             self.sh(f"timeout 1 sh -c 'echo rumble test > {APP}/input_mirror.ctl'")
