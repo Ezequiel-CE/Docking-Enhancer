@@ -11,6 +11,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include "battery.h"
 #include "capture.h"
 #include "combos.h"
 #include "config.h"
@@ -520,11 +521,13 @@ static void write_heartbeat(struct mirror_state *s) {
     // non-emptiness, and nothing appended below may disturb that. Line 2 carries the generation of
     // the config actually in force, which is how a reload is acknowledged.
     // `state` tells a daemon still opening its pad (which may yet fail) from a mirror that works.
-    char stamp[1152];
-    int length = snprintf(stamp, sizeof(stamp), "%lld\nstate %s\ngeneration %lld\nrumble %s\ninput %s\n%s", now_ms(),
+    char battery[32];
+    battery_line(s->sdl_active ? sdl->battery() : battery_latest(), battery, sizeof(battery));
+    char stamp[1184];
+    int length = snprintf(stamp, sizeof(stamp), "%lld\nstate %s\ngeneration %lld\nrumble %s\ninput %s\n%s%s", now_ms(),
                           s->running ? "running" : "opening", s->config_generation, rumble_state_name(s->rumble_state),
                           s->input_driver[0] != '\0' ? s->input_driver : "kernel",
-                          s->sdl_active ? s->open_pad : "");
+                          battery, s->sdl_active ? s->open_pad : "");
     if (length <= 0 || (size_t)length >= sizeof(stamp)) {
         return;
     }
@@ -1912,6 +1915,9 @@ int main(int argc, char **argv) {
     }
 
     s.running = 1;
+    if (!s.sdl_active) {
+        battery_start(source_path);
+    }
     write_heartbeat(&s);
 
     // Heal anything a previous crashed session left hidden before we hide this session's set —

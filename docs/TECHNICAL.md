@@ -197,7 +197,8 @@ not got its pad yet and may still fail, so the app does not call the mirror up. 
 `generation N`, the config the daemon is actually running. Line 4 is `rumble ok|no_ff|off`: game vibration is reaching the external pad, the
 pad cannot take it (no force feedback the daemon can reach), or it is off (turned off, or it failed).
 Line 5 is `input sdl <type>` (SDL reads the pad; `<type>` is SDL's name for it, such as `ps4` or
-`xbox360`) or `input kernel`. Under SDL a last line describes the pad it holds, in the exact format
+`xbox360`) or `input kernel`. Then, only when the pad says it, `battery N` or `battery N charging`: its
+level, 0 to 100, read once a minute. Under SDL a last line describes the pad it holds, in the exact format
 of `input_mirror --scan` (`pad <source> <vid:pid> <guid> <serial> <driver> <rumble> <syspath> <name>`,
 tab-separated): a scan cannot open a pad the daemon holds, so the app takes it from here. Each line is
 `key value`, and a reader skips keys it does not know.

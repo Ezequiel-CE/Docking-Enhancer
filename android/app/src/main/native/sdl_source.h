@@ -12,6 +12,8 @@
 #ifndef SDL_SOURCE_H
 #define SDL_SOURCE_H
 
+#include "battery.h"
+
 struct sdl_info {
     char driver[32];   // SDL's name for the pad type ("ps4", "xbox360", "gamecube", ...)
     char name[128];
@@ -42,6 +44,8 @@ struct sdl_ops {
     // `skip` (NULL for none) is a device path another process reads and the scan must not open.
     // 0, or -1 when SDL could not start. Not while start() holds SDL.
     int (*scan)(int settle_ms, const char *skip, sdl_scan_emit emit, void *ctx);
+    // The open pad's battery as the SDL thread last read it; percent -1 when the pad does not say.
+    struct battery (*battery)(void);
 };
 
 extern const struct sdl_ops *sdl;  // points at the real ops; host tests swap in a fake

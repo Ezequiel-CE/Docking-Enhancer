@@ -15,6 +15,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -59,8 +60,9 @@ static struct {
     int ready_w;              // thread -> start(): one byte, 1 = opened, 0 = failed
     int events_w;             // thread -> loop: input_event batches; closed when the pad goes
     int cmd_r, cmd_w;         // stop()/rumble() -> thread
+    atomic_int battery;       // thread -> battery(): battery_pack()ed
     struct sdl_info info;
-} st = {.ready_w = -1, .events_w = -1, .cmd_r = -1, .cmd_w = -1};
+} st = {.ready_w = -1, .events_w = -1, .cmd_r = -1, .cmd_w = -1, .battery = -1};
 
 static void close_fd(int *fd) {
     if (*fd >= 0) {
@@ -194,6 +196,16 @@ static void end_rumble(SDL_Gamepad *pad) {
     }
 }
 
+static struct battery read_battery(SDL_Gamepad *pad) {
+    int percent = -1;
+    SDL_PowerState state = SDL_GetGamepadPowerInfo(pad, &percent);
+    int charging = state == SDL_POWERSTATE_CHARGING || state == SDL_POWERSTATE_CHARGED;
+    if ((!charging && state != SDL_POWERSTATE_ON_BATTERY) || percent < 0) {
+        return (struct battery){-1, 0};
+    }
+    return (struct battery){percent > 100 ? 100 : percent, charging};
+}
+
 static void set_hints(void) {
     SDL_SetLogOutputFunction(log_out, NULL);
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
@@ -259,7 +271,15 @@ static void *thread_main(void *unused) {
     int count = 0;
     int rumbled = 0;
     long long last_input = now_ms();
+    struct battery_pace pace;
+    battery_pace_init(&pace);
+    long long battery_due = 0;
     while (!st.quit) {
+        if (pad != NULL && now_ms() >= battery_due) {
+            struct battery level = read_battery(pad);
+            atomic_store(&st.battery, battery_pack(level));
+            battery_due = now_ms() + battery_pace_next(&pace, level);
+        }
         // SDL's own wait polls every millisecond while a pad is open, whatever the pad does. Pumped
         // here instead, on a cadence that slows down once the pad goes quiet; a rumble request
         // still wakes the thread at once.
@@ -349,6 +369,7 @@ static int sdl_start(const char *path, int index, int timeout_ms, struct sdl_inf
     copy_str(st.path, sizeof(st.path), path);
     st.index = index;
     st.quit = 0;
+    atomic_store(&st.battery, -1);
     st.ready_w = ready[1];
     st.events_w = events[1];
     st.cmd_r = cmd[0];
@@ -406,6 +427,10 @@ static int sdl_rumble(unsigned short strong, unsigned short weak, unsigned short
     }
     struct rumble_cmd cmd = {strong, weak, duration_ms};
     return write(st.cmd_w, &cmd, sizeof(cmd)) == (ssize_t)sizeof(cmd) ? 0 : -1;
+}
+
+static struct battery sdl_battery(void) {
+    return battery_unpack(atomic_load(&st.battery));
 }
 
 #define SCAN_MAX 16
@@ -497,5 +522,5 @@ static int sdl_scan(int settle_ms, const char *skip, sdl_scan_emit emit, void *c
     return 0;
 }
 
-static const struct sdl_ops real_ops = {sdl_start, sdl_rumble, sdl_stop, sdl_scan};
+static const struct sdl_ops real_ops = {sdl_start, sdl_rumble, sdl_stop, sdl_scan, sdl_battery};
 const struct sdl_ops *sdl = &real_ops;

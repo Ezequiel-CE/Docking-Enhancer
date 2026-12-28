@@ -13,6 +13,7 @@
 #define main input_mirror_main
 #include "../../main/native/input_mirror.c"
 #undef main
+#include "../../main/native/battery.c"
 #include "../../main/native/capture.c"
 #include "../../main/native/combos.c"
 #include "../../main/native/config.c"
@@ -1637,7 +1638,12 @@ static int fake_sdl_scan(int settle_ms, const char *skip, sdl_scan_emit emit, vo
     snprintf(fake_sdl_skip, sizeof(fake_sdl_skip), "%s", skip != NULL ? skip : "");
     return 0;
 }
-static const struct sdl_ops fake_sdl_ops = {fake_sdl_start, fake_sdl_rumble, fake_sdl_stop, fake_sdl_scan};
+static struct battery fake_sdl_battery = {-1, 0};
+static struct battery fake_sdl_read_battery(void) {
+    return fake_sdl_battery;
+}
+static const struct sdl_ops fake_sdl_ops = {fake_sdl_start, fake_sdl_rumble, fake_sdl_stop, fake_sdl_scan,
+                                            fake_sdl_read_battery};
 const struct sdl_ops *sdl = &fake_sdl_ops;
 
 static void sdl_events_reach_the_target(void) {
@@ -2041,6 +2047,131 @@ static void heartbeat_lists_the_open_pad(void) {
     write_heartbeat(&s);
     read_whole(beat, text, sizeof(text));
     CHECK(strstr(text, "\npad\t") == NULL);
+    if (s.heartbeat_fd >= 0) close(s.heartbeat_fd);
+    unlink(beat);
+}
+
+// ---- the pad's battery ------------------------------------------------------------------------
+
+// A power supply as the kernel lays it out, under the class and, with `hid`, under the pad's HID device.
+static void make_supply(const char *root, const char *hid, const char *name, const char *scope, const char *capacity,
+                        const char *status) {
+    char dir[256], rel[300];
+    if (hid != NULL) {
+        snprintf(rel, sizeof(rel), "%s/power_supply", hid);
+        make_dir(root, rel);
+        snprintf(dir, sizeof(dir), "%s/power_supply/%s", hid, name);
+    } else {
+        make_dir(root, "class/power_supply");
+        snprintf(dir, sizeof(dir), "class/power_supply/%s", name);
+    }
+    make_dir(root, dir);
+    if (scope != NULL) {
+        snprintf(rel, sizeof(rel), "%s/scope", dir);
+        put(root, rel, scope);
+    }
+    snprintf(rel, sizeof(rel), "%s/capacity", dir);
+    put(root, rel, capacity);
+    snprintf(rel, sizeof(rel), "%s/status", dir);
+    put(root, rel, status);
+}
+
+static void battery_of_the_pads_own_hid_device(void) {
+    char root[] = "/tmp/batteryXXXXXX";
+    make_hid_sysfs(root);
+    make_supply(root, "devices/hid0", "whatever", "Device\n", "62\n", "Discharging\n");
+    struct battery b = battery_read_sysfs(root, "event9");
+    CHECK(b.percent == 62 && b.charging == 0);
+}
+
+// The 8BitDo has said 116. A full pad on its cable is not running out either.
+static void battery_is_clamped_and_full_counts_as_charging(void) {
+    char root[] = "/tmp/batteryXXXXXX";
+    make_hid_sysfs(root);
+    make_supply(root, "devices/hid0", "b", "Device\n", "116\n", "Full\n");
+    struct battery b = battery_read_sysfs(root, "event9");
+    CHECK(b.percent == 100 && b.charging == 1);
+}
+
+// The firmware's twin has no HID device; what it shares with the real pad is the uniq.
+static void battery_of_a_twin_is_found_by_uniq(void) {
+    char root[] = "/tmp/batteryXXXXXX";
+    make_hid_sysfs(root);
+    put(root, "devices/virtual/input30/uniq", "E4:17:D8:01:02:03\n");
+    make_supply(root, NULL, "battery", NULL, "77\n", "Discharging\n");
+    make_supply(root, NULL, "hid-aa:aa:aa:aa:aa:aa-battery", "Device\n", "11\n", "Discharging\n");
+    CHECK(battery_read_sysfs(root, "event30").percent == -1);
+    make_supply(root, NULL, "sony_controller_battery_e4:17:d8:01:02:03", "Device\n", "45\n", "Charging\n");
+    struct battery b = battery_read_sysfs(root, "event30");
+    CHECK(b.percent == 45 && b.charging == 1);
+}
+
+static void battery_is_never_the_consoles(void) {
+    char root[] = "/tmp/batteryXXXXXX";
+    make_hid_sysfs(root);
+    make_supply(root, NULL, "battery", NULL, "77\n", "Discharging\n");
+    // No uniq, or one so short it could sit in any name: no match by name.
+    CHECK(battery_read_sysfs(root, "event30").percent == -1);
+    put(root, "devices/virtual/input30/uniq", "battery\n");
+    CHECK(battery_read_sysfs(root, "event30").percent == -1);
+    // Nor one that hangs from the pad's device but does not say it powers a peripheral.
+    make_supply(root, "devices/hid0", "bms", "System\n", "77\n", "Discharging\n");
+    CHECK(battery_read_sysfs(root, "event9").percent == -1);
+}
+
+// The kernel says "Unknown" with a capacity of 0 until the pad has reported one.
+static void battery_not_reported_yet_is_unknown(void) {
+    char root[] = "/tmp/batteryXXXXXX";
+    make_hid_sysfs(root);
+    make_supply(root, "devices/hid0", "b", "Device\n", "0\n", "Unknown\n");
+    CHECK(battery_read_sysfs(root, "event9").percent == -1);
+}
+
+static void battery_is_read_again_soon_when_it_matters(void) {
+    struct battery_pace pace;
+    battery_pace_init(&pace);
+    const struct battery none = {-1, 0}, fine = {60, 0}, low = {18, 0}, empty = {5, 0}, plugged = {5, 1};
+    // Nothing said yet: asked again shortly, but not for ever.
+    for (int i = 0; i < 6; i++) CHECK(battery_pace_next(&pace, none) == 5000);
+    CHECK(battery_pace_next(&pace, none) == 60000);
+    CHECK(battery_pace_next(&pace, fine) == 60000);
+    // Each threshold crossed is confirmed once, then back to the slow rate.
+    CHECK(battery_pace_next(&pace, low) == 5000);
+    CHECK(battery_pace_next(&pace, low) == 60000);
+    CHECK(battery_pace_next(&pace, empty) == 5000);
+    CHECK(battery_pace_next(&pace, empty) == 60000);
+    CHECK(battery_pace_next(&pace, plugged) == 60000);
+}
+
+static void heartbeat_carries_the_battery(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    char beat[64], text[1024];
+    temp_path(beat, sizeof(beat), "battery_beat");
+    s.heartbeat_file_path = beat;
+    s.heartbeat_fd = -1;
+    s.sdl_active = 1;
+    snprintf(s.open_pad, sizeof(s.open_pad), "pad\tsdl:x\n");
+    write_heartbeat(&s);
+    read_whole(beat, text, sizeof(text));
+    CHECK(strstr(text, "battery") == NULL);
+    fake_sdl_battery = (struct battery){62, 0};
+    write_heartbeat(&s);
+    read_whole(beat, text, sizeof(text));
+    CHECK(strstr(text, "\nbattery 62\npad\t") != NULL);
+    fake_sdl_battery = (struct battery){100, 1};
+    write_heartbeat(&s);
+    read_whole(beat, text, sizeof(text));
+    CHECK(strstr(text, "\nbattery 100 charging\npad\t") != NULL);
+    fake_sdl_battery = (struct battery){-1, 0};
+
+    // The kernel path has its own reading, and never SDL's.
+    s.sdl_active = 0;
+    battery_publish((struct battery){9, 0});
+    write_heartbeat(&s);
+    read_whole(beat, text, sizeof(text));
+    CHECK(strstr(text, "\nbattery 9\n") != NULL);
+    battery_publish((struct battery){-1, 0});
     if (s.heartbeat_fd >= 0) close(s.heartbeat_fd);
     unlink(beat);
 }
@@ -2983,6 +3114,13 @@ int main(void) {
         {"dropped events are caught up", dropped_events_are_caught_up},
         {"a node is recorded before it is hidden", a_node_is_recorded_before_it_is_hidden},
         {"the heartbeat tells opening from running", the_heartbeat_tells_opening_from_running},
+        {"battery of the pads own hid device", battery_of_the_pads_own_hid_device},
+        {"battery is clamped and full counts as charging", battery_is_clamped_and_full_counts_as_charging},
+        {"battery of a twin is found by uniq", battery_of_a_twin_is_found_by_uniq},
+        {"battery is never the consoles", battery_is_never_the_consoles},
+        {"battery not reported yet is unknown", battery_not_reported_yet_is_unknown},
+        {"battery is read again soon when it matters", battery_is_read_again_soon_when_it_matters},
+        {"heartbeat carries the battery", heartbeat_carries_the_battery},
     };
     size_t count = sizeof(tests) / sizeof(tests[0]);
     for (size_t i = 0; i < count; i++) {
