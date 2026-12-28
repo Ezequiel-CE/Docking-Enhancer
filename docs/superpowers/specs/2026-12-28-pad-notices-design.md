@@ -10,11 +10,13 @@ que falló la app. Y un mando que se está por quedar sin batería no avisa nada
 ## Qué ve el usuario
 
 - El mando desaparece con el mirror activo, la consola en el dock y Automatic mirror encendido: toast "Controller
-  disconnected. Press its Home button to reconnect.", una vez por desconexión, en vez de "deactivated".
+  disconnected", una vez por desconexión, en vez de "deactivated".
 - Sacar del dock, apagar el mirror o elegir otro mando o favorito: sigue "deactivated".
 - El mirror pasa solo a otro mando conectado: ningún aviso de desconexión.
 - "Controller battery: 20%" y "Controller battery: 10%", una vez cada uno por sesión de mirror. Si ya arranca en 10
   o menos, solo el de 10. Nunca mientras carga.
+- Settings → Notifications → "Pop-up messages", prendido de fábrica: apaga los cuatro avisos juntos. No toca la
+  notificación de estado ni el porcentaje en la pantalla principal.
 - Pantalla principal, junto a la conexión: "Bluetooth · 62%". Si el mando no informa batería, nada.
 
 ## Daemon

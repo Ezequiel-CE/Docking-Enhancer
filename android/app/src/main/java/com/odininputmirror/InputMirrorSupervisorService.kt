@@ -607,9 +607,7 @@ class InputMirrorSupervisorService : Service() {
             null -> return
         }
         AppLog.i(TAG, "Mirror notice: $notice")
-        // The one that asks for something is up long enough to be read.
-        val length = if (notice == MirrorStartAnnouncer.Notice.Disconnected) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
-        showToast(getString(text), length)
+        showToast(getString(text), Toast.LENGTH_SHORT)
     }
 
     private fun announceBattery(percent: Int) {
@@ -618,6 +616,9 @@ class InputMirrorSupervisorService : Service() {
     }
 
     private fun showToast(text: String, length: Int) {
+        if (!graph.settingsRepository.getSettings().popupMessages) {
+            return
+        }
         eventHandler.post {
             if (running) {
                 runCatching {

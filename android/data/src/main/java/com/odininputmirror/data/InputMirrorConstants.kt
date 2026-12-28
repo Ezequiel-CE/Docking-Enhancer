@@ -54,6 +54,7 @@ internal const val KEY_SEPARATE_CHARGING_RESTORE_OFF = "separate_charging_restor
 internal const val KEY_TRIGGER_KILL_APP = "trigger_kill_app"
 internal const val KEY_TRIGGER_MOUSE = "trigger_mouse"
 internal const val KEY_TRIGGER_BACK = "trigger_back"
+internal const val KEY_POPUP_MESSAGES = "popup_messages"
 internal const val KEY_AUTO_MIRROR_ENABLED = "auto_mirror_enabled"
 // Generation of the live options (see MirrorSettings.configGeneration docs).
 internal const val KEY_CONFIG_GENERATION = "config_generation"

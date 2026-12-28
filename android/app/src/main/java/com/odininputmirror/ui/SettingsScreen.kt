@@ -143,7 +143,7 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, family: PadFamily, onC
                 ) { viewModel.setTouchpadMouse(!state.touchpadMouse) }
             }
             Column(Modifier.weight(1f).focusGroup(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                Notifications()
+                Notifications(state.popupMessages) { viewModel.setPopupMessages(!state.popupMessages) }
                 Report(viewModel, state)
                 Text(
                     "Docking Enhancer ${BuildConfig.VERSION_NAME}",
@@ -158,7 +158,7 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, family: PadFamily, onC
 }
 
 @Composable
-private fun Notifications() {
+private fun Notifications(popups: Boolean, onTogglePopups: () -> Unit) {
     val context = LocalContext.current
     // Re-read on every resume: it changes behind our back whenever the user comes back from Android's
     // own notification settings, which is where most of them will have just been.
@@ -196,6 +196,9 @@ private fun Notifications() {
                     openNotificationSettings(context)
                 }
             })
+        }
+        SettingLine("Pop-up messages", "Mirror on or off, disconnected, low battery") {
+            SwitchButton("Pop-up messages", popups, onTogglePopups)
         }
     }
 }

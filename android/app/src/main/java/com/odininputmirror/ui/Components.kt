@@ -134,6 +134,17 @@ internal fun SwitchMark(on: Boolean, dim: Boolean = false) {
 
 internal fun Modifier.switchState(on: Boolean): Modifier = semantics { stateDescription = if (on) "On" else "Off" }
 
+/** A switch on its own, for a line that has other things on it. */
+@Composable
+internal fun SwitchButton(name: String, on: Boolean, onToggle: () -> Unit) {
+    FocusBox(
+        onClick = onToggle,
+        shape = CircleShape,
+        modifier = Modifier.size(width = 76.dp, height = 50.dp).switchState(on).semantics { contentDescription = name },
+        role = Role.Switch,
+    ) { SwitchMark(on) }
+}
+
 /** An option that works with or without a mirror, so it is never dimmed. */
 @Composable
 internal fun SwitchRow(name: String, does: String, on: Boolean, onFocus: () -> Unit = {}, onToggle: () -> Unit) {

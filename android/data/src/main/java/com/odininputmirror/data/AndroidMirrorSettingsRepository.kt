@@ -1,14 +1,17 @@
 package com.odininputmirror.data
 
 import android.content.Context
+import android.content.SharedPreferences
 import com.odininputmirror.domain.model.ComboAction
 import com.odininputmirror.domain.model.ComboTrigger
 import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
 import com.odininputmirror.domain.repository.MirrorSettingsRepository
 
-class AndroidMirrorSettingsRepository(context: Context) : MirrorSettingsRepository {
-    private val prefs = context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+class AndroidMirrorSettingsRepository internal constructor(
+    private val prefs: SharedPreferences,
+) : MirrorSettingsRepository {
+    constructor(context: Context) : this(context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE))
 
     override fun getSettings(): MirrorSettings {
         return MirrorSettings(
@@ -24,6 +27,7 @@ class AndroidMirrorSettingsRepository(context: Context) : MirrorSettingsReposito
             rumbleStrength = prefs.getInt(KEY_RUMBLE_STRENGTH, 100).coerceIn(0, 100),
             comboTriggers = comboTriggersFromPrefs { prefs.getString(it, null) },
             autoMirrorEnabled = prefs.getBoolean(KEY_AUTO_MIRROR_ENABLED, true),
+            popupMessages = prefs.getBoolean(KEY_POPUP_MESSAGES, true),
             expectedRunning = prefs.getBoolean(KEY_EXPECTED_RUNNING, false),
             startedAt = prefs.getLong(KEY_STARTED_AT, 0L),
             manualInternalGuid = prefs.getString(KEY_MANUAL_INTERNAL_GUID, null),
@@ -122,6 +126,10 @@ class AndroidMirrorSettingsRepository(context: Context) : MirrorSettingsReposito
          * themselves would take two different locks and protect nothing.
          */
         val generationLock = Any()
+    }
+
+    override fun setPopupMessagesEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_POPUP_MESSAGES, enabled).apply()
     }
 
     override fun setAutoMirrorEnabled(enabled: Boolean) {

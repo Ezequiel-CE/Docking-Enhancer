@@ -697,6 +697,10 @@ private class FakeSettingsRepository(
         state = state.copy(comboHoldKillApp = enabled)
     }
 
+    override fun setPopupMessagesEnabled(enabled: Boolean) {
+        state = state.copy(popupMessages = enabled)
+    }
+
     override fun setTouchpadMouseEnabled(enabled: Boolean) {
         state = state.copy(touchpadMouse = enabled)
     }

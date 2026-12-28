@@ -17,6 +17,8 @@ data class MirrorSettings(
     // Which buttons fire each shortcut.
     val comboTriggers: ComboTriggers = ComboTriggers.DEFAULT,
     val autoMirrorEnabled: Boolean = true,
+    // Short messages on screen: mirror on or off, controller gone, battery low.
+    val popupMessages: Boolean = true,
     val expectedRunning: Boolean = false,
     val startedAt: Long = 0L,
     val manualInternalGuid: String? = null,
