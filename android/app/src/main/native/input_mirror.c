@@ -440,6 +440,7 @@ struct mirror_state {
     int has_touchpad;  // SDL reports its touches; no other source does
     int grab_fd;
     int paddles_fd;  // a GameSir's own channel, -1 without one
+    int paddles_heard;  // it has sent a report: what a log is asked first when the paddles do nothing
     unsigned char paddles_held;
     // An sdl: source's other evdev nodes (a DualShock's touchpad and motion sensors): grabbed too, so
     // Android reads none of the pad's nodes while SDL drives it, never polled.
@@ -1475,6 +1476,10 @@ static void read_paddles(struct mirror_state *s) {
     struct input_event events[GAMESIR_EVENTS];
     ssize_t size;
     while ((size = read(s->paddles_fd, report, sizeof(report))) > 0) {
+        if (!s->paddles_heard && report[0] == GAMESIR_REPORT) {
+            s->paddles_heard = 1;
+            fprintf(stderr, "gamesir: its own channel is reporting\n");
+        }
         int count = gamesir_paddles(&s->paddles_held, report, (size_t)size, events);
         if (count > 0 && process_events(s, events, (size_t)count) != 0) {
             return;  // the target is failing: the pad's own events find out and end the run

@@ -6,6 +6,44 @@
 #include <stdlib.h>
 #include <string.h>
 
+int gamesir_describes_channel(const unsigned char *descriptor, size_t size) {
+    unsigned page = 0, collection_page = 0;
+    int depth = 0;
+    for (size_t i = 0; i < size;) {
+        static const size_t sizes[] = {0, 1, 2, 4};
+        size_t length = sizes[descriptor[i] & 3];
+        if (descriptor[i] == 0xfe || i + 1 + length > size) {
+            return 0;  // a long item, which no gamepad has, or a cut one
+        }
+        unsigned value = 0;
+        for (size_t b = 0; b < length; b++) {
+            value |= (unsigned)descriptor[i + 1 + b] << (8 * b);
+        }
+        switch (descriptor[i] & 0xfc) {
+            case 0x04:  // usage page
+                page = value;
+                break;
+            case 0xa0:  // collection
+                if (depth++ == 0) {
+                    collection_page = page;
+                }
+                break;
+            case 0xc0:  // end of one
+                depth--;
+                break;
+            case 0x84:  // report id
+                if (depth > 0 && collection_page == 0xfff0 && value == GAMESIR_REPORT) {
+                    return 1;
+                }
+                break;
+            default:
+                break;
+        }
+        i += 1 + length;
+    }
+    return 0;
+}
+
 int gamesir_channel(const char *sysfs_root, const char *pad_syspath, char *out, size_t out_size) {
     size_t length = strlen(pad_syspath);
     char classdir[PATH_MAX];
@@ -28,11 +66,10 @@ int gamesir_channel(const char *sysfs_root, const char *pad_syspath, char *out, 
         if (f == NULL) {
             continue;
         }
-        // It opens with its usage page: item 0x06, 0xfff0.
-        unsigned char start[3] = {0};
-        size_t got = fread(start, 1, sizeof(start), f);
+        unsigned char descriptor[4096];  // the most the kernel takes
+        size_t got = fread(descriptor, 1, sizeof(descriptor), f);
         fclose(f);
-        if (got == sizeof(start) && start[0] == 0x06 && start[1] == 0xf0 && start[2] == 0xff &&
+        if (gamesir_describes_channel(descriptor, got) &&
             (size_t)snprintf(out, out_size, "/dev/%s", e->d_name) < out_size) {
             found = 0;
         }
@@ -46,7 +83,7 @@ int gamesir_paddles(unsigned char *held, const unsigned char *report, size_t siz
         unsigned char bit;
         unsigned short code;
     } paddles[] = {{0x04, BTN_TRIGGER_HAPPY7}, {0x08, BTN_TRIGGER_HAPPY5}};  // left, right
-    if (size < 15 || report[0] != 0x10) {
+    if (size < 15 || report[0] != GAMESIR_REPORT) {
         return 0;
     }
     int count = 0;
