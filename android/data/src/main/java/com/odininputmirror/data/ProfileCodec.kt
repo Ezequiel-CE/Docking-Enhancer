@@ -1,7 +1,6 @@
 package com.odininputmirror.data
 
 import com.odininputmirror.domain.model.GamepadRole
-import com.odininputmirror.domain.profile.ExtraButtons
 import com.odininputmirror.domain.profile.Extras
 import com.odininputmirror.domain.profile.Layout
 import com.odininputmirror.domain.profile.Remaps
@@ -42,6 +41,7 @@ internal data class ProfileRecord(
 internal object ProfileCodec {
     private const val HEADER = "v1"
     private const val NOTHING = "-"
+    private const val KEY_MAX = 0x2ff
 
     fun encode(record: ProfileRecord): String = buildList {
         add(HEADER)
@@ -79,7 +79,7 @@ internal object ProfileCodec {
                     remaps[from] = RoleTarget(to, direction)
                 }
                 "extra" -> if (parts.size == 4) {
-                    val code = parts[1].toIntOrNull(16)?.takeIf { it in ExtraButtons.ALL } ?: continue
+                    val code = parts[1].toIntOrNull(16)?.takeIf { it in 1..KEY_MAX } ?: continue
                     val direction = parts[3].toIntOrNull()?.coerceIn(-1, 1) ?: continue
                     extras[code] = if (parts[2] == NOTHING) {
                         null

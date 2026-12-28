@@ -3,6 +3,7 @@ package com.odininputmirror.data
 import android.content.Context
 import com.odininputmirror.domain.model.ControllerMapping
 import com.odininputmirror.domain.model.MappingKey
+import com.odininputmirror.domain.profile.PadButtons
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.domain.profile.ResolvedProfile
 import com.odininputmirror.domain.repository.ConsoleOptionsRepository
@@ -116,6 +117,9 @@ class InputMirrorGraph private constructor(context: Context, forceDockMode: Bool
             AppLog.w("ControllerProfiles", "Could not resolve a profile for ${key.value}", failure)
             ControllerMapping()
         }
+
+    /** What the last push knew of the buttons of the pad behind [key]; null before any push. */
+    fun padButtons(key: MappingKey): PadButtons? = controllerProfiles.lastButtons(key)
 
     /** Where the profile the last push used for [key] came from; null before any push. */
     fun profileSource(key: MappingKey): ProfileSource? = controllerProfiles.lastSource(key)

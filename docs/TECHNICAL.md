@@ -182,6 +182,11 @@ touchpad's click on `BTN_TRIGGER_HAPPY9`. On a pad SDL reads they reach the game
 binding table. A pad passing as another model has that model's list, not its own, so the app can also add
 one by asking for a press; it keeps them by the pad's full GUID, version included.
 
+A pad the kernel reads sends its extra buttons on codes of its own (an 8BitDo Ultimate 2C's paddles are
+`BTN_C` and `BTN_Z`). The app takes them from the pad's line in SDL's database, whose numbers count over the
+real pad's buttons and not its twin's, and offers those the twin declares. The daemon cannot tell them from
+the rest, so one with nothing to do travels as a row to nowhere: `[0, CODE, 0, 3, 0, 0]`.
+
 `triggers` names the buttons behind each shortcut, as the pad's own codes (before any remap). `kill_app`
 and `mouse` take exactly two buttons, `back` one or two. A missing block or action keeps its running
 value; a list that is there but unusable falls back to the factory one shown above, never to none.

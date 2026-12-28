@@ -52,8 +52,14 @@ private fun controlRef(kind: Int, code: Int, direction: Int): ControlRef? {
     }
 }
 
-/** The same six values again, as the daemon's config wants them. */
-internal fun ControllerMapping.configBindingRows(): String = bindings.joinToString(", ") { b ->
-    "[${b.source.kind.wire}, ${b.source.code}, ${b.source.direction}, " +
-        "${b.target.kind.wire}, ${b.target.code}, ${b.target.direction}]"
+/** The same six values again, as the daemon's config wants them, then a row to nowhere per silent button. */
+internal fun ControllerMapping.configBindingRows(): String {
+    val bound = bindings.map { b ->
+        "[${b.source.kind.wire}, ${b.source.code}, ${b.source.direction}, " +
+            "${b.target.kind.wire}, ${b.target.code}, ${b.target.direction}]"
+    }
+    return (bound + silent.map { "[${ControlKind.BUTTON.wire}, $it, 0, $NOWHERE, 0, 0]" }).joinToString(", ")
 }
+
+// BIND_NONE in config.h.
+private const val NOWHERE = 3

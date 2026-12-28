@@ -80,6 +80,40 @@ class ExtraButtonsTest {
         assertNull(ExtraButtons.arrival(CaptureResult.Forwarded(1, 0x130, 1)))
     }
 
+    // The 8BitDo Ultimate 2C through the kernel: its paddles arrive as BTN_C and BTN_Z.
+    private val kernelNames = mapOf(0x135 to "Right paddle 1", 0x132 to "Left paddle 1")
+
+    private fun kernelArrival(result: CaptureResult) =
+        ExtraButtons.arrival(result, PadButtons(identity, kernelNames))
+
+    @Test
+    fun onAKernelPadAnyButtonNotMappedIsAnExtra() {
+        assertEquals(Arrival.Extra(0x132), kernelArrival(CaptureResult.Button(0x132)))
+        // One no database line names is found all the same.
+        assertEquals(Arrival.Extra(0x2c0), kernelArrival(CaptureResult.Button(0x2c0)))
+        assertEquals(Arrival.Copy(RoleTarget(GamepadRole.A)), kernelArrival(CaptureResult.Button(0x130)))
+        assertEquals(Arrival.Other("Home"), kernelArrival(CaptureResult.Button(0x13c)))
+    }
+
+    // A trigger or a d-pad that is an axis often presses a button along with it.
+    @Test
+    fun theButtonBehindATriggerOrTheDpadIsNoExtra() {
+        assertEquals(Arrival.Copy(RoleTarget(GamepadRole.LEFTTRIGGER)), kernelArrival(CaptureResult.Button(0x138)))
+        assertEquals(Arrival.Copy(RoleTarget(GamepadRole.RIGHTTRIGGER)), kernelArrival(CaptureResult.Button(0x139)))
+        assertEquals(Arrival.Copy(RoleTarget(GamepadRole.DPUP)), kernelArrival(CaptureResult.Button(0x220)))
+    }
+
+    @Test
+    fun aDatabaseLineSaysWhichButtonsAreExtra() {
+        val mapping = SdlMapping.parseFields("a:b0,paddle1:b5,paddle2:b2,misc1:b15,touchpad:b13,misc2:b9".split(','))
+        assertEquals(
+            mapOf("paddle1" to 5, "paddle2" to 2, "misc1" to 15, "touchpad" to 13)
+                .mapKeys { (name, _) -> ExtraRole.fromSdl(name)!! }.mapValues { SdlSource.Button(it.value) },
+            mapping.extras,
+        )
+        assertEquals("a:b0", mapping.format())
+    }
+
     @Test
     fun everyExtraHasAName() {
         assertEquals("Right paddle 1", ButtonNames.label(paddle))

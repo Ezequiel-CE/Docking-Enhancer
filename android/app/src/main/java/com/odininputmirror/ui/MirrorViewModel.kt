@@ -11,11 +11,13 @@ import com.odininputmirror.InputMirrorSupervisorService
 import com.odininputmirror.MirrorStateStore
 import com.odininputmirror.data.AppLog
 import com.odininputmirror.data.InputMirrorGraph
+import com.odininputmirror.domain.model.ButtonNames
 import com.odininputmirror.domain.model.ComboTriggers
 import com.odininputmirror.domain.model.ConsoleOptions
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.profile.Extras
+import com.odininputmirror.domain.profile.PadButtons
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.domain.profile.isCustomized
 import com.odininputmirror.ui.profile.ControllerSetup
@@ -150,6 +152,13 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         val device = _state.value.externalDevice ?: return
         val key = device.mappingKey ?: return
         controllerSetup.open(device.name, key, device.extrasKey)
+        viewModelScope.launch {
+            // Only a push says what the buttons are, and an app opened to a running mirror made none.
+            withContext(Dispatchers.IO) {
+                if (graph.padButtons(key) == null) graph.bindingsFor(key, device.path, device.extrasKey)
+            }
+            extraButtons.onReported(padButtons())
+        }
     }
 
     val controllerSetup = ControllerSetup(
@@ -326,7 +335,23 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
             )
         }
         controllerSetup.onPadInUse(externalDevice?.mappingKey, externalDevice?.extrasKey)
-        extraButtons.onReported(status.padExtras)
+        padExtras = status.padExtras
+        extraButtons.onReported(padButtons())
+    }
+
+    private var padExtras: Set<Int>? = null
+
+    // Of a pad SDL reads the daemon lists the extra buttons; of one the kernel reads, the database.
+    private fun padButtons(): PadButtons? {
+        val device = _state.value.externalDevice?.takeIf { _state.value.enabled && it.extrasKey != null } ?: return null
+        val pad = device.mappingKey?.let(graph::padButtons) ?: return null
+        val listed = padExtras
+        return when {
+            device.path.startsWith("sdl:") -> listed?.let { pad.copy(extras = it.associateWith(ButtonNames::label)) }
+            // SDL took a pad listed by its kernel node: these codes are not the ones it sends.
+            listed != null -> null
+            else -> pad
+        }
     }
 
     private fun hasCustomizationsFor(device: ControllerDevice): Boolean {

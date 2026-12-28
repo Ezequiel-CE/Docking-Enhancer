@@ -137,7 +137,7 @@ internal fun ControllerSetupScreen(
         extras.finding != null -> FindButtonScreen(family, test.slots, extras.finding, extras.touchpadIsMouse, actions)
         extras.picking != null -> PickScreen(
             family = family,
-            name = ButtonNames.label(extras.picking),
+            name = extras.nameOf(extras.picking),
             source = null,
             own = null,
             current = extras.extras.targetOf(extras.picking),
@@ -481,7 +481,7 @@ private fun ExtrasScreen(
             Modifier.fillMaxWidth().weight(1f).padding(top = 24.dp, bottom = 20.dp).verticalScroll(scroll),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            if (extras.rows.isEmpty()) {
+            if (extras.rows.isEmpty() && !extras.lost) {
                 Text(
                     "This controller doesn't say it has any. If it has one, find it by pressing it.",
                     color = Palette.textSecondary,
@@ -509,7 +509,7 @@ private fun ExtrasScreen(
                         horizontalArrangement = Arrangement.spacedBy(14.dp),
                     ) {
                         Text(
-                            ButtonNames.label(code),
+                            extras.nameOf(code),
                             modifier = Modifier.weight(1f),
                             fontSize = 24.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -524,6 +524,14 @@ private fun ExtrasScreen(
                         )
                     }
                 }
+            }
+            if (extras.lost) {
+                Text(
+                    "Some of this controller's extra buttons don't reach the console in this mode.",
+                    color = Palette.textSecondary,
+                    fontSize = 18.sp,
+                    lineHeight = 25.sp,
+                )
             }
             if (extras.touchpadIsMouse) {
                 Text(TOUCHPAD_IS_MOUSE, color = Palette.textSecondary, fontSize = 18.sp, lineHeight = 25.sp)

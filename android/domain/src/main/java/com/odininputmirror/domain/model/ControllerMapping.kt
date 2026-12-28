@@ -45,8 +45,12 @@ data class Binding(val source: ControlRef, val target: ControlRef)
  * user skipped simply isn't here, and the daemon forwards it untouched — which is what makes "skip"
  * mean "leave this one alone" rather than "break it".
  */
-data class ControllerMapping(val bindings: List<Binding> = emptyList()) {
-    val isEmpty: Boolean get() = bindings.isEmpty()
+data class ControllerMapping(
+    val bindings: List<Binding> = emptyList(),
+    /** Buttons kept from the game: extra ones nobody gave anything to do. */
+    val silent: Set<Int> = emptySet(),
+) {
+    val isEmpty: Boolean get() = bindings.isEmpty() && silent.isEmpty()
 
     /** What the card reports: how many controls the user actually pinned down. */
     val boundControlCount: Int get() = bindings.size

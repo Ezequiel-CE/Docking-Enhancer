@@ -368,6 +368,14 @@ class RootMirrorProcessRepositoryTest {
         assertNull(parseHeartbeat(listOf("1", "battery 300")).battery)
     }
 
+    // Target kind 3 is the daemon's "nowhere" (BIND_NONE).
+    @Test
+    fun aSilencedButtonGoesToTheDaemonAsARowOfItsOwn() {
+        val mapping = ControllerMapping(listOf(Binding(ControlRef.button(0x135), ControlRef.button(0x130))), silent = setOf(0x132))
+        assertFalse(ControllerMapping(silent = setOf(0x132)).isEmpty)
+        assertEquals("[0, 309, 0, 0, 304, 0], [0, 306, 0, 3, 0, 0]", mapping.configBindingRows())
+    }
+
     @Test
     fun heartbeatNamesTheExtraButtons() {
         assertEquals(setOf(167, 712), parseHeartbeat(listOf("1", "extras 167 712")).extras)

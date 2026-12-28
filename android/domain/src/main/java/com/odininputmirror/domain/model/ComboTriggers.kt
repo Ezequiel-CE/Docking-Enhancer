@@ -92,8 +92,10 @@ object ButtonNames {
     private val names = mapOf(
         304 to "A",
         305 to "B",
+        306 to "C",
         307 to "X",
         308 to "Y",
+        309 to "Z",
         310 to "L1",
         311 to "R1",
         312 to "L2",

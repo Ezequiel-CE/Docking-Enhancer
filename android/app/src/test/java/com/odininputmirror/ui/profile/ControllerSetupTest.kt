@@ -1,5 +1,6 @@
 package com.odininputmirror.ui.profile
 
+import com.odininputmirror.domain.model.ButtonNames
 import com.odininputmirror.domain.model.CaptureKind
 import com.odininputmirror.domain.model.CaptureRead
 import com.odininputmirror.domain.model.CaptureResult
@@ -17,8 +18,10 @@ import com.odininputmirror.domain.profile.Extras
 import com.odininputmirror.domain.profile.Layout
 import com.odininputmirror.domain.profile.Arrival
 import com.odininputmirror.domain.profile.ExtraButtons
+import com.odininputmirror.domain.profile.PadButtons
 import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.profile.RoleTarget
+import com.odininputmirror.domain.profile.SDL_SOURCES
 import com.odininputmirror.domain.profile.UserProfile
 import com.odininputmirror.domain.repository.InputDeviceRepository
 import com.odininputmirror.domain.repository.MirrorProcessRepository
@@ -175,6 +178,18 @@ class ControllerSetupTest {
 
     // --- Extra buttons
 
+    private fun sdl(codes: Set<Int>) = PadButtons(SDL_SOURCES, codes.associateWith(ButtonNames::label))
+
+    @Test
+    fun aKernelPadListsWhatTheDatabaseNames() {
+        onMain { extras.onReported(PadButtons(SDL_SOURCES, mapOf(0x135 to "Right paddle 1", 0x132 to "Left paddle 1"))) }
+        openAndAwait()
+        assertEquals(listOf(0x135, 0x132), extras.state.value.rows)
+        assertEquals("Left paddle 1", extras.state.value.nameOf(0x132))
+        find(CaptureResult.Button(0x2c0))
+        assertEquals(listOf(0x135, 0x132, 0x2c0), extras.state.value.rows)
+    }
+
     private fun find(answer: CaptureResult?) {
         onMain { findButton() }
         awaitUntil("never listened") { process.capturing }
@@ -237,7 +252,7 @@ class ControllerSetupTest {
     @Test
     fun theListIsWhatThePadSaysPlusWhatWasFound() {
         profiles.saveExtras(padExtras, Extras(mapOf(paddle to null)))
-        onMain { extras.onReported(setOf(ExtraButtons.TOUCHPAD, ExtraButtons.CAPTURE)) }
+        onMain { extras.onReported(sdl(setOf(ExtraButtons.TOUCHPAD, ExtraButtons.CAPTURE))) }
         openAndAwait()
         awaitUntil("never listed") { extras.state.value.rows == listOf(ExtraButtons.CAPTURE, paddle, ExtraButtons.TOUCHPAD) }
     }
@@ -246,7 +261,7 @@ class ControllerSetupTest {
     @Test
     fun theTouchpadIsNotListedWhileItIsAMouse() {
         settings.touchpadMouse = true
-        onMain { extras.onReported(setOf(ExtraButtons.TOUCHPAD)) }
+        onMain { extras.onReported(sdl(setOf(ExtraButtons.TOUCHPAD))) }
         openAndAwait()
         awaitUntil("never said so") { extras.state.value.touchpadIsMouse }
         assertTrue(extras.state.value.rows.isEmpty())
@@ -255,7 +270,7 @@ class ControllerSetupTest {
     @Test
     fun aPadWithoutATouchpadIsNotToldAboutIt() {
         settings.touchpadMouse = true
-        onMain { extras.onReported(setOf(paddle)) }
+        onMain { extras.onReported(sdl(setOf(paddle))) }
         openAndAwait()
         awaitUntil("never listed") { extras.state.value.rows == listOf(paddle) }
         assertFalse(extras.state.value.touchpadIsMouse)
@@ -265,7 +280,7 @@ class ControllerSetupTest {
     fun aPadTheMirrorKnowsNothingAboutOffersNoExtras() {
         openAndAwait()
         assertFalse(extras.state.value.available)
-        onMain { extras.onReported(emptySet()) }
+        onMain { extras.onReported(sdl(emptySet())) }
         assertTrue(extras.state.value.available)
         // The mirror restarting under the screen does not take it away.
         onMain { extras.onReported(null) }

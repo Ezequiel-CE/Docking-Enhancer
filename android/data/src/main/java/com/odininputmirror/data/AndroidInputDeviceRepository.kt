@@ -382,6 +382,7 @@ internal class AndroidInputDeviceRepository(
                 hideNodePath = entry.path,
                 // The mirror is running, so this is the path the wizard sees the pad through.
                 mappingKey = resolveMappingKey(entry.name, procEntries),
+                extrasKey = kernelExtrasKey(entry, procEntries),
                 // Same answer the pad got before it was hidden: a favourite being mirrored must still
                 // be recognised as the favourite, or the supervisor would stop it on the next tick.
                 stableId = resolveStableId(entry, procEntries),
@@ -500,6 +501,12 @@ internal class AndroidInputDeviceRepository(
             real.phys.isNotBlank() -> "$model/phys/${real.phys}"
             else -> "$model/name/${real.name.lowercase()}"
         }
+    }
+
+    // With the version, as for a pad SDL reads: it tells one passing as another model from the real one.
+    internal fun kernelExtrasKey(source: ProcInputEntry, entries: List<ProcInputEntry>): MappingKey {
+        val real = realEntryOf(source, entries)
+        return MappingKey(String.format(Locale.US, "kernel:%04x:%04x:%04x", real.vendorId, real.productId, real.version))
     }
 
     // The twin's own vendor and bus are the firmware's: both questions are about the pad behind it.
@@ -622,6 +629,7 @@ internal class AndroidInputDeviceRepository(
                     // Only an external controller gets one: the internal pad IS the quirk vendor, so
                     // it has no separate real entry to point at, and it is never the one remapped.
                     mappingKey = if (isInternal) null else resolveMappingKey(entry.name, entries),
+                    extrasKey = if (isInternal) null else kernelExtrasKey(entry, entries),
                     stableId = if (isInternal) null else resolveStableId(entry, entries),
                     family = if (isInternal) PadFamily.XBOX else familyOf(entry, entries),
                     connection = if (isInternal) null else connectionOf(entry, entries),

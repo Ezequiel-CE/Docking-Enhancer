@@ -10,11 +10,13 @@ import com.odininputmirror.domain.model.mappingSlots
 import com.odininputmirror.domain.profile.ControllerIdentity
 import com.odininputmirror.domain.profile.Extras
 import com.odininputmirror.domain.profile.Layout
+import com.odininputmirror.domain.profile.PadButtons
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.profile.SDL_LAYOUT
 import com.odininputmirror.domain.profile.SDL_SOURCES
 import com.odininputmirror.domain.profile.ResolvedProfile
+import com.odininputmirror.domain.profile.SdlJoystickIndex
 import com.odininputmirror.domain.profile.SdlMapping
 import com.odininputmirror.domain.profile.compileBindings
 import com.odininputmirror.domain.profile.identitySources
@@ -45,6 +47,12 @@ internal class ControllerProfiles(
 
     // What the last push resolved for each pad, for the controller card and the wizard's prefill.
     private val lastResolved = ConcurrentHashMap<MappingKey, ResolvedProfile>()
+
+    // And what each of its buttons is.
+    private val lastButtons = ConcurrentHashMap<MappingKey, PadButtons>()
+
+    /** What the last push knew of the buttons of [key]; null before any push. */
+    fun lastButtons(key: MappingKey): PadButtons? = lastButtons[key]
 
     /** The profile source the last push used for [key]; null before any push could resolve one. */
     fun lastSource(key: MappingKey): ProfileSource? = lastResolved[key]?.source
@@ -79,7 +87,28 @@ internal class ControllerProfiles(
         val claimed = named.values.toSet()
         val unnamed = identitySources(slots).filter { (role, ref) -> role !in named && ref !in claimed }
         val sources: Map<GamepadRole, ControlRef> = unnamed + named
-        return compileBindings(sources, slots, profiles.remaps(key))
+        val buttons = withDatabaseExtras(PadButtons(sources), key, read)
+        lastButtons[key] = buttons
+        if (extrasKey == null) return compileBindings(sources, slots, profiles.remaps(key))
+        val extras = profiles.extras(extrasKey)
+        // The daemon knows the extra buttons of a pad SDL reads. Of this one it has to be told.
+        return compileBindings(sources, slots, profiles.remaps(key), extras)
+            .copy(silent = buttons.extras.keys + extras.map.keys - extras.assigned.keys)
+    }
+
+    // The extra buttons the database names. Its numbers count over the real pad's own buttons, and what
+    // arrives is what the node the daemon reads declares.
+    private fun withDatabaseExtras(pad: PadButtons, key: MappingKey, read: Layout): PadButtons {
+        val named = database(key)?.second?.extras.orEmpty()
+        val real = devices.sourceTraits(key)
+        if (named.isEmpty() || real == null) return pad
+        val codes = SdlJoystickIndex.buttonCodes(real.keys)
+        val extras = named.entries
+            .mapNotNull { (role, source) -> codes.getOrNull(source.index)?.let { it to role.label } }
+            // A button in use is no extra, whatever a line written for another layout says.
+            .filter { (code, _) -> ControlRef.button(code) !in pad.sources.values }
+        val (arriving, lost) = extras.partition { (code, _) -> code in read.keys }
+        return pad.copy(extras = arriving.toMap(), lost = lost.isNotEmpty())
     }
 
     // An SDL pad needs no database: the daemon already lands every role on its standard code
@@ -95,6 +124,7 @@ internal class ControllerProfiles(
             ResolvedProfile(ProfileSource.Sdl, null, SDL_LAYOUT)
         }
         lastResolved[key] = resolved
+        lastButtons[key] = PadButtons(SDL_SOURCES)
         val remaps = profiles.remaps(key)
         // Untouched, the daemon's own translation (and its axis layout bridge) does the whole job.
         if (user == null && remaps.isEmpty && extras.assigned.isEmpty()) return ControllerMapping()

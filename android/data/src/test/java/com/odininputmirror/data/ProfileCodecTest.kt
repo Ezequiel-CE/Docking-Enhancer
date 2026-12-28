@@ -39,8 +39,8 @@ class ProfileCodecTest {
         )
         assertEquals(record, ProfileCodec.decode(ProfileCodec.encode(record)))
         assertEquals(Extras(), ProfileCodec.decode("v1\nremap\ta\tb\t0").extras)
-        // Neither a button a pad always has nor a role nobody knows.
-        assertEquals(Extras(), ProfileCodec.decode("v1\nextra\t130\ta\t0\nextra\t2c4\tnope\t0").extras)
+        // Neither a number no button has nor a role nobody knows.
+        assertEquals(Extras(), ProfileCodec.decode("v1\nextra\t300\ta\t0\nextra\t2c4\tnope\t0").extras)
     }
 
     @Test

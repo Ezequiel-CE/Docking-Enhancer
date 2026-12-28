@@ -66,10 +66,18 @@ Fecha: 2026-12-28 · Estado: pedido por Ezequiel el 2026-12-28; se prueba en la 
 - `compileBindings` suma una fila por extra asignado.
 - Un daemon viejo, sin línea `extras`: el botón no aparece.
 
+### Mandos que lee el kernel (como el 8BitDo Ultimate 2C por Bluetooth)
+
+- Los extras salen de la línea del mando en la base de SDL (`paddle1..4`, `misc1`, `touchpad`). Sus índices cuentan
+  sobre los botones del mando real, no los del gemelo del firmware. Se ofrecen los que el gemelo declara; si falta
+  alguno, la pantalla dice que en ese modo no llegan a la consola.
+- "Find a button" acepta cualquier botón que el mapeo no use. El botón que acompaña a un gatillo o a una cruceta que
+  ya es un eje cuenta como copia.
+- El daemon no puede saber cuáles son extras, así que uno sin asignar viaja como una fila hacia ningún lado.
+- Se guardan con id de fabricante, producto y versión.
+
 ## Lo que queda afuera
 
-- **Mandos que lee el kernel:** no tienen "Extra buttons". Ahí los códigos cambian con cada mando y no hay forma
-  honesta de decir cuál es un extra.
 - **Un combo con el clic del touchpad** deja de funcionar mientras "Touchpad as mouse" está encendido.
 - **GameSir por Bluetooth en modo PS4:** no se distingue de un DualShock 4, así que su botón de Select sería el clic.
 - **`known_pads`:** los extras que el GameSir en PS4 anuncia y no tiene se quitan solo después de comprobarlo con el

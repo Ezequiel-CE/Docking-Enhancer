@@ -1,11 +1,14 @@
 package com.odininputmirror.ui.profile
 
+import com.odininputmirror.domain.model.ButtonNames
 import com.odininputmirror.domain.model.CaptureKind
 import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.profile.Arrival
 import com.odininputmirror.domain.profile.ExtraButtons
 import com.odininputmirror.domain.profile.Extras
+import com.odininputmirror.domain.profile.PadButtons
 import com.odininputmirror.domain.profile.RoleTarget
+import com.odininputmirror.domain.profile.SDL_SOURCES
 import com.odininputmirror.domain.repository.MirrorProcessRepository
 import com.odininputmirror.domain.repository.MirrorSettingsRepository
 import com.odininputmirror.domain.repository.ProfileRepository
@@ -34,7 +37,7 @@ sealed interface Finding {
 }
 
 data class ExtrasUiState(
-    /** The pad on screen can have extra buttons: SDL reads it and the mirror is on. */
+    /** The mirror is on, and what the pad's buttons are is known. */
     val available: Boolean = false,
     /** The buttons to list, by code. */
     val rows: List<Int> = emptyList(),
@@ -44,13 +47,19 @@ data class ExtrasUiState(
     val finding: Finding? = null,
     /** The touchpad moves the pointer, so its click is the mouse's and not one of these. */
     val touchpadIsMouse: Boolean = false,
-)
+    /** What the pad's own are called; one found by pressing it goes by its code. */
+    val names: Map<Int, String> = emptyMap(),
+    /** The pad has some that cannot arrive in this mode. */
+    val lost: Boolean = false,
+) {
+    fun nameOf(code: Int): String = names[code] ?: ButtonNames.label(code)
+}
 
 /**
  * The buttons of a pad no other pad has, what each does, and finding one by pressing it.
  *
  * A pad passing as another model announces that model's buttons, not its own. So the list starts from
- * what SDL says and grows with what the user finds.
+ * what SDL or its database says and grows with what the user finds.
  */
 class ExtraButtonsController(
     private val profiles: ProfileRepository,
@@ -63,7 +72,7 @@ class ExtraButtonsController(
     private val _state = MutableStateFlow(ExtrasUiState())
     val state: StateFlow<ExtrasUiState> = _state.asStateFlow()
     private var key: MappingKey? = null
-    private var reported: Set<Int>? = null
+    private var pad: PadButtons? = null
     private var touchpadMouse = false
     private var loading: Job? = null
 
@@ -83,12 +92,12 @@ class ExtraButtonsController(
         key?.let(::load)
     }
 
-    /** What the running daemon says the pad has. */
-    fun onReported(extras: Set<Int>?) {
+    /** What is known of the mirrored pad's buttons; null while nothing is. */
+    fun onReported(buttons: PadButtons?) {
         // The mirror restarts now and then, and the open screen must not lose its list to that.
-        if (extras == null && key != null) return
-        if (extras == reported) return
-        reported = extras
+        if (buttons == null && key != null) return
+        if (buttons == pad) return
+        pad = buttons
         _state.update { if (key == null) it else it.listed() }
     }
 
@@ -148,7 +157,7 @@ class ExtraButtonsController(
             _state.update { it.copy(finding = Finding.Listening(secondsLeft(left))) }
             val log = process.readCaptures(offset)
             offset = log.offset
-            log.results.firstNotNullOfOrNull(ExtraButtons::arrival)?.let { return Finding.Arrived(it) }
+            log.results.firstNotNullOfOrNull { ExtraButtons.arrival(it, pad ?: PadButtons(SDL_SOURCES)) }?.let { return Finding.Arrived(it) }
             delay(POLL_INTERVAL_MS)
         }
     }
@@ -167,11 +176,16 @@ class ExtraButtonsController(
     }
 
     private fun ExtrasUiState.listed(): ExtrasUiState {
-        val known = reported.orEmpty() + extras.map.keys
+        val names = pad?.extras.orEmpty()
+        val known = names.keys + extras.map.keys
         val touchpadIsMouse = touchpadMouse && ExtraButtons.TOUCHPAD in known
         return copy(
-            available = reported != null,
-            rows = ExtraButtons.ALL.filter { it in known && !(touchpadIsMouse && it == ExtraButtons.TOUCHPAD) },
+            available = pad != null,
+            names = names,
+            lost = pad?.lost == true,
+            rows = known
+                .filter { !(touchpadIsMouse && it == ExtraButtons.TOUCHPAD) }
+                .sortedBy { code -> ExtraButtons.ALL.indexOf(code).let { if (it < 0) Int.MAX_VALUE else it } },
             touchpadIsMouse = touchpadIsMouse,
         )
     }

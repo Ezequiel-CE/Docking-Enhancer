@@ -237,6 +237,74 @@ class ControllerProfilesTest {
         assertTrue(subject.bindingsFor(sdlKey, path).isEmpty)
     }
 
+    // --- The 8BitDo Ultimate 2C, which the kernel reads, with its own lines of the bundled database.
+
+    private val cable2c = "03000000c82d00001d30000011010000,8BitDo Ultimate 2C,a:b0,b:b1,back:b10,dpdown:h0.4,dpleft:h0.8," +
+        "dpright:h0.2,dpup:h0.1,guide:b12,leftshoulder:b6,leftstick:b13,lefttrigger:a5,leftx:a0,lefty:a1,paddle1:b5," +
+        "paddle2:b2,rightshoulder:b7,rightstick:b14,righttrigger:a4,rightx:a2,righty:a3,start:b11,x:b3,y:b4,platform:Linux,"
+    private val bluetooth2c = "05000000c82d00001b30000001000000," + cable2c.substringAfter(',')
+    private val real2c = Layout((0x130..0x13f).toSet(), setOf(0x00, 0x01, 0x02, 0x05, 0x09, 0x0a, 0x10, 0x11))
+    private val key2c = MappingKey("2dc8:301b")
+    private val extras2c = MappingKey("kernel:2dc8:301b:0001")
+    private val names2c = mapOf(0x135 to "Right paddle 1", 0x132 to "Left paddle 1")
+
+    private fun on2c(
+        read: Layout,
+        store: FakeProfiles = FakeProfiles(),
+        identity: ControllerIdentity = ControllerIdentity(5, 0x2dc8, 0x301b, 0x0001, "8BitDo Ultimate 2C Wireless"),
+    ) = profiles(FakeDevices(target, read, real2c, identity), store, lines = listOf(cable2c, bluetooth2c))
+
+    @Test
+    fun theDatabaseNamesTheExtrasOfAKernelPad() {
+        val subject = on2c(targetLayout)
+        val mapping = subject.bindingsFor(key2c, "/dev/input/event9", extras2c)
+        assertEquals(names2c, subject.lastButtons(key2c)?.extras)
+        // Nothing to do yet: kept from the game, and nothing else touched.
+        assertEquals(setOf(0x132, 0x135), mapping.silent)
+        assertTrue(mapping.bindings.isEmpty())
+
+        val byCable = on2c(targetLayout, identity = ControllerIdentity(3, 0x2dc8, 0x301d, 0x0111, "8BitDo Ultimate 2C"))
+        byCable.bindingsFor(key2c, "/dev/input/event9", extras2c)
+        assertEquals(names2c, byCable.lastButtons(key2c)?.extras)
+    }
+
+    @Test
+    fun anAssignedPaddleOfAKernelPadReachesTheTable() {
+        val store = FakeProfiles()
+        store.extras[extras2c] = Extras(mapOf(0x135 to RoleTarget(GamepadRole.A), 0x2c0 to null))
+        val mapping = on2c(targetLayout, store).bindingsFor(key2c, "/dev/input/event9", extras2c)
+        assertEquals(listOf(Binding(ControlRef.button(0x135), ControlRef.button(0x130))), mapping.bindings)
+        assertEquals(setOf(0x132, 0x2c0), mapping.silent)
+    }
+
+    // b2 counts over the buttons of the real pad. The twin has others, and would shift it.
+    @Test
+    fun thePaddlesAreCountedOnTheRealPadNotOnItsTwin() {
+        val subject = on2c(Layout(targetLayout.keys + 0x120 + 0x121, targetLayout.axes))
+        subject.bindingsFor(key2c, "/dev/input/event9", extras2c)
+        assertEquals(names2c, subject.lastButtons(key2c)?.extras)
+    }
+
+    @Test
+    fun paddlesTheTwinDoesNotCarryAreSaidToBeLost() {
+        val subject = on2c(Layout(targetLayout.keys - 0x132 - 0x135, targetLayout.axes))
+        val mapping = subject.bindingsFor(key2c, "/dev/input/event9", extras2c)
+        assertEquals(emptyMap<Int, String>(), subject.lastButtons(key2c)?.extras)
+        assertEquals(true, subject.lastButtons(key2c)?.lost)
+        assertTrue(mapping.silent.isEmpty())
+    }
+
+    // A line written for another layout of the same ids must not silence a button games use.
+    @Test
+    fun aButtonTheProfileUsesIsNeverAnExtra() {
+        val line = "05000000c82d00001b30000001000000,X,a:b0,paddle1:b1,platform:Linux,"
+        val subject = profiles(
+            FakeDevices(target, targetLayout, real2c, ControllerIdentity(5, 0x2dc8, 0x301b, 1, "X")), lines = listOf(line),
+        )
+        assertTrue(subject.bindingsFor(key2c, "/dev/input/event9", extras2c).isEmpty)
+        assertEquals(emptyMap<Int, String>(), subject.lastButtons(key2c)?.extras)
+    }
+
     @Test
     fun aRemapOnAnSdlPadStartsFromSdlCodes() {
         val store = FakeProfiles()

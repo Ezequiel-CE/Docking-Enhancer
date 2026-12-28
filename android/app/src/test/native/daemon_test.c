@@ -3300,6 +3300,24 @@ static void an_extra_shares_its_target_with_the_real_button(void) {
     CHECK(find_event(out, n, EV_KEY, BTN_SOUTH, 0));
 }
 
+// How the app keeps an unassigned button of a pad the kernel reads from the game.
+static void a_row_to_nowhere_silences_its_button(void) {
+    struct config current, next;
+    default_config(&current);
+    read_triggers("{\"generation\": 1, \"mapping\": {\"bindings\": [[0, 306, 0, 3, 0, 0]]}}", &current, &next);
+    CHECK(next.binding_count == 1);
+    struct mirror_state s;
+    touch_state(&s, 0);
+    s.sdl_active = 0;
+    mapping_load(&s.mapping, next.bindings, next.binding_count);
+    struct input_event out[16];
+    send_event(&s, EV_KEY, BTN_C, 1);
+    send_event(&s, EV_KEY, BTN_C, 0);
+    CHECK(read_target(out, 16) == 0);
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    CHECK(read_target(out, 16) == 1);
+}
+
 static void an_extra_works_in_a_combo(void) {
     struct mirror_state s;
     touch_state(&s, 0);
@@ -3463,6 +3481,7 @@ int main(void) {
         {"heartbeat carries the extras of an sdl pad", heartbeat_carries_the_extras_of_an_sdl_pad},
         {"an unassigned extra never reaches the game", an_unassigned_extra_never_reaches_the_game},
         {"an extra shares its target with the real button", an_extra_shares_its_target_with_the_real_button},
+        {"a row to nowhere silences its button", a_row_to_nowhere_silences_its_button},
         {"an extra works in a combo", an_extra_works_in_a_combo},
     };
     size_t count = sizeof(tests) / sizeof(tests[0]);

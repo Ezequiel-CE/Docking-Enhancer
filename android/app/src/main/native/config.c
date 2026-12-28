@@ -201,7 +201,7 @@ static void parse_mapping(const char *json, struct config *out) {
         int target_kind = row[3];
         int target_code = row[4];
         if (!kind_holds_code(source_kind, source_code) ||
-            !kind_holds_code(target_kind, target_code)) {
+            !(target_kind == BIND_NONE || kind_holds_code(target_kind, target_code))) {
             continue;
         }
 
