@@ -11,8 +11,8 @@
 #ifndef BTN_MODE
 #define BTN_MODE 0x13c
 #endif
-#ifndef BTN_THUMBL
-#define BTN_THUMBL 0x13d
+#ifndef BTN_TR
+#define BTN_TR 0x137
 #endif
 #ifndef BTN_THUMBR
 #define BTN_THUMBR 0x13e
@@ -21,7 +21,7 @@
 const struct trigger TRIGGER_DEFAULT_KILL_APP = {2, {BTN_SELECT, BTN_START}};
 const struct trigger TRIGGER_DEFAULT_MOUSE = {2, {BTN_SELECT, BTN_THUMBR}};
 const struct trigger TRIGGER_DEFAULT_BACK = {1, {BTN_MODE}};
-const struct trigger TRIGGER_DEFAULT_MENU = {2, {BTN_SELECT, BTN_THUMBL}};
+const struct trigger TRIGGER_DEFAULT_MENU = {2, {BTN_SELECT, BTN_TR}};
 
 // The keyboard-style codes some pads send for Select, Start and Home, folded onto the gamepad ones.
 static unsigned short canonical_key(unsigned short code) {

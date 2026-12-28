@@ -51,7 +51,7 @@ class StandIn(ExtrasCheck):
                     self.toggle_menu()
                 elif row[4] == extras_check.MOUSE and self.fault != "no mouse":
                     self.mouse = not self.mouse
-        combo = parse_buttons("back+l3")
+        combo = parse_buttons("back+rb")
         if (self.options.get("quick_menu") or self.fault == "combo always") and now & combo == combo:
             self.toggle_menu()
         if self.menu_open:

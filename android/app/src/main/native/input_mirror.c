@@ -1287,6 +1287,10 @@ static int process_event(struct mirror_state *s, struct input_event *event) {
     }
 
     if (s->mouse.mode) {
+        // The press that completes the menu's combo is not also a click, or R1's notification shade.
+        if (s->quick_menu && event->type == EV_KEY && event->value == 1 && hold_combo_pending(&s->menu_combo)) {
+            return 0;
+        }
         // The pointer reports back what it cannot do itself. R1 asks for the notification
         // shade because a mouse has no way to drag it down; the commands are idempotent
         // enough that a stale view of it just costs the user one extra press.

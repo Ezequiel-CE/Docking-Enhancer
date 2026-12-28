@@ -20,7 +20,7 @@ data class ComboTriggers(
     val killApp: ComboTrigger = ComboTrigger(listOf(ComboCodes.SELECT, ComboCodes.START)),
     val mouse: ComboTrigger = ComboTrigger(listOf(ComboCodes.SELECT, ComboCodes.THUMBR)),
     val back: ComboTrigger = ComboTrigger(listOf(ComboCodes.HOME)),
-    val menu: ComboTrigger = ComboTrigger(listOf(ComboCodes.SELECT, ComboCodes.THUMBL)),
+    val menu: ComboTrigger = ComboTrigger(listOf(ComboCodes.SELECT, ComboCodes.R1)),
 ) {
     fun of(action: ComboAction): ComboTrigger = when (action) {
         ComboAction.KILL_APP -> killApp
@@ -43,6 +43,7 @@ data class ComboTriggers(
 }
 
 object ComboCodes {
+    const val R1 = 311
     const val SELECT = 314
     const val START = 315
     const val HOME = 316
@@ -102,7 +103,7 @@ object ButtonNames {
         307 to "X",
         308 to "Y",
         310 to "L1",
-        311 to "R1",
+        ComboCodes.R1 to "R1",
         312 to "L2",
         313 to "R2",
         ComboCodes.SELECT to "Select",

@@ -81,7 +81,7 @@ Fecha: 2026-12-28 · Estado: pedido por Ezequiel el 2026-12-28; se prueba en la 
 
 ## Menú rápido
 
-- Cuadro "Quick menu" en la pantalla principal, apagado de fábrica. Se abre con Select + L3 durante medio segundo
+- Cuadro "Quick menu" en la pantalla principal, apagado de fábrica. Se abre con Select + R1 durante medio segundo
   (cambiable en Settings > Combos) o con un botón extra que lo tenga asignado; el botón anda aunque el cuadro esté apagado.
 - Tiene batería, Rumble strength, Screen off, Charging separation, Swap A/B and X/Y y Touchpad as mouse. Cada uno
   aparece solo si la consola o el mando lo admite. No tiene Home, Recent apps, Mouse mode ni Close app.

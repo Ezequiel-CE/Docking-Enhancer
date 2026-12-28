@@ -156,7 +156,7 @@ record says `null`), and exits.
   "rumble": true,
   "rumble_strength": 100,
   "activation_buzz": true,
-  "triggers": { "kill_app": [314, 315], "mouse": [314, 318], "back": [316], "menu": [314, 317] },
+  "triggers": { "kill_app": [314, 315], "mouse": [314, 318], "back": [316], "menu": [314, 311] },
   "mapping": {
     "bindings": [[0, 304, 0, 0, 305, 0], [1, 0, 1, 1, 3, 1]]
   }

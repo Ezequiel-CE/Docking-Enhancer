@@ -24,7 +24,7 @@ struct trigger {
 extern const struct trigger TRIGGER_DEFAULT_KILL_APP;  // Select + Start
 extern const struct trigger TRIGGER_DEFAULT_MOUSE;     // Select + R3
 extern const struct trigger TRIGGER_DEFAULT_BACK;      // Home
-extern const struct trigger TRIGGER_DEFAULT_MENU;      // Select + L3
+extern const struct trigger TRIGGER_DEFAULT_MENU;      // Select + R1
 
 /** Whether two codes are the same button: pads disagree on which code Select, Start and Home send. */
 int trigger_key_matches(unsigned short trigger_code, unsigned short event_code);

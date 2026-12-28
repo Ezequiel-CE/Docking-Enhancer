@@ -3577,6 +3577,59 @@ static void the_mouse_shortcut_turns_the_mode_on_and_off(void) {
     run_command = record_command;
 }
 
+// Mouse mode has two ways in and two ways out, the combo and a button: whichever is used, the sticks move
+// the pointer and scroll. The pad is the 8BitDo over its dongle, whose right stick is Z and RZ.
+static void toggle_mouse_by(struct mirror_state *s, int button) {
+    if (button) {
+        send_event(s, EV_KEY, BTN_C, 1);
+        send_event(s, EV_KEY, BTN_C, 0);
+        return;
+    }
+    send_event(s, EV_KEY, BTN_SELECT, 1);
+    send_event(s, EV_KEY, BTN_THUMBR, 1);
+    s->mouse_combo.armed_at_ms -= MOUSE_TOGGLE_HOLD_MS + 1;
+    maybe_toggle_mouse_mode(s);
+    send_event(s, EV_KEY, BTN_THUMBR, 0);
+    send_event(s, EV_KEY, BTN_SELECT, 0);
+}
+
+static void both_ways_into_mouse_mode_scroll(void) {
+    for (int way = 0; way < 4; way++) {
+        struct mirror_state s;
+        touch_state(&s, 0);
+        s.sdl_active = 0;
+        s.has_touchpad = 0;
+        s.virtual_mouse = 1;
+        static const unsigned short sticks[] = {ABS_X, ABS_Y, ABS_Z, ABS_RZ};
+        for (int i = 0; i < 4; i++) {
+            s.source_axes[sticks[i]] = (struct axis_range){.present = 1, .minimum = 0, .maximum = 255, .rest = 128};
+        }
+        s.target_axes[ABS_X] = s.target_axes[ABS_Y] = s.target_axes[ABS_Z] = s.target_axes[ABS_RZ] =
+            (struct axis_range){.present = 1, .minimum = -32768, .maximum = 32767, .rest = 0};
+        mouse_bind_axis_ranges(&s.mouse, s.source_axes);
+        struct binding row = row_of(BTN_C, SHORTCUT_MOUSE);
+        mapping_load(&s.mapping, &row, 1);
+        for (int round = 0; round < 3; round++) {
+            toggle_mouse_by(&s, way & 1);
+            CHECK(s.mouse.mode);
+            struct input_event out[64];
+            s.mouse.cursor_nudge_until_ms = 0;
+            read_pointer(out, 64);
+            send_event(&s, EV_ABS, ABS_RZ, 0);
+            CHECK(compute_loop_timeout(&s) == MOUSE_FRAME_INTERVAL_MS);
+            for (int i = 0; i < 10; i++) {
+                s.mouse.last_frame_ms = 0;
+                mouse_emit_frame(&s.mouse);
+            }
+            int n = read_pointer(out, 64);
+            CHECK(sum_of(out, n, REL_WHEEL) >= 2);
+            send_event(&s, EV_ABS, ABS_RZ, 128);
+            toggle_mouse_by(&s, way >> 1);
+            CHECK(!s.mouse.mode && s.mouse.uinput_fd == -1);
+        }
+    }
+}
+
 static void a_capture_forgets_a_shortcut_held_into_it(void) {
     struct mirror_state s;
     shortcut_state(&s, SHORTCUT_CLOSE_APP);
@@ -3673,16 +3726,38 @@ static void what_opened_the_menu_closes_it(void) {
     s.menu_trigger = TRIGGER_DEFAULT_MENU;
     for (int i = 0; i < 2; i++) {
         send_event(&s, EV_KEY, BTN_SELECT, 1);
-        send_event(&s, EV_KEY, BTN_THUMBL, 1);
+        send_event(&s, EV_KEY, BTN_TR, 1);
         maybe_toggle_menu(&s);
         CHECK(s.menu.open == i);
         CHECK(compute_loop_timeout(&s) <= 50);
         s.menu_combo.armed_at_ms -= MENU_HOLD_MS + 1;
         maybe_toggle_menu(&s);
         CHECK(s.menu.open == !i);
-        send_event(&s, EV_KEY, BTN_THUMBL, 0);
+        send_event(&s, EV_KEY, BTN_TR, 0);
         send_event(&s, EV_KEY, BTN_SELECT, 0);
     }
+    run_command = record_command;
+}
+
+// R1 alone asks for the notification shade in mouse mode; as half of the menu's combo it must not.
+static void the_menu_combo_leaves_the_shade_alone_in_mouse_mode(void) {
+    struct mirror_state s;
+    menu_state(&s);
+    s.quick_menu = 1;
+    s.menu_trigger = TRIGGER_DEFAULT_MENU;
+    enter_mouse_mode(&s);
+    send_event(&s, EV_KEY, BTN_SELECT, 1);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    CHECK(last_command[0] == '\0');
+    s.menu_combo.armed_at_ms -= MENU_HOLD_MS + 1;
+    maybe_toggle_menu(&s);
+    CHECK(s.menu.open);
+    close_menu(&s, 1);
+    send_event(&s, EV_KEY, BTN_TR, 0);
+    send_event(&s, EV_KEY, BTN_SELECT, 0);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    CHECK(strstr(last_command, "statusbar") != NULL);
+    leave_mouse_mode(&s);
     run_command = record_command;
 }
 
@@ -3691,7 +3766,7 @@ static void the_menu_combo_is_off_until_asked_for(void) {
     menu_state(&s);
     s.menu_trigger = TRIGGER_DEFAULT_MENU;
     send_event(&s, EV_KEY, BTN_SELECT, 1);
-    send_event(&s, EV_KEY, BTN_THUMBL, 1);
+    send_event(&s, EV_KEY, BTN_TR, 1);
     s.menu_combo.armed_at_ms -= MENU_HOLD_MS + 1;
     maybe_toggle_menu(&s);
     CHECK(!s.menu.open);
@@ -3945,10 +4020,12 @@ int main(void) {
         {"a shortcut dropped mid press still swallows its release", a_shortcut_dropped_mid_press_still_swallows_its_release},
         {"close app needs three seconds", close_app_needs_three_seconds},
         {"the mouse shortcut turns the mode on and off", the_mouse_shortcut_turns_the_mode_on_and_off},
+        {"both ways into mouse mode scroll", both_ways_into_mouse_mode_scroll},
         {"a capture forgets a shortcut held into it", a_capture_forgets_a_shortcut_held_into_it},
         {"the open menu takes the controller", the_open_menu_takes_the_controller},
         {"what opened the menu closes it", what_opened_the_menu_closes_it},
         {"the menu combo is off until asked for", the_menu_combo_is_off_until_asked_for},
+        {"the menu combo leaves the shade alone in mouse mode", the_menu_combo_leaves_the_shade_alone_in_mouse_mode},
         {"a menu nobody shows gives the controller back", a_menu_nobody_shows_gives_the_controller_back},
         {"nothing else fires under the menu", nothing_else_fires_under_the_menu},
         {"the menu reads the buttons as they were when it opened", the_menu_reads_the_buttons_as_they_were_when_it_opened},

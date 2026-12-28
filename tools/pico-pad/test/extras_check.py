@@ -209,13 +209,13 @@ class ExtrasCheck(Check):
 
         for on in (True, False):
             self.sh(f": > {TMP}/menu")
-            self.bind([], quick_menu=on, triggers=dict(menu=[KEYS["back"], KEYS["l3"]]))
-            self.hold("back+l3", 0.5)
+            self.bind([], quick_menu=on, triggers=dict(menu=[KEYS["back"], KEYS["rb"]]))
+            self.hold("back+rb", 0.5)
             self.hold()
             opened = self.menu()[:1] == ["open"]
-            self.ok(f"{mode}: select + l3 {'opens' if on else 'does not open'} the menu", opened == on, self.menu())
+            self.ok(f"{mode}: select + r1 {'opens' if on else 'does not open'} the menu", opened == on, self.menu())
             if opened:
-                self.hold("back+l3", 0.5)
+                self.hold("back+rb", 0.5)
                 self.hold()
                 self.ok(f"{mode}: and closes it", self.menu()[-1:] == ["close"], self.menu())
 

@@ -209,7 +209,7 @@ class RootMirrorProcessRepositoryTest {
         assertTrue(config.contains("\"mouse\": [314, 318]"))
         assertTrue(config.contains("\"back\": [314, 304]"))
         assertTrue(config.contains("\"quick_menu\": true"))
-        assertTrue(config.contains("\"menu\": [314, 317]"))
+        assertTrue(config.contains("\"menu\": [314, 311]"))
         assertTrue(shell.launchedDaemons.single().contains(" --menu-file '${files.menuFile.absolutePath}'"))
     }
 

@@ -18,7 +18,7 @@ class ComboTriggersTest {
         assertEquals(listOf(314, 315), default.killApp.codes)
         assertEquals(listOf(314, 318), default.mouse.codes)
         assertEquals(listOf(316), default.back.codes)
-        assertEquals(listOf(314, 317), default.of(ComboAction.MENU).codes)
+        assertEquals(listOf(314, 311), default.of(ComboAction.MENU).codes)
     }
 
     @Test
@@ -39,7 +39,7 @@ class ComboTriggersTest {
     fun aPairAnotherActionHasIsRejectedInAnyOrder() {
         assertEquals(TriggerCheck.UsedBy(KILL_APP), check(MOUSE, 315, 314))
         assertEquals(TriggerCheck.UsedBy(KILL_APP), check(MOUSE, 0x161, 315))
-        assertEquals(TriggerCheck.UsedBy(ComboAction.MENU), check(MOUSE, 314, 317))
+        assertEquals(TriggerCheck.UsedBy(ComboAction.MENU), check(MOUSE, 314, 311))
     }
 
     @Test
