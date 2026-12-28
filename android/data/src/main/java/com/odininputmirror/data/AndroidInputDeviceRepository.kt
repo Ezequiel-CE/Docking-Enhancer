@@ -14,6 +14,9 @@ import com.odininputmirror.domain.repository.InputDeviceRepository
 import java.io.File
 import java.util.Locale
 
+// The supervisor lists every 2.5 s with a mirror on and every 8 s at the slowest.
+private const val RECENT_MS = 10_000L
+
 internal class AndroidInputDeviceRepository(
     private val shell: MirrorShell = UnavailableShell,
     private val pathExists: (String) -> Boolean = { File(it).exists() },
@@ -37,19 +40,24 @@ internal class AndroidInputDeviceRepository(
     private val sdlScan: () -> String = { "" },
     // The pad the running mirror holds through SDL, from its heartbeat: the scan leaves it unopened.
     private val openPadProvider: () -> SdlPad? = { null },
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
 ) : InputDeviceRepository {
     private fun handheldSnapshot(entries: List<ProcInputEntry>): HandheldSnapshot =
         HandheldSnapshot(entries, pathExists, hiddenNodesProvider(), learnedVendorProvider())
 
     /**
      * What the internal pad can actually receive, straight from the running system: its capability
-     * bitmasks out of /proc, and its Android key layout for what the codes mean. Built fresh per
-     * call — the editor opens rarely, and a cached answer would survive a controller swap.
+     * bitmasks out of /proc, and its Android key layout for what the codes mean.
+     *
+     * Taken from the last listing when it is recent. Listing can take three seconds, the Mapping screen
+     * waits for this to open, and the supervisor makes a listing every few seconds while it is on.
      */
     override fun targetTraits(): TargetTraits? {
-        val procEntries = readProcEntries()
-        val internal = getConnectedControllers().firstOrNull { it.isInternal } ?: return null
-        val entry = procEntries.firstOrNull { it.path == internal.path } ?: return null
+        val recent = recentInternal?.takeIf { nowMs() - it.first < RECENT_MS }?.second
+        val entry = recent ?: run {
+            getConnectedControllers()
+            recentInternal?.second ?: return null
+        }
         if (entry.keyBits.isEmpty() && entry.absBits.isEmpty()) {
             return null
         }
@@ -60,6 +68,15 @@ internal class AndroidInputDeviceRepository(
             keyLabels = layout.keyLabels,
             axisLabels = layout.axisLabels,
         )
+    }
+
+    // The built-in pad's entry in the last listing, and when that was. Null when it had none.
+    @Volatile
+    private var recentInternal: Pair<Long, ProcInputEntry>? = null
+
+    internal fun rememberInternal(entries: List<ProcInputEntry>, devices: List<ControllerDevice>) {
+        val path = devices.firstOrNull { it.isInternal }?.path
+        recentInternal = entries.firstOrNull { it.path == path }?.let { nowMs() to it }
     }
 
     // The real pad keeps its /proc entry — bitmasks included — even while its /dev node is hidden,
@@ -160,6 +177,7 @@ internal class AndroidInputDeviceRepository(
         val devices = withSdlPads(kernel, sdlPadsFrom(scan, openPad, procEntries), procEntries)
 
         return resolveInternalController(devices, manualInternalGuidProvider())
+            .also { rememberInternal(procEntries, it) }
     }
 
     /**
