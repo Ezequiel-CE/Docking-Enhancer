@@ -3016,6 +3016,27 @@ static void a_node_is_recorded_before_it_is_hidden(void) {
     unlink(record_path);
 }
 
+static void a_node_put_back_for_a_pad_that_just_left_does_not_stay(void) {
+    char staged[64];
+    struct hidden_node node;
+    memset(&node, 0, sizeof(node));
+    temp_path(staged, sizeof(staged), "staged");
+    temp_path(node.path, sizeof(node.path), "event");
+    unlink(node.path);
+    FILE *f = fopen(staged, "w");
+    CHECK(f != NULL);
+    if (f != NULL) fclose(f);
+    node.rdev = makedev(1, 3);  // /dev/null: a device that is there
+    put_node_back(staged, &node);
+    CHECK(access(node.path, F_OK) == 0);
+    unlink(node.path);
+    node.rdev = makedev(13, 4000);  // an input device that is gone
+    put_node_back(staged, &node);
+    CHECK(access(node.path, F_OK) != 0);
+    unlink(node.path);
+    unlink(staged);
+}
+
 static void the_heartbeat_tells_opening_from_running(void) {
     struct mirror_state s;
     init_state(&s);
@@ -3902,6 +3923,7 @@ int main(void) {
         {"heartbeat carries the battery", heartbeat_carries_the_battery},
         {"a finger moves the pointer without a jump", a_finger_moves_the_pointer_without_a_jump},
         {"the rest of the pad keeps playing", the_rest_of_the_pad_keeps_playing},
+        {"a node put back for a pad that just left does not stay", a_node_put_back_for_a_pad_that_just_left_does_not_stay},
         {"two fingers scroll", two_fingers_scroll},
         {"the touchpad press is a left click", the_touchpad_press_is_a_left_click},
         {"the option off ignores the touchpad", the_option_off_ignores_the_touchpad},
