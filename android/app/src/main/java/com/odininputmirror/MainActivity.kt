@@ -17,6 +17,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.odininputmirror.ui.MirrorScreen
 import com.odininputmirror.ui.MirrorViewModel
+import com.odininputmirror.ui.isShortcutKey
 import com.odininputmirror.ui.theme.DockingEnhancerTheme
 import kotlin.math.abs
 
@@ -135,6 +136,9 @@ class MainActivity : ComponentActivity() {
             handler.postDelayed(hatRepeat, HAT_INITIAL_MS)
         }
     }
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        isShortcutKey(event.keyCode) || super.dispatchKeyEvent(event)
 
     private fun sendDpadTap(keyCode: Int) {
         val now = SystemClock.uptimeMillis()
