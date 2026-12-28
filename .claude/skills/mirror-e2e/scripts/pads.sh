@@ -15,6 +15,9 @@
 #   - a fast unplug/replug, and a mode switch (the pad leaving and coming back as another), each
 #     leave a pad the next start mirrors.
 #
+# And with the PS4 profile: its battery reaches the heartbeat, its touchpad is a mouse only while that
+# option is on, and its touchpad's click does nothing until it is given something to do.
+#
 # Run from the host: adb shell sh /data/local/tmp/pads.sh [profile...]
 # Without arguments, every profile in /data/local/tmp/e2e-profiles runs.
 #
@@ -130,8 +133,8 @@ got() {
         END { exit !found }' "$3"
 }
 
-# capture SECONDS: what the target receives while the caller's next commands run (stop with endcap).
-capture() { getevent -t "$DST" > $TMP/cap.txt 2>/dev/null & CAP=$!; sleep 0.3; }
+# capture [NODE]: what the target, or NODE, receives while the caller's next commands run (stop with endcap).
+capture() { getevent -t "${1:-$DST}" > $TMP/cap.txt 2>/dev/null & CAP=$!; sleep 0.3; }
 endcap() { sleep 0.35; kill $CAP 2>/dev/null; wait $CAP 2>/dev/null; }
 
 # The current value of an axis of the target, from getevent -p ("value N").
@@ -322,6 +325,106 @@ if [ $# -ge 2 ]; then
     stop_mirror
     unplug
 fi
+
+# --- battery, touchpad and extra buttons ---------------------------------------------------------
+# Bytes of the PS4 report: 30 battery (low half: tenths, 0x10: on its cable), 7 bit 0x02 the touchpad's
+# click, 35 and 39 the two fingers (0x80: lifted), each followed by x and y, 12 bits apiece.
+
+CFG=$TMP/config.json
+FIFO=$TMP/ctl
+MOUSE_NAME='Name="Docking Enhancer Mouse"'
+
+# ps4 BYTE=HEX...: the rest report with those bytes replaced.
+ps4() {
+    echo "$REST" | awk -v set="$*" '{ n = split(set, s, " "); for (i = 1; i <= n; i++) { split(s[i], p, "="); $(p[1] + 1) = p[2] } print }'
+}
+# ps4_config GENERATION TOUCHPAD_MOUSE BINDINGS, and wait for the daemon to run it.
+ps4_config() {
+    printf '{ "generation": %s, "touchpad_mouse": %s, "mapping": { "bindings": [%s] } }\n' "$1" "$2" "$3" > $CFG.tmp
+    mv $CFG.tmp $CFG
+    [ -p $FIFO ] && mirror_alive && timeout 2 sh -c "echo reload > $FIFO"
+    i=0; while ! grep -q "^generation $1\$" $TMP/heartbeat 2>/dev/null && [ "$i" -lt 40 ]; do sleep 0.1; i=$((i + 1)); done
+}
+# A 12-bit x and y as the three bytes that follow a finger: x low, y low half + x high, y high.
+at() { printf '%s=%02x %s=%02x %s=%02x' $(($1 + 1)) $(($2 & 255)) $(($1 + 2)) $(((($3 & 15) << 4) | ($2 >> 8))) $(($1 + 3)) $(($3 >> 4)); }
+events() { grep -vc "0000 0000 00000000" $TMP/cap.txt; }
+
+case "$LIST" in *gamesir-ps4*)
+    echo ""
+    echo "=== PS4: bateria, touchpad y botones extra ==="
+    PROF=$PROFILES/gamesir-ps4.hid; REST=$(profile_line rest)
+    rm -f $FIFO; mkfifo $FIFO
+    plug "e2e-ps4-extras"
+    REST=$(ps4 30=06)
+    send "$REST"
+    ps4_config 1 false "" > /dev/null &
+    sleep 0.2
+    start_mirror "sdl:$HIDRAW#0" "--config-file $CFG --control-fifo $FIFO"
+    wait $!
+    i=0; while ! grep -q "^battery " $TMP/heartbeat && [ "$i" -lt 60 ]; do send "$REST"; sleep 0.1; i=$((i + 1)); done
+    if grep -q "^battery 65\$" $TMP/heartbeat; then ok "PS4: la bateria llega al heartbeat (65)"; else bad "PS4: bateria [$(grep '^battery' $TMP/heartbeat)], esperaba 65"; fi
+    if grep -q "^extras.* 712" $TMP/heartbeat; then ok "PS4: anuncia el clic del touchpad ($(grep '^extras' $TMP/heartbeat))"; else bad "PS4: extras [$(grep '^extras' $TMP/heartbeat)], esperaba 712"; fi
+    if [ -z "$(node_for "$MOUSE_NAME")" ]; then ok "PS4: sin la opcion no hay mouse"; else bad "PS4: hay un mouse con la opcion apagada"; fi
+
+    capture; send "$(ps4 7=02)"; sleep 0.15; send "$REST"; endcap
+    if [ "$(events)" -eq 0 ]; then ok "PS4: el clic sin asignar no llega al juego"; else bad "PS4: el clic sin asignar llega [$(tail -n 3 $TMP/cap.txt | tr '\n' '|')]"; fi
+
+    ps4_config 2 false "[0, 712, 0, 0, 304, 0]"
+    capture; send "$(ps4 7=02)"; sleep 0.15; send "$REST"; endcap
+    if got 130 "=1" $TMP/cap.txt && got 130 "=0" $TMP/cap.txt; then ok "PS4: asignado a A, aprieta y suelta A"; else bad "PS4: asignado a A no llega"; fi
+
+    ps4_config 3 true "[0, 712, 0, 0, 304, 0]"
+    sleep 0.5
+    MOUSE=$(node_for "$MOUSE_NAME")
+    if [ -z "$MOUSE" ]; then
+        bad "PS4: con la opcion encendida aparece el mouse"
+    else
+        ok "PS4: con la opcion encendida aparece el mouse ($MOUSE)"
+        capture $MOUSE; send "$(ps4 35=01 $(at 35 1500 800))"; sleep 0.1; send "$REST"; endcap
+        if [ "$(events)" -eq 0 ]; then ok "PS4: apoyar y levantar el dedo no mueve nada"; else bad "PS4: apoyar el dedo mueve el puntero [$(tail -n 3 $TMP/cap.txt | tr '\n' '|')]"; fi
+
+        capture $MOUSE
+        for x in 400 440 480 520; do send "$(ps4 35=02 $(at 35 $x 400))"; sleep 0.03; done
+        send "$REST"; endcap
+        if got 0 ">0" $TMP/cap.txt; then ok "PS4: un dedo a la derecha mueve el puntero"; else bad "PS4: un dedo no mueve el puntero"; fi
+        if got 8 ">0" $TMP/cap.txt || got 8 "<0" $TMP/cap.txt; then bad "PS4: un dedo hace scroll"; else ok "PS4: un dedo no hace scroll"; fi
+
+        capture $MOUSE
+        for y in 200 260 320 380 440; do send "$(ps4 35=03 $(at 35 600 $y) 39=04 $(at 39 1200 $y))"; sleep 0.03; done
+        send "$REST"; endcap
+        if got 8 ">0" $TMP/cap.txt; then ok "PS4: dos dedos hacia abajo hacen scroll"; else bad "PS4: dos dedos no hacen scroll"; fi
+        if got 1 ">0" $TMP/cap.txt; then bad "PS4: dos dedos mueven el puntero"; else ok "PS4: dos dedos no mueven el puntero"; fi
+
+        capture; send "$(ps4 7=02)"; sleep 0.15; send "$REST"; endcap
+        if [ "$(events)" -eq 0 ]; then ok "PS4: con mouse, el clic no llega al juego"; else bad "PS4: con mouse, el clic tambien llega al juego"; fi
+
+        capture $MOUSE; send "$(ps4 7=02)"; sleep 0.3
+        ps4_config 4 false ""
+        endcap; send "$REST"
+        if got 110 "=1" $TMP/cap.txt && got 110 "=0" $TMP/cap.txt; then ok "PS4: apagar la opcion suelta el clic apretado"; else bad "PS4: el clic quedo apretado al apagar la opcion"; fi
+        if [ -z "$(node_for "$MOUSE_NAME")" ]; then ok "PS4: apagar la opcion saca el mouse"; else bad "PS4: el mouse sigue con la opcion apagada"; fi
+
+        ps4_config 5 true ""
+        sleep 0.5
+        capture "$(node_for "$MOUSE_NAME")"; send "$(ps4 7=02)"; sleep 0.3; unplug
+        i=0; while mirror_alive && [ "$i" -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+        endcap
+        if got 110 "=0" $TMP/cap.txt; then ok "PS4: desenchufar suelta el clic apretado"; else bad "PS4: el clic quedo apretado al desenchufar"; fi
+        if [ -z "$(node_for "$MOUSE_NAME")" ]; then ok "PS4: desenchufado no queda ningun mouse"; else bad "PS4: quedo un mouse sin daemon"; fi
+    fi
+    stop_mirror
+    unplug
+
+    # The kernel's driver has its own reading of the same pad.
+    plug "e2e-ps4-kernel"
+    send "$REST"
+    start_mirror "${TWIN:-$OWN}" "--input-driver kernel"
+    i=0; while ! grep -q "^battery " $TMP/heartbeat 2>/dev/null && [ "$i" -lt 60 ]; do send "$REST"; sleep 0.1; i=$((i + 1)); done
+    if grep -qE "^battery 6[05]" $TMP/heartbeat; then ok "PS4: por el kernel tambien dice su bateria"; else bad "PS4: por el kernel dice [$(grep '^battery' $TMP/heartbeat)]"; fi
+    if grep -q "^extras" $TMP/heartbeat; then bad "PS4: por el kernel anuncia extras"; else ok "PS4: por el kernel no anuncia extras"; fi
+    stop_mirror
+    unplug
+;; esac
 
 # --- teardown ----------------------------------------------------------------------------------
 

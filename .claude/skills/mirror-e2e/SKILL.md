@@ -94,13 +94,18 @@ or more) a mode switch. The target is `vgamepad --layout odin`, the built-in pad
 **Unplug any real pad sharing a profile's name first** (a real GameSir in PS4 mode, for its profile):
 the suite finds the firmware's twin by name. It parks the app like `e2e.sh`; relaunch it afterwards.
 
+With the PS4 profile it goes on to what only that pad has: its battery in the heartbeat (through SDL and
+through the kernel's driver), the touchpad's click kept from the game until it is assigned, and the
+touchpad as a mouse — a finger laid down moves nothing, one points, two scroll, and no click stays pressed
+when the option goes off or the pad is pulled out. No profile has paddles: SDL needs a real pad for those.
+
 ### The app itself: `app.sh`
 
 `pads.sh` drives the daemon by hand; `app.sh` leaves the **app's supervisor** in charge and plugs the
 same virtual pads in and out, as a user would: a pad plugged with the app open, the app opened with
 pads already in (daemon stopped first, as after a reboot), a second pad with no favourite (must not
 take the mirror over), the mirrored pad pulled out (the mirror moves to the one left), a fast
-replug, and a favourite among two pads. Each start must reach `Running` within 30 s, once.
+replug, a favourite among two pads, and the "disconnected" notice (only when no pad is left to mirror). Each start must reach `Running` within 30 s, once.
 
 ```powershell
 adb shell sh /data/local/tmp/app.sh

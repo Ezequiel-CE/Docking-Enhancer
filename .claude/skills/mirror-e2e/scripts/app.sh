@@ -10,6 +10,7 @@
 #   - the mirrored pad pulled out stops the mirror cleanly, and the mirror goes to the pad left;
 #   - a fast unplug/replug comes back with one start;
 #   - a favourite set to one of two pads is the one mirrored, and is found again after a replug;
+#   - only a pad that leaves nothing to mirror is announced as disconnected;
 #   - every start reaches Running in time (no "Processing..." left hanging).
 #
 # It CHANGES THE APP'S SETTINGS to do it: auto-mirror on, no favourite, then a favourite of its own.
@@ -173,6 +174,8 @@ N=$(starts_since)
 if [ "$N" -eq 1 ]; then ok "C: un solo arranque"; else bad "C: $N arranques"; fi
 if root "grep -q 'went away' $DLOG"; then ok "C: el daemon viejo se apaga limpio"; else bad "C: el daemon viejo no dijo went away"; fi
 
+if app_since | grep -q "Mirror notice: Disconnected"; then bad "C: avisa una desconexion y quedaba otro pad"; else ok "C: no avisa desconexion, quedaba otro pad"; fi
+
 # --- D: fast unplug/replug ------------------------------------------------------------------------
 
 echo ""
@@ -233,6 +236,16 @@ else
     sleep 8
     case "$(last_source)" in /dev/input/*) ok "F: reenchufado, sigue en el favorito" ;; *) bad "F: reenchufado, se fue a [$(last_source)]" ;; esac
 fi
+
+# --- G: the pad it waits for leaves ----------------------------------------------------------------
+
+echo ""
+echo "=== G: se va el pad espejado y no queda otro que usar ==="
+mark
+unplug 6
+unplug 5
+i=0; while ! app_since | grep -q "Mirror notice: " && [ "$i" -lt 60 ]; do sleep 0.5; i=$((i + 1)); done
+if app_since | grep -q "Mirror notice: Disconnected"; then ok "G: avisa que se desconecto"; else bad "G: aviso [$(app_since | grep 'Mirror notice' | tail -n 1)]"; fi
 
 # --- teardown --------------------------------------------------------------------------------------
 
