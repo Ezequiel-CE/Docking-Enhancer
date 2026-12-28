@@ -320,7 +320,7 @@ static void *thread_main(void *unused) {
             case SDL_EVENT_GAMEPAD_TOUCHPAD_UP:
                 if (e.gtouchpad.which == id && e.gtouchpad.touchpad == 0) {
                     last_input = now_ms();
-                    count += sdl_map_touch(e.gtouchpad.finger,
+                    count += sdl_map_pad_touch(&map, e.gtouchpad.finger,
                                            e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN ? SDLM_TOUCH_DOWN
                                            : e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_UP ? SDLM_TOUCH_UP
                                                                                      : SDLM_TOUCH_MOVE,

@@ -61,7 +61,7 @@ static const struct {
 } known_pads[] = {
     // GameSir in PS4 mode, as a DualShock 4 (054c:09cc) of version 0x0179, where the real one says
     // 0x0100: its Select-place button is the touchpad click and its Capture is Share.
-    {"4c05", "cc09", "7901", SDLM_QUIRK_TOUCHPAD_IS_SELECT, "GameSir"},
+    {"4c05", "cc09", "7901", SDLM_QUIRK_TOUCHPAD_IS_SELECT | SDLM_QUIRK_TOUCH_IS_R4, "GameSir"},
     // GameSir in Switch mode, as a Pro Controller: the same version sets it apart.
     {"7e05", "0920", "7901", 0, "GameSir"},
     // GameSir under its own vendor id (Xbox mode): a bare "Controller" by name, whatever the model.
@@ -173,6 +173,9 @@ void sdl_map_extras_line(int quirks, unsigned buttons, char *out, size_t size) {
     sdl_map_init(&st);
     sdl_map_set_quirks(&st, quirks);
     size_t length = (size_t)snprintf(out, size, "extras");
+    if (quirks & SDLM_QUIRK_TOUCH_IS_R4) {
+        buttons |= 1u << SDLM_BUTTON_RIGHT_PADDLE1;
+    }
     // Through the same translation a press takes, so a pad's quirks count here too.
     for (int button = 0; button <= SDLM_BUTTON_TOUCHPAD; button++) {
         struct input_event ev;
@@ -199,6 +202,19 @@ int sdl_map_touch(int finger, enum sdl_map_touch_phase phase, float x, float y, 
         count += sdlm_put(out + count, max - count, EV_ABS, ABS_MT_POSITION_Y, (int)(y * 1080.0f + 0.5f));
     }
     return count;
+}
+
+int sdl_map_pad_touch(struct sdl_map_state *st, int finger, enum sdl_map_touch_phase phase, float x, float y,
+                      struct input_event *out, int max) {
+    if (!(st->quirks & SDLM_QUIRK_TOUCH_IS_R4)) {
+        return sdl_map_touch(finger, phase, x, y, out, max);
+    }
+    int there = x > 0.23f && x < 0.27f && y > 0.46f && y < 0.54f;
+    if (phase == SDLM_TOUCH_MOVE || (phase == SDLM_TOUCH_DOWN ? !there : !st->touch_is_down)) {
+        return 0;
+    }
+    st->touch_is_down = phase == SDLM_TOUCH_DOWN;
+    return sdlm_put(out, max, EV_KEY, BTN_TRIGGER_HAPPY5, st->touch_is_down);
 }
 
 int sdl_map_axis(int sdl_axis, int value, struct input_event *out, int max) {

@@ -56,10 +56,17 @@ enum sdl_map_axis_id {
 struct sdl_map_state {
     unsigned char dpad[4];  // up, down, left, right
     int quirks;
+    int touch_is_down;  // the touch standing for a button
 };
 
 /** The pad's button in Select's place sends the touchpad click, and its Capture sends Share. */
 #define SDLM_QUIRK_TOUCHPAD_IS_SELECT 1
+
+/**
+ * It has no touchpad, and its right paddle sends a touch at one fixed point. Seen with a macro saved on
+ * the other paddle: whether it leaves the factory like this, or was assigned on the pad, is unknown.
+ */
+#define SDLM_QUIRK_TOUCH_IS_R4 2
 
 void sdl_map_init(struct sdl_map_state *st);
 
@@ -101,6 +108,10 @@ enum sdl_map_touch_phase { SDLM_TOUCH_DOWN, SDLM_TOUCH_MOVE, SDLM_TOUCH_UP };
  * on a surface of 1920 by 1080. All of them or, short of room, none.
  */
 int sdl_map_touch(int finger, enum sdl_map_touch_phase phase, float x, float y, struct input_event *out, int max);
+
+/** The same, for a pad whose touches may stand for something else. */
+int sdl_map_pad_touch(struct sdl_map_state *st, int finger, enum sdl_map_touch_phase phase, float x, float y,
+                      struct input_event *out, int max);
 
 /**
  * Whether `code` is one of the buttons no standard gamepad has: Share/Capture, the paddles, the
