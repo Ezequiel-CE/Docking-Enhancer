@@ -7,7 +7,7 @@ reaching the pad and ending with the mirror, an unplug, and a replug.
 
   python tools/pico-pad/test/odin_check.py <adb serial> [mode...]
 
-The four ending in bt must have been paired with the handheld by hand, once each (pad.py mode ps4bt).
+The ones ending in bt must have been paired with the handheld by hand, once each (pad.py mode ps4bt).
 It force-stops the app (its supervisor would take the pad); open it again afterwards. Needs su on the
 handheld and .claude/skills/mirror-e2e's vgamepad already pushed.
 """
@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from pad import BUTTONS, Pad  # noqa: E402
+from pad import BUTTONS, EXTRAS, Pad  # noqa: E402
 
 TMP = "/data/local/tmp/pico-check"
 APP = "/data/data/com.odininputmirror/files"
@@ -31,8 +31,10 @@ WANT = dict(xbox360=("sdl xbox360", "Xbox 360 Controller"), xboxone=("sdl xboxon
             switch=("sdl switchpro", ""), switchpro=("sdl switchpro", "Nintendo Switch Pro Controller"),
             generic=("kernel", None), xboxonebt=("sdl xboxone", "Xbox One S Controller"),
             ps4bt=("sdl ps4", "PS4 Controller"), ps5bt=("sdl ps5", "DualSense Wireless Controller"),
-            switchprobt=("sdl switchpro", "Nintendo Switch Pro Controller"))
-NO_MOTORS = ("switch", "generic")
+            switchprobt=("sdl switchpro", "Nintendo Switch Pro Controller"),
+            ps5edge=("sdl ps5", "DualSense Edge Wireless Controller"), ps5edgebt=("sdl ps5", "DualSense Edge Wireless Controller"),
+            **{"8bitdobt": ("kernel", None), "8bitdo": ("kernel", None)})
+NO_MOTORS = ("switch", "generic", "8bitdo", "8bitdobt")
 KEYS = dict(a=0x130, b=0x131, x=0x133, y=0x134, lb=0x136, rb=0x137, back=0x13a, start=0x13b, guide=0x13c,
             l3=0x13d, r3=0x13e)
 HAT = dict(up=(0x11, -1), down=(0x11, 1), left=(0x10, -1), right=(0x10, 1))
@@ -126,10 +128,10 @@ class Check:
         self.sh("exec 4>&-; sleep 0.3")
         self.sh(f"rm -rf {TMP}")
 
-    def start(self, source, hide):
+    def start(self, source, hide, more=""):
         self.sh(f"rm -f {TMP}/pid {TMP}/heartbeat {TMP}/log; {TMP}/pico_mirror '{source}' {self.target} {hide} --pid-file {TMP}/pid "
                 f"--heartbeat-file {TMP}/heartbeat --hidden-state-file {TMP}/hidden --usb-state-file {TMP}/usb "
-                f"--rumble-state-file {TMP}/rumble --config-file {TMP}/config.json --control-fifo {TMP}/ctl > {TMP}/log 2>&1 &")
+                f"--rumble-state-file {TMP}/rumble --config-file {TMP}/config.json --control-fifo {TMP}/ctl {more} > {TMP}/log 2>&1 &")
 
     def alive(self):
         return self.sh(f"p=$(cat {TMP}/pid 2>/dev/null); [ -n \"$p\" ] && [ -d /proc/$p ] && echo yes") == "yes"
@@ -181,6 +183,8 @@ class Check:
         # The kernel's drivers add the triggers' digital buttons and pass on an 8-bit stick's jitter.
         kernel = WANT[mode][0] == "kernel"
         for name, bit in BUTTONS.items():
+            if name in EXTRAS[1:]:  # extras_check.py presses these
+                continue
             slowest = self.slowest
             got = self.tap(watch, 0.4 if name == "guide" else 0.12, buttons=bit)  # SDL holds a guide press for 0.25 s
             want = [(1, KEYS[name], 1), (1, KEYS[name], 0)] if name in KEYS else \

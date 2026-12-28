@@ -9,7 +9,7 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from pad import BUTTONS, Pad  # noqa: E402
+from pad import BUTTONS, EXTRAS, Pad  # noqa: E402
 
 xinput = ctypes.WinDLL("xinput1_4")
 
@@ -66,7 +66,7 @@ pad = Pad()
 pad.state()
 check("at rest", wait_for(REST) is not None)
 for name, bit in BUTTONS.items():
-    if name in ("guide", "extra"):  # an Xbox 360 pad has no extra
+    if name == "guide" or name in EXTRAS:  # an Xbox 360 pad has no extra buttons
         continue
     pad.state(bit)
     check(name, wait_for((bit,) + REST[1:]) is not None)

@@ -27,20 +27,47 @@ static bool word(const char **p, const char *expected) {
     return true;
 }
 
+static bool fingers(const char **p, struct pad_finger out[2]) {
+    for (int i = 0; i < 2; i++) {
+        long long x, y;
+        if (!number(p, 10, -1, PAD_TOUCH_WIDTH - 1, &x) || !number(p, 10, -1, PAD_TOUCH_HEIGHT - 1, &y)) return false;
+        if ((x < 0) != (y < 0)) return false;
+        if (x >= 0) out[i] = (struct pad_finger){1, (uint16_t)x, (uint16_t)y};
+    }
+    return true;
+}
+
+static bool battery(const char **p, struct pad_state *out) {
+    long long level;
+    if (!number(p, 10, 0, 10, &level)) return false;
+    out->level = (uint8_t)level;
+    if (word(p, "used")) out->battery = BATTERY_USED;
+    else if (word(p, "charging")) out->battery = BATTERY_CHARGING;
+    else if (word(p, "full")) out->battery = BATTERY_FULL;
+    else return false;
+    return true;
+}
+
 bool pad_command_parse(const char *text, struct pad_command *out) {
-    long long v[7];
+    long long v[11];
     if (!number(&text, 10, 0, UINT32_MAX, &v[0])) return false;
     out->seq = (uint32_t)v[0];
 
     if (word(&text, "state")) {
         out->order = ORDER_STATE;
-        if (!number(&text, 16, 0, UINT16_MAX, &v[0])) return false;
+        if (!number(&text, 16, 0, PAD_BUTTONS, &v[0])) return false;
         for (int i = 1; i < 3; i++) if (!number(&text, 10, 0, UINT8_MAX, &v[i])) return false;
         for (int i = 3; i < 7; i++) if (!number(&text, 10, INT16_MIN, INT16_MAX, &v[i])) return false;
         out->state = (struct pad_state){
-            .buttons = (uint16_t)v[0], .lt = (uint8_t)v[1], .rt = (uint8_t)v[2],
+            .buttons = (uint32_t)v[0], .lt = (uint8_t)v[1], .rt = (uint8_t)v[2],
             .lx = (int16_t)v[3], .ly = (int16_t)v[4], .rx = (int16_t)v[5], .ry = (int16_t)v[6],
         };
+        while (isspace((unsigned char)*text)) text++;
+        if (*text != '\0' && !fingers(&text, out->state.finger)) return false;
+    } else if (word(&text, "battery")) {
+        out->order = ORDER_BATTERY;
+        out->state = (struct pad_state){0};
+        if (!word(&text, "auto") && !battery(&text, &out->state)) return false;
     } else if (word(&text, "unplug")) {
         out->order = ORDER_UNPLUG;
     } else if (word(&text, "plug")) {

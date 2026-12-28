@@ -14,3 +14,4 @@ build() {
 }
 build mode_test
 build command_test pad_command.c
+python3 test/pad_test.py

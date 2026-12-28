@@ -55,16 +55,23 @@ static size_t report_size(const struct pad_mode *m, uint8_t want_id, uint8_t wan
     return bits / 8 + (want_id != 0);
 }
 
+// The position in the list, or -1. Pairings are kept by it, so a mode may never move.
+static int place(const char *name) {
+    for (size_t i = 0; pad_mode_at(i); i++) if (strcmp(pad_mode_at(i)->name, name) == 0) return (int)i;
+    return -1;
+}
+
 static void test_descriptors(void) {
     static const struct { const char *name; uint16_t vid, pid; } want[] = {
         {"xbox360", 0x045e, 0x028e}, {"xboxone", 0x045e, 0x02ea}, {"ps3", 0x054c, 0x0268},
         {"ps4", 0x054c, 0x09cc}, {"ps5", 0x054c, 0x0ce6}, {"switch", 0x0f0d, 0x0092},
         {"switchpro", 0x057e, 0x2009}, {"generic", 0x1209, 0xe2e1},
+        {"ps5edge", 0x054c, 0x0df2}, {"8bitdo", 0x2dc8, 0x301c},
     };
     for (size_t i = 0; i < LEN(want); i++) {
-        const struct pad_mode *m = pad_mode_at(i);
-        CHECK(m && strcmp(m->name, want[i].name) == 0 && pad_mode_find(want[i].name) == m);
-        if (!m) return;
+        const struct pad_mode *m = pad_mode_find(want[i].name);
+        CHECK(m && (i >= 8 || m == pad_mode_at(i)));
+        if (!m) continue;
         const uint8_t *d = m->device_desc, *c = m->config_desc;
         CHECK(d[0] == 18 && d[1] == 1 && d[7] == 64 && d[17] == 1);
         CHECK((d[8] | d[9] << 8) == want[i].vid && (d[10] | d[11] << 8) == want[i].pid);
@@ -87,12 +94,20 @@ static void test_descriptors(void) {
         CHECK(at == total && in == 1 && out == (m->out != NULL));
         CHECK(hid == (m->report_desc != NULL));
     }
-    for (size_t i = LEN(want); pad_mode_at(i); i++) CHECK(pad_mode_at(i)->bluetooth && pad_mode_at(i)->report_desc);
+    static const char *const bluetooth[] = {"xboxonebt", "ps4bt", "ps5bt", "switchprobt"};
+    for (int i = 0; i < 4; i++) CHECK(place(bluetooth[i]) == 8 + i);
+    size_t count = 0;
+    for (; pad_mode_at(count); count++) {
+        const struct pad_mode *m = pad_mode_at(count);
+        CHECK(m->bluetooth ? m->report_desc && !m->device_desc : m->device_desc != NULL);
+    }
+    CHECK(count <= 16);  // bt_driver.c gives each one an address by its last four bits
     CHECK(pad_mode_find("ps") == NULL && pad_mode_find("") == NULL);
 
     // Every packet is as long as its report descriptor says: Linux drops the ones that are not.
     static const struct { const struct pad_mode *m; uint8_t id; } hid[] = {
         {&mode_ps3, 1}, {&mode_ps4, 1}, {&mode_ps5, 1}, {&mode_switch, 0}, {&mode_generic, 0},
+        {&mode_ps5edge, 1}, {&mode_8bitdo, 1},
     };
     for (size_t i = 0; i < LEN(hid); i++) {
         start(hid[i].m);
@@ -272,6 +287,153 @@ static void test_ps5(void) {
     SAY(*m, 0x02, 0x03, 0x00, 0x33, 0x44);
     SAY(*m, 0x02, 0x03, 0x00, 0x00, 0x00);
     CHECK(strong == 0 && weak == 0);
+}
+
+// What SDL 3.4.0 makes of the four bytes of a finger, in SDL_hidapi_ps4.c and SDL_hidapi_ps5.c.
+static bool finger_is(size_t at, uint16_t x, uint16_t y) {
+    return (p[at] & 0x80) == 0 && (p[at + 1] | (p[at + 2] & 0x0f) << 8) == x && (p[at + 2] >> 4 | p[at + 3] << 4) == y;
+}
+
+static const struct pad_state one = {.finger = {{1, 1919, 700}}},
+                              two = {.finger = {{1, 0x123, 0x2ab}, {1, 7, 941}}};
+
+static void check_touch(const char *name, size_t at, bool short_first) {
+    const struct pad_mode *m = pad_mode_find(name);
+    CHECK(m);
+    if (!m) return;
+    start(m);
+    size_t n;
+    if (short_first) m->feature(0x05, &n);  // the long packet, the only one with fingers
+    next(m, (struct pad_state){0});
+    CHECK(p[at] == 0x80 && p[at + 4] == 0x80);
+    next(m, one);
+    CHECK(finger_is(at, 1919, 700) && (p[at + 4] & 0x80));
+    uint8_t first = p[at];
+    next(m, one);
+    CHECK(p[at] == first);  // the same touch
+    next(m, two);
+    CHECK(p[at] == first && finger_is(at, 0x123, 0x2ab) && finger_is(at + 4, 7, 941));
+    CHECK(p[at + 4] != first);  // each touch has its number
+    next(m, (struct pad_state){0});
+    CHECK(p[at] == (first | 0x80) && (p[at + 4] & 0x80));
+    next(m, one);
+    CHECK(finger_is(at, 1919, 700) && p[at] != first);
+    for (int i = 0; i < 300; i++) {  // the number goes round without lifting the finger
+        next(m, (struct pad_state){0});
+        next(m, one);
+        CHECK(finger_is(at, 1919, 700));
+    }
+    start(m);
+    if (short_first) m->feature(0x05, &n);
+    next(m, (struct pad_state){0});
+    CHECK(p[at] == 0x80);
+}
+
+static void test_touchpad(void) {
+    check_touch("ps4", 35, false);
+    check_touch("ps5", 33, false);
+    check_touch("ps5edge", 33, false);
+    check_touch("ps4bt", 37, true);
+    check_touch("ps5bt", 34, true);
+    check_touch("ps5edgebt", 34, true);
+
+    // Linux reads as many touch records as the pad says it sent.
+    start(&mode_ps4);
+    next(&mode_ps4, one);
+    CHECK(p[33] == 1);
+    next(&mode_ps4, (struct pad_state){.finger = {{1, 0, 1079}}});
+    CHECK(finger_is(35, 0, 941));  // the touchpad is shorter here
+    next(&mode_ps5, (struct pad_state){.finger = {{1, 0, 1079}}});
+    CHECK(finger_is(33, 0, 1079));
+
+    // The checksum covers the fingers, and the click goes with them.
+    start(&mode_ps5bt);
+    size_t n;
+    mode_ps5bt.feature(0x05, &n);
+    struct pad_state click = one;
+    click.buttons = PAD_EXTRA;
+    next(&mode_ps5bt, click);
+    CHECK(p[11] == 0x02 && finger_is(34, 1919, 700));
+}
+
+static uint8_t battery_byte(const char *name, size_t at, bool short_first, uint8_t battery, uint8_t level) {
+    const struct pad_mode *m = pad_mode_find(name);
+    CHECK(m);
+    if (!m) return 0xee;
+    start(m);
+    size_t n;
+    if (short_first) m->feature(0x05, &n);
+    next(m, (struct pad_state){.battery = battery, .level = level});
+    return p[at];
+}
+
+static void test_battery(void) {
+    static const struct { const char *name; size_t at; bool bt, ps4; uint8_t own; } pads[] = {
+        {"ps4", 30, false, true, 0x1b}, {"ps4bt", 32, true, true, 0x0b}, {"ps5", 53, false, false, 0x2a},
+        {"ps5bt", 54, true, false, 0x2a}, {"ps5edge", 53, false, false, 0x2a}, {"ps5edgebt", 54, true, false, 0x2a},
+    };
+    for (size_t i = 0; i < LEN(pads); i++) {
+        CHECK(battery_byte(pads[i].name, pads[i].at, pads[i].bt, BATTERY_AUTO, 0) == pads[i].own);
+        CHECK(battery_byte(pads[i].name, pads[i].at, pads[i].bt, BATTERY_USED, 1) == 0x01);
+        CHECK(battery_byte(pads[i].name, pads[i].at, pads[i].bt, BATTERY_USED, 0) == 0x00);
+        CHECK(battery_byte(pads[i].name, pads[i].at, pads[i].bt, BATTERY_CHARGING, 2) == 0x12);
+        CHECK(battery_byte(pads[i].name, pads[i].at, pads[i].bt, BATTERY_FULL, 10) == (pads[i].ps4 ? 0x1b : 0x2a));
+    }
+}
+
+static void test_ps5edge(void) {
+    const struct pad_mode *usb = pad_mode_find("ps5edge"), *bt = pad_mode_find("ps5edgebt");
+    CHECK(usb && bt);
+    if (!usb || !bt) return;
+    CHECK(bt->bluetooth && bt->bluetooth->vid == 0x054c && bt->bluetooth->pid == 0x0df2);
+    // SDL_hidapi_ps5.c: 0x10 and 0x20 the function buttons, 0x40 and 0x80 the paddles.
+    static const struct { uint32_t button; uint8_t bit; } want[] = {
+        {XB_GUIDE, 0x01}, {PAD_EXTRA, 0x02}, {PAD_FNL, 0x10}, {PAD_FNR, 0x20}, {PAD_L4, 0x40}, {PAD_R4, 0x80},
+    };
+    start(usb);
+    for (size_t i = 0; i < LEN(want); i++) {
+        next(usb, (struct pad_state){.buttons = want[i].button});
+        CHECK(IS(8, 0x08, 0x00) && p[10] == want[i].bit);
+    }
+    // The plain one has none of them.
+    start(&mode_ps5);
+    next(&mode_ps5, (struct pad_state){.buttons = PAD_L4 | PAD_R4 | PAD_FNL | PAD_FNR});
+    CHECK(IS(8, 0x08, 0, 0));
+    start(&mode_ps4);
+    next(&mode_ps4, (struct pad_state){.buttons = PAD_L4 | PAD_R4 | PAD_FNL | PAD_FNR});
+    CHECK(IS(5, 0x08, 0, 0));
+
+    size_t n;
+    start(bt);
+    next(bt, (struct pad_state){.buttons = PAD_L4});
+    CHECK(len == 10 && p[0] == 0x01);  // the short packet has no room for them
+    bt->feature(0x05, &n);
+    next(bt, (struct pad_state){.buttons = PAD_L4 | PAD_FNR});
+    CHECK(len == 78 && p[0] == 0x31 && p[11] == 0x60);
+}
+
+// The 2C over Bluetooth. Button n of the report is Linux's code 0x130 + n.
+static void test_8bitdo(void) {
+    const struct pad_mode *m = pad_mode_find("8bitdobt");
+    CHECK(m);
+    if (!m) return;
+    CHECK(m->bluetooth && m->bluetooth->vid == 0x2dc8 && m->bluetooth->pid == 0x301b && m->bluetooth->version == 1);
+    CHECK(strcmp(m->product, "8BitDo Ultimate 2C Wireless") == 0);
+    // gamecontrollerdb.txt: a:b0 b:b1 x:b3 y:b4 LB:b6 RB:b7 back:b10 start:b11 guide:b12 L3:b13 R3:b14,
+    // paddle1 (right) b5, paddle2 (left) b2.
+    static const struct { uint32_t button; int n; } want[] = {
+        {XB_A, 0}, {XB_B, 1}, {PAD_L4, 2}, {XB_X, 3}, {XB_Y, 4}, {PAD_R4, 5}, {XB_LB, 6}, {XB_RB, 7},
+        {XB_BACK, 10}, {XB_START, 11}, {XB_GUIDE, 12}, {XB_L3, 13}, {XB_R3, 14},
+    };
+    start(m);
+    for (size_t i = 0; i < LEN(want); i++) {
+        next(m, (struct pad_state){.buttons = want[i].button});
+        CHECK(p[0] == 0x01 && (p[1] | p[2] << 8) == 1 << want[i].n);
+    }
+    next(m, (struct pad_state){.buttons = XB_RIGHT, .lt = 255, .rt = 3, .lx = 32767, .ry = 32767});
+    CHECK(len == 10 && IS(1, 0x00, 0x01, 2, 0xff, 0x80, 0x80, 0x00, 3, 255));
+    const struct pad_mode *usb = pad_mode_find("8bitdo");
+    CHECK(usb && usb->next == m->next && usb->report_desc == m->report_desc);
 }
 
 static void test_switch(void) {
@@ -456,6 +618,10 @@ int main(void) {
     test_ps3();
     test_ps4();
     test_ps5();
+    test_touchpad();
+    test_battery();
+    test_ps5edge();
+    test_8bitdo();
     test_switch();
     test_switchpro();
     test_generic();

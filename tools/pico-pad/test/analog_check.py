@@ -21,7 +21,7 @@ DIGITAL_TRIGGERS = ("switch", "switchpro", "switchprobt", "generic")
 PARTIAL = (0.1, 0.25, 0.5, 0.75)
 # These reach the mirror through the firmware's twin, which flattens the first tenth of a stick. Without
 # the mirror Android gets the same.
-FIRMWARE_TWIN = ("ps3", "generic")
+FIRMWARE_TWIN = ("ps3", "generic", "8bitdo", "8bitdobt")
 DIAGONALS = ((1, 1), (1, -1), (-1, -1), (-1, 1))
 
 

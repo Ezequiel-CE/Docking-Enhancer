@@ -2,9 +2,11 @@
 
 #include <string.h>
 
+// Only add at the end: bt_driver.c keeps each pairing by its place here. It has room for 16.
 static const struct pad_mode *const modes[] = {
     &mode_xbox360, &mode_xboxone, &mode_ps3, &mode_ps4, &mode_ps5, &mode_switch, &mode_switchpro, &mode_generic,
     &mode_xboxonebt, &mode_ps4bt, &mode_ps5bt, &mode_switchprobt,
+    &mode_ps5edge, &mode_ps5edgebt, &mode_8bitdobt, &mode_8bitdo,
 };
 
 const struct pad_mode *pad_mode_at(size_t i) {
@@ -56,14 +58,14 @@ uint8_t axis8_down(int16_t v) {
     return (uint8_t)(down > 255 ? 255 : down);
 }
 
-uint8_t hat8(uint16_t buttons) {
+uint8_t hat8(uint32_t buttons) {
     int x = !!(buttons & XB_RIGHT) - !!(buttons & XB_LEFT);
     int y = !!(buttons & XB_DOWN) - !!(buttons & XB_UP);
     static const uint8_t hat[3][3] = {{7, 0, 1}, {6, 8, 2}, {5, 4, 3}};
     return hat[y + 1][x + 1];
 }
 
-uint16_t pick_buttons(uint16_t buttons, const uint16_t *from, size_t n) {
+uint16_t pick_buttons(uint32_t buttons, const uint32_t *from, size_t n) {
     uint16_t bits = 0;
     for (size_t i = 0; i < n; i++) {
         if (buttons & from[i]) bits |= (uint16_t)(1u << i);

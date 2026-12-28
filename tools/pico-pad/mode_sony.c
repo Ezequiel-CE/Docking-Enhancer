@@ -5,14 +5,40 @@
 #include "pad_mode.h"
 
 static uint8_t counter;
+static uint8_t contact[2][4];  // the two fingers as PS4 and PS5 send them: number, then x and y, 12 bits each
+static uint8_t next_contact;
 
 static void reset(void) {
     counter = 0;
+    memset(contact, 0, sizeof contact);
+    contact[0][0] = contact[1][0] = 0x80;  // lifted
+    next_contact = 1;
+}
+
+// Each touch gets a number, kept with the high bit set once the finger leaves. Checked against SDL 3.4.0.
+static void touch(const struct pad_state *s, uint16_t height, uint8_t *first, uint8_t *second) {
+    for (int i = 0; i < 2; i++) {
+        uint8_t *c = contact[i];
+        if (!s->finger[i].down) {
+            c[0] |= 0x80;
+            continue;
+        }
+        if (c[0] & 0x80) {
+            c[0] = next_contact;
+            next_contact = (next_contact + 1) & 0x7f;
+        }
+        uint16_t x = s->finger[i].x, y = s->finger[i].y < height ? s->finger[i].y : height - 1;
+        c[1] = (uint8_t)x;
+        c[2] = (uint8_t)((x >> 8 & 0x0f) | (y & 0x0f) << 4);
+        c[3] = (uint8_t)(y >> 4);
+    }
+    memcpy(first, contact[0], 4);
+    memcpy(second, contact[1], 4);
 }
 
 // The two button bytes PS4 and PS5 share, after the hat.
 static void ds_buttons(const struct pad_state *s, uint8_t *p) {
-    uint16_t b = s->buttons;
+    uint32_t b = s->buttons;
     p[0] = (uint8_t)(hat8(b) | PICK(b, 0, 0, 0, 0, XB_X, XB_A, XB_B, XB_Y));
     p[1] = (uint8_t)(PICK(b, XB_LB, XB_RB, 0, 0, XB_BACK, XB_START, XB_L3, XB_R3) | (s->lt > 0) << 2 | (s->rt > 0) << 3);
     p[2] = (uint8_t)PICK(b, XB_GUIDE, PAD_EXTRA);
@@ -31,7 +57,7 @@ static const uint8_t ps3_device[] = USB_DEVICE_DESC(0, 0, 0, 0x054c, 0x0268, 0x0
 static const uint8_t ps3_config[] = HID_CONFIG_DESC(sizeof ps3_report_desc, 0x02, 1);
 
 static size_t ps3_next(const struct pad_state *s, uint8_t out[PAD_PACKET_MAX]) {
-    uint16_t b = s->buttons;
+    uint32_t b = s->buttons;
     memset(out, 0, 49);
     out[0] = 0x01;
     out[2] = (uint8_t)PICK(b, XB_BACK, XB_L3, XB_R3, XB_START, XB_UP, XB_RIGHT, XB_DOWN, XB_LEFT);
@@ -39,7 +65,7 @@ static size_t ps3_next(const struct pad_state *s, uint8_t out[PAD_PACKET_MAX]) {
     out[4] = (uint8_t)PICK(b, XB_GUIDE);
     sticks(s, out + 6);
     // How hard each button is pressed, which is also how the triggers report.
-    static const uint16_t pressure[] = {XB_UP, XB_RIGHT, XB_DOWN, XB_LEFT, 0, 0, XB_LB, XB_RB, XB_Y, XB_B, XB_A, XB_X};
+    static const uint32_t pressure[] = {XB_UP, XB_RIGHT, XB_DOWN, XB_LEFT, 0, 0, XB_LB, XB_RB, XB_Y, XB_B, XB_A, XB_X};
     for (size_t i = 0; i < sizeof pressure / sizeof *pressure; i++) out[14 + i] = b & pressure[i] ? 0xff : 0;
     out[18] = s->lt;
     out[19] = s->rt;
@@ -96,8 +122,10 @@ static size_t ps4_next(const struct pad_state *s, uint8_t out[PAD_PACKET_MAX]) {
     out[8] = s->lt;
     out[9] = s->rt;
     put16(out + 10, (uint16_t)(counter * 750));  // 5.33 us ticks, 4 ms a report
-    out[30] = 0x1b;                              // on a cable, full
-    out[35] = out[39] = 0x80;                    // no finger on the touchpad
+    out[30] = s->battery == BATTERY_USED ? s->level : s->battery == BATTERY_CHARGING ? 0x10 | s->level : 0x1b;
+    out[33] = 1;  // touch records that follow: Linux reads no more than these
+    out[34] = counter;
+    touch(s, 942, out + 35, out + 39);
     counter++;
     return 64;
 }
@@ -148,8 +176,8 @@ static size_t ps5_next(const struct pad_state *s, uint8_t out[PAD_PACKET_MAX]) {
     ticks += 12000;  // a third of a microsecond each, 4 ms a report
     put16(out + 28, (uint16_t)ticks);
     put16(out + 30, (uint16_t)(ticks >> 16));
-    out[33] = out[37] = 0x80;  // no finger on the touchpad
-    out[53] = 0x2a;            // full
+    touch(s, PAD_TOUCH_HEIGHT, out + 33, out + 37);
+    out[53] = s->battery == BATTERY_USED ? s->level : s->battery == BATTERY_CHARGING ? 0x10 | s->level : 0x2a;
     return 64;
 }
 
@@ -181,6 +209,32 @@ const struct pad_mode mode_ps5 = {
     .period_ms = 4,
     .reset = reset,
     .next = ps5_next,
+    .out = ps5_out,
+    .feature = ps5_feature,
+};
+
+// ---- DualSense Edge: a DualSense with two paddles and two function buttons ----
+// Its report descriptor is taken to be the DualSense's: ours was not read from a real one.
+
+static const uint8_t ps5edge_device[] = USB_DEVICE_DESC(0, 0, 0, 0x054c, 0x0df2, 0x0100, 0);
+
+static size_t ps5edge_next(const struct pad_state *s, uint8_t out[PAD_PACKET_MAX]) {
+    size_t len = ps5_next(s, out);
+    out[10] |= (uint8_t)PICK(s->buttons, 0, 0, 0, 0, PAD_FNL, PAD_FNR, PAD_L4, PAD_R4);
+    return len;
+}
+
+const struct pad_mode mode_ps5edge = {
+    .name = "ps5edge",
+    .device_desc = ps5edge_device,
+    .config_desc = ps5_config,
+    .report_desc = ps5_report_desc,
+    .report_desc_len = sizeof ps5_report_desc,
+    .maker = "Sony Interactive Entertainment",
+    .product = "DualSense Edge Wireless Controller",
+    .period_ms = 4,
+    .reset = reset,
+    .next = ps5edge_next,
     .out = ps5_out,
     .feature = ps5_feature,
 };
