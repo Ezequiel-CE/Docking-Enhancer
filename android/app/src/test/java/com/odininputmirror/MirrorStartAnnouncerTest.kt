@@ -64,6 +64,49 @@ class MirrorStartAnnouncerTest {
     }
 
     @Test
+    fun `a pad that went is announced as disconnected, once`() {
+        val announcer = announcedOn()
+
+        assertEquals(Notice.Disconnected, announcer.next(mirrorRunning = false, padGone = true))
+        assertNull(announcer.next(mirrorRunning = false, padGone = true))
+    }
+
+    // The pad is off the list a tick before its daemon ends: nothing has stopped yet.
+    @Test
+    fun `a pad gone under a daemon still running waits for it to end`() {
+        val announcer = announcedOn()
+
+        assertNull(announcer.next(mirrorRunning = true, padGone = true))
+        assertEquals(Notice.Disconnected, announcer.next(mirrorRunning = false, padGone = true))
+    }
+
+    @Test
+    fun `a mirror this supervisor found running still says its pad went`() {
+        val announcer = MirrorStartAnnouncer()
+        assertNull(announcer.next(mirrorRunning = true))
+
+        assertEquals(Notice.Disconnected, announcer.next(mirrorRunning = false, padGone = true))
+    }
+
+    @Test
+    fun `a pad that left before its daemon ever answered was not mirrored`() {
+        val announcer = MirrorStartAnnouncer()
+        announcer.onLaunch(delivered = true)
+        assertNull(announcer.next(mirrorRunning = true, daemonAnswered = false))
+
+        assertNull(announcer.next(mirrorRunning = false, daemonAnswered = false, padGone = true))
+    }
+
+    @Test
+    fun `a disconnected pad that comes back is announced on again`() {
+        val announcer = announcedOn()
+        announcer.next(mirrorRunning = false, padGone = true)
+        announcer.onLaunch(delivered = true)
+
+        assertEquals(Notice.On, announcer.next(mirrorRunning = true))
+    }
+
+    @Test
     fun `nothing is announced off before it was announced on`() {
         assertNull(MirrorStartAnnouncer().next(mirrorRunning = false))
     }

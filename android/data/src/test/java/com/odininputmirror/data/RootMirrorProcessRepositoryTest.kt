@@ -9,6 +9,7 @@ import com.odininputmirror.domain.model.ComboTrigger
 import com.odininputmirror.domain.model.ComboTriggers
 import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
+import com.odininputmirror.domain.model.PadBattery
 import com.odininputmirror.domain.model.RumbleState
 import com.odininputmirror.domain.repository.MirrorSettingsRepository
 import java.io.ByteArrayInputStream
@@ -351,6 +352,16 @@ class RootMirrorProcessRepositoryTest {
         assertEquals("kernel", parseHeartbeat(listOf("1", "input kernel")).inputDriver)
         // A daemon predating the SDL driver says nothing about it.
         assertNull(parseHeartbeat(listOf("1", "generation 3", "rumble ok")).inputDriver)
+    }
+
+    @Test
+    fun heartbeatReadsTheBattery() {
+        assertEquals(PadBattery(62, charging = false), parseHeartbeat(listOf("1", "battery 62")).battery)
+        assertEquals(PadBattery(100, charging = true), parseHeartbeat(listOf("1", "battery 100 charging")).battery)
+        // An older daemon, a pad that does not say, or something that is not a level.
+        assertNull(parseHeartbeat(listOf("1", "input kernel")).battery)
+        assertNull(parseHeartbeat(listOf("1", "battery soon")).battery)
+        assertNull(parseHeartbeat(listOf("1", "battery 300")).battery)
     }
 
     @Test

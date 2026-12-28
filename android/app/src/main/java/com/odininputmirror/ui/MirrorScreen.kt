@@ -50,6 +50,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.odininputmirror.MainActivity
 import com.odininputmirror.domain.model.ButtonNames
 import com.odininputmirror.domain.model.ComboTrigger
+import com.odininputmirror.domain.model.PadBattery
 import com.odininputmirror.domain.model.PadFamily
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.ui.profile.ControllerSetupActions
@@ -312,6 +313,10 @@ private fun HomeScreen(
     }
 }
 
+/** How the pad is connected and, when it says, how much battery it has left. */
+internal fun padDetail(connection: String, battery: PadBattery?): String =
+    if (battery == null) connection else "$connection · ${battery.percent}%"
+
 /** Only what calls for the user to do something; a mapping that simply works says nothing. */
 private fun mappingNote(source: ProfileSource?, migrationLost: Int): String? = when {
     migrationLost > 0 -> "Part of your old mapping couldn't be kept. Map all buttons to fix it."
@@ -407,7 +412,7 @@ private fun PadSide(
                     when {
                         device == null -> "Bluetooth or USB"
                         !state.padConnected -> "Not connected"
-                        else -> device.connectionName
+                        else -> padDetail(device.connectionName, state.battery)
                     },
                 )
                 if (device != null && state.hasCustomizations) CustomMappingTag()

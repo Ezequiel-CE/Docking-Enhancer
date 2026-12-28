@@ -203,6 +203,8 @@ class InputMirrorSupervisorService : Service() {
             maxQuickRetries = MAX_QUICK_START_RETRIES,
         )
         val announcer = MirrorStartAnnouncer()
+        val padGoneWatch = PadGoneWatch()
+        val batteryWatch = BatteryWatch()
         val liveSettingsWatch = LiveSettingsWatch()
         var heldGeneration: Long? = null
         var sleepMs = SUPERVISOR_INTERVAL_MS
@@ -265,6 +267,7 @@ class InputMirrorSupervisorService : Service() {
                         )
                     }
                     announce(announcer.next(runningNow))
+                    batteryWatch.next(now, runningNow, padId = null, battery = null)
                     // Switched off by the user: switching back on is a deliberate fresh start, not a
                     // flapping device, so it must not inherit the previous launch's throttle.
                     startGate.reset()
@@ -422,7 +425,17 @@ class InputMirrorSupervisorService : Service() {
                         runningNow,
                     )
                 }
-                announce(announcer.next(runningNow, graph.processRepository.answeredSinceLaunch()))
+                // Leaving the dock takes a USB pad along with the screen: look at the dock again, so that
+                // reads as leaving the dock.
+                val padGone = padGoneWatch.next(decision, settings) && graph.dockStateRepository.isDockActive()
+                announce(announcer.next(runningNow, graph.processRepository.answeredSinceLaunch(), padGone))
+                val source = graph.settingsRepository.getSettings().source
+                batteryWatch.next(
+                    now,
+                    runningNow,
+                    padId = allDevices.firstOrNull { it.path == source }?.let { it.stableId ?: it.guid },
+                    battery = if (runningNow) graph.processRepository.readHeartbeat()?.battery else null,
+                )?.let(::announceBattery)
             } catch (interrupted: InterruptedException) {
                 // onDestroy interrupted us mid-tick (e.g. during shell IO); exit without publishing
                 // a stale Error notification for a service that is already gone.
@@ -498,6 +511,11 @@ class InputMirrorSupervisorService : Service() {
         devices: List<ControllerDevice>,
         mirrorRunning: Boolean,
     ) {
+        val heartbeat = if (mirrorRunning) {
+            runCatching { graph.processRepository.readHeartbeat() }.getOrNull()
+        } else {
+            null
+        }
         MirrorStateStore.publish(
             devices = devices,
             status = MirrorStatus(
@@ -522,11 +540,8 @@ class InputMirrorSupervisorService : Service() {
                 rumbleStrength = settings.rumbleStrength,
                 comboTriggers = settings.comboTriggers,
                 console = consoleOptions,
-                rumbleState = if (mirrorRunning) {
-                    runCatching { graph.processRepository.readHeartbeat()?.rumble }.getOrNull()
-                } else {
-                    null
-                },
+                rumbleState = heartbeat?.rumble,
+                battery = heartbeat?.battery,
             ),
         )
     }
@@ -587,14 +602,26 @@ class InputMirrorSupervisorService : Service() {
         val text = when (notice) {
             MirrorStartAnnouncer.Notice.On -> R.string.mirror_on_notice
             MirrorStartAnnouncer.Notice.Off -> R.string.mirror_off_notice
+            MirrorStartAnnouncer.Notice.Disconnected -> R.string.pad_disconnected_notice
             null -> return
         }
         AppLog.i(TAG, "Mirror notice: $notice")
+        // The one that asks for something is up long enough to be read.
+        val length = if (notice == MirrorStartAnnouncer.Notice.Disconnected) Toast.LENGTH_LONG else Toast.LENGTH_SHORT
+        showToast(getString(text), length)
+    }
+
+    private fun announceBattery(percent: Int) {
+        AppLog.i(TAG, "Battery notice: $percent%")
+        showToast(getString(R.string.pad_battery_notice, percent), Toast.LENGTH_LONG)
+    }
+
+    private fun showToast(text: String, length: Int) {
         eventHandler.post {
             if (running) {
                 runCatching {
                     shownToast?.cancel()
-                    shownToast = Toast.makeText(applicationContext, getString(text), Toast.LENGTH_SHORT)
+                    shownToast = Toast.makeText(applicationContext, text, length)
                         .also { it.show() }
                 }.onFailure { AppLog.w(TAG, "Could not show the mirror notice", it) }
             }

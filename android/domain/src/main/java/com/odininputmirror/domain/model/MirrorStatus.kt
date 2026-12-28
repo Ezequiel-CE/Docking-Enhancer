@@ -23,5 +23,7 @@ data class MirrorStatus(
     val comboTriggers: ComboTriggers = ComboTriggers.DEFAULT,
     // What the running daemon reports about rumble; null when it is not running or did not say.
     val rumbleState: RumbleState? = null,
+    // The mirrored pad's battery, as the running daemon reports it; null when it does not.
+    val battery: PadBattery? = null,
     val console: ConsoleOptions = ConsoleOptions(),
 )

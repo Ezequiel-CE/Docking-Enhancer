@@ -12,6 +12,9 @@ enum class RumbleState {
     OFF,
 }
 
+/** The external controller's battery. A full one still on its cable counts as charging. */
+data class PadBattery(val percent: Int, val charging: Boolean)
+
 /**
  * The daemon's heartbeat, past its liveness timestamp. Each field is null when the daemon did not
  * report it: an older daemon, or a line this build does not understand.
@@ -25,4 +28,6 @@ data class DaemonHeartbeat(
     val openPad: SdlPad? = null,
     /** Alive but still opening its pad, which can yet fail. An older daemon never says so. */
     val opening: Boolean = false,
+    /** Null too when the pad does not say. */
+    val battery: PadBattery? = null,
 )

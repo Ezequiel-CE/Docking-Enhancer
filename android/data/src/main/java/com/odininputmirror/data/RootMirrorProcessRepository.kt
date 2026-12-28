@@ -10,6 +10,7 @@ import com.odininputmirror.domain.model.ControllerMapping
 import com.odininputmirror.domain.model.DaemonHeartbeat
 import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
+import com.odininputmirror.domain.model.PadBattery
 import com.odininputmirror.domain.model.RumbleState
 import com.odininputmirror.domain.repository.MirrorProcessRepository
 import com.odininputmirror.domain.repository.MirrorSettingsRepository
@@ -370,7 +371,15 @@ internal fun parseHeartbeat(lines: List<String>): DaemonHeartbeat {
         inputDriver = valueOf(INPUT_PREFIX)?.takeIf { it.isNotEmpty() },
         openPad = lines.firstNotNullOfOrNull { parseSdlPadLine(it) },
         opening = valueOf(STATE_PREFIX) == "opening",
+        battery = valueOf(BATTERY_PREFIX)?.let(::parseBattery),
     )
+}
+
+// "62" or "62 charging".
+private fun parseBattery(value: String): PadBattery? {
+    val parts = value.split(' ')
+    val percent = parts[0].toIntOrNull()?.takeIf { it in 0..100 } ?: return null
+    return PadBattery(percent, charging = parts.getOrNull(1) == "charging")
 }
 
 // An empty binding table is written out rather than omitted: the daemon rebuilds its table from

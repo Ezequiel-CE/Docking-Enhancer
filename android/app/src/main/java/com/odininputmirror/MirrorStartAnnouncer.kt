@@ -12,16 +12,21 @@ package com.odininputmirror
  *   running (the app was updated, the process was recycled) is not a new connection.
  * - "Off" when the mirror is not running at the end of a tick and "on" was the last thing said.
  *   A daemon that died on its own and was relaunched in the same tick never reads as off.
+ * - "Disconnected" instead of "off" when what ended it is the controller having gone. That one is said
+ *   of a daemon found already running too: the pad went all the same.
  * - Every change is said at once. An earlier version held notices back (a settle time, a minimum
  *   gap) to guard against flapping, and that is exactly what made them feel random: a quick
  *   off-then-on swallowed both. Spam is bounded elsewhere — the start gate caps relaunches, the
  *   caller replaces the toast on screen rather than queueing, and Android rate-limits toasts.
  */
 class MirrorStartAnnouncer {
-    enum class Notice { On, Off }
+    enum class Notice { On, Off, Disconnected }
 
     private var launched = false
     private var shownOn = false
+
+    // The mirror has worked since it was last down: a launch still in its starting grace has not.
+    private var wasUp = false
 
     fun onLaunch(delivered: Boolean) {
         if (delivered) {
@@ -30,8 +35,13 @@ class MirrorStartAnnouncer {
     }
 
     /** The notice to show now, if any, given whether the mirror is running at the end of a tick. */
-    fun next(mirrorRunning: Boolean, daemonAnswered: Boolean = mirrorRunning): Notice? {
+    fun next(
+        mirrorRunning: Boolean,
+        daemonAnswered: Boolean = mirrorRunning,
+        padGone: Boolean = false,
+    ): Notice? {
         if (mirrorRunning) {
+            wasUp = wasUp || daemonAnswered
             // Running only by the starting grace: wait for the daemon's own heartbeat, which it
             // writes moments before it buzzes the controller, so the notice and the buzz coincide.
             if (launched && !shownOn && !daemonAnswered) {
@@ -46,10 +56,13 @@ class MirrorStartAnnouncer {
             return Notice.On
         }
         launched = false
-        if (!shownOn) {
-            return null
+        val notice = when {
+            wasUp && padGone -> Notice.Disconnected
+            shownOn -> Notice.Off
+            else -> null
         }
         shownOn = false
-        return Notice.Off
+        wasUp = false
+        return notice
     }
 }

@@ -22,6 +22,7 @@ import com.odininputmirror.ui.profile.ControllerTestController
 import com.odininputmirror.ui.profile.MappingWizardController
 import com.odininputmirror.ui.profile.RemapController
 import com.odininputmirror.domain.model.MirrorStatus
+import com.odininputmirror.domain.model.PadBattery
 import com.odininputmirror.domain.model.RumbleHints
 import com.odininputmirror.domain.model.RumbleState
 import com.odininputmirror.domain.model.findSavedControllerDevice
@@ -69,6 +70,8 @@ data class MirrorUiState(
     val comboTriggers: ComboTriggers = ComboTriggers.DEFAULT,
     // What the running mirror reports about rumble; null while it is not running.
     val rumbleState: RumbleState? = null,
+    // The mirrored pad's battery; null while nothing is mirrored or when it does not say.
+    val battery: PadBattery? = null,
     // Every connected pad the user changed, for the list to say so.
     val customizedKeys: Set<MappingKey> = emptySet(),
     val console: ConsoleOptions = ConsoleOptions(),
@@ -291,6 +294,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 rumble = status.rumble,
                 comboTriggers = status.comboTriggers,
                 rumbleState = status.rumbleState,
+                battery = status.battery,
                 autoMirrorEnabled = status.autoMirrorEnabled,
                 docked = status.docked,
                 manualInternalGuid = status.manualInternalGuid,
