@@ -72,6 +72,7 @@ internal fun FocusScreen(
     key: Any?,
     anchor: (attempt: Int) -> Unit,
     scroll: ((Float) -> Unit)? = null,
+    modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     var hasFocus by remember { mutableStateOf(false) }
@@ -111,7 +112,7 @@ internal fun FocusScreen(
     }
 
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxSize()
             .onFocusChanged { hasFocus = it.hasFocus }
             .padding(start = 48.dp, end = 48.dp, top = 32.dp, bottom = 28.dp),

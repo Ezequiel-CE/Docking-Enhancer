@@ -40,7 +40,11 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -128,6 +132,7 @@ internal fun ControllerSetupScreen(
 ) {
     var step by remember { mutableStateOf<Step>(Step.Buttons) }
     var selected by remember { mutableStateOf(SlotIcon.A) }
+    val bar = remember { ShoulderBar() }
     // Where the presets were left for the question, to come back to if the answer is no.
     var asked by remember { mutableStateOf<Remaps?>(null) }
     val picking = remap.picking
@@ -213,6 +218,7 @@ internal fun ControllerSetupScreen(
             hasExtras = extras.available,
             note = note,
             selected = selected,
+            bar = bar,
             onSelect = { selected = it },
             onOpen = { step = it },
             onReset = { if (customized) step = Step.ConfirmReset else actions.onResetToDefault() },
@@ -252,6 +258,7 @@ private fun ButtonsScreen(
     hasExtras: Boolean,
     note: String?,
     selected: SlotIcon,
+    bar: ShoulderBar,
     onSelect: (SlotIcon) -> Unit,
     onOpen: (Step) -> Unit,
     onReset: () -> Unit,
@@ -267,14 +274,49 @@ private fun ButtonsScreen(
     val anchored = if (selected in rows) selected else rows.firstOrNull()
     val changed = rows.filter { remap.remaps.targetOf(it.role) != RoleTarget(it.role) }.toSet()
 
-    FocusScreen(key = rows.isEmpty(), anchor = { rowFocus.requestFocus() }) {
+    val options = listOfNotNull<Pair<String, () -> Unit>>(
+        "Map all buttons" to actions.onMapAll,
+        "Presets" to { onOpen(Step.Presets) },
+        if (hasExtras) "Extra buttons" to { onOpen(Step.Extras) } else null,
+        "Try it" to { onOpen(Step.TryIt) },
+        "Reset" to onReset,
+    )
+    val optionFocus = remember(options.size) { options.map { FocusRequester() } }
+    // The shoulders walk the bar from anywhere on the screen, and down goes back to the button of the
+    // list it was left on, not to whichever is under the option.
+    val keys = Modifier.onPreviewKeyEvent { event ->
+        val forward = event.key == Key.ButtonR1
+        when {
+            forward || event.key == Key.ButtonL1 -> {
+                if (event.type == KeyEventType.KeyDown) {
+                    runCatching { optionFocus[bar.move(forward, options.size)].requestFocus() }
+                }
+                true
+            }
+            event.key == Key.DirectionDown && !onRow && rows.isNotEmpty() -> {
+                if (event.type == KeyEventType.KeyDown) runCatching { rowFocus.requestFocus() }
+                true
+            }
+            else -> false
+        }
+    }
+
+    FocusScreen(key = rows.isEmpty(), anchor = { rowFocus.requestFocus() }, modifier = keys) {
         ScreenTitle("Mapping") {
-            val above = { onRow = false }
-            AppButton("Map all buttons", actions.onMapAll, onFocus = above)
-            AppButton("Presets", { onOpen(Step.Presets) }, onFocus = above)
-            if (hasExtras) AppButton("Extra buttons", { onOpen(Step.Extras) }, onFocus = above)
-            AppButton("Try it", { onOpen(Step.TryIt) }, onFocus = above)
-            AppButton("Reset", onReset, quiet = true, onFocus = above)
+            ControlGlyph(SlotIcon.LEFT_BUMPER, 36.dp, family)
+            options.forEachIndexed { index, (name, does) ->
+                AppButton(
+                    name,
+                    does,
+                    modifier = Modifier.focusRequester(optionFocus[index]),
+                    quiet = name == "Reset",
+                    onFocus = {
+                        onRow = false
+                        bar.onOption(index)
+                    },
+                )
+            }
+            ControlGlyph(SlotIcon.RIGHT_BUMPER, 36.dp, family)
         }
         Row(
             modifier = Modifier.fillMaxWidth().weight(1f),
@@ -304,6 +346,7 @@ private fun ButtonsScreen(
                                 modifier = if (icon == anchored) Modifier.focusRequester(rowFocus) else Modifier,
                                 onFocus = {
                                     onRow = true
+                                    bar.onList()
                                     onSelect(icon)
                                 },
                                 onClick = { actions.onPickRow(icon.role) },
