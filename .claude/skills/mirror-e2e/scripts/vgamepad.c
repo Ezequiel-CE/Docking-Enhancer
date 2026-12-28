@@ -161,6 +161,12 @@ static int create_device(const char *name, int vendor, int product, int plain, i
                 return -1;
             }
         }
+        // The handheld's own pad also has the two codes L4 and R4 are sent as.
+        if (hid_layout == 2 && (ioctl(fd, UI_SET_KEYBIT, BTN_C) < 0 || ioctl(fd, UI_SET_KEYBIT, BTN_Z) < 0)) {
+            perror("vgamepad: UI_SET_KEYBIT");
+            close(fd);
+            return -1;
+        }
         for (size_t i = 0; i < axis_count; i++) {
             if (ioctl(fd, UI_SET_ABSBIT, AXES[i]) < 0) {
                 perror("vgamepad: UI_SET_ABSBIT");
