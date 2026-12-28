@@ -1,4 +1,4 @@
-# Touchpad como mouse y botones extra — diseño
+# Touchpad como mouse, botones extra y menú rápido — diseño
 
 Fecha: 2026-12-28 · Estado: pedido por Ezequiel el 2026-12-28; se prueba en la Odin junto con los avisos del mando
 
@@ -35,13 +35,16 @@ Fecha: 2026-12-28 · Estado: pedido por Ezequiel el 2026-12-28; se prueba en la 
 
 - En Mapping, el botón "Extra buttons", junto a Presets. Aparece con cualquier mando que lea SDL mientras el mirror
   está activo, aunque SDL no le conozca ninguno.
-- Lista los extras que SDL dice que el mando tiene, más los que el usuario encontró: Share/Capture, las cuatro
-  paletas y el clic del touchpad (este último, solo con "Touchpad as mouse" apagado).
-- Cada uno hace "Nothing" (de fábrica) o cualquiera de las acciones de los otros botones. Nunca aparecen como destino.
+- Lista los extras que SDL dice que el mando tiene, más los que el usuario encontró: Share/Capture, L4, R4, L5, R5
+  y el clic del touchpad (este último, solo con "Touchpad as mouse" apagado).
+- Cada uno hace "Nothing" (de fábrica) o cualquiera de las acciones de los otros botones, o L4/R4 si el mando
+  de la consola los declara, o un atajo: Quick menu, Back, Home, Recent apps, Mouse mode o Close app (este último,
+  manteniendo apretado). Un botón con un atajo no le manda nada al juego.
+- Un botón común también puede hacer de L4 o R4.
 - "Find a button": el usuario aprieta el botón y la app dice qué llegó:
   - un extra: se suma a la lista de ese mando y se elige qué hace;
   - un botón común: "This button arrives as A. The controller itself copies it, so it can't be changed here.";
-  - nada en 8 s: "Nothing arrived. This controller doesn't send that button in this mode."
+  - nada en 6 s: "Nothing arrived. This controller doesn't send that button in this mode."
 - "Reset" los devuelve a Nothing. Los presets no los tocan y "Map all buttons" no los pide.
 - Sirven también en los combos de Settings, con su nombre.
 - "Try it" muestra lo que recibe la consola: un extra asignado enciende su destino. El extra en sí no se dibuja.
@@ -75,6 +78,26 @@ Fecha: 2026-12-28 · Estado: pedido por Ezequiel el 2026-12-28; se prueba en la 
   ya es un eje cuenta como copia.
 - El daemon no puede saber cuáles son extras, así que uno sin asignar viaja como una fila hacia ningún lado.
 - Se guardan con id de fabricante, producto y versión.
+
+## Menú rápido
+
+- Cuadro "Quick menu" en la pantalla principal, apagado de fábrica. Se abre con Select + L3 durante medio segundo
+  (cambiable en Settings > Combos) o con un botón extra que lo tenga asignado; el botón anda aunque el cuadro esté apagado.
+- Tiene batería, Rumble strength, Screen off, Charging separation, Swap A/B and X/Y y Touchpad as mouse. Cada uno
+  aparece solo si la consola o el mando lo admite. No tiene Home, Recent apps, Mouse mode ni Close app.
+- Se cierra con B o con lo mismo que lo abrió.
+- El daemon decide cuándo se abre, porque es el que ve los botones: suelta lo apretado y deja de mandarle al juego. La
+  app dibuja, y avisa cada 2 s que sigue ahí. Si deja de avisar 5 s, el daemon le devuelve el mando al juego.
+- La ventana está detrás de una interfaz (`QuickMenuWindow`). La de hoy es un overlay sin foco. El permiso lo da la
+  app por PServer.
+- Sin probar: el overlay en una TV y encima de un juego.
+
+## GameSir
+
+- En modo Xbox, L4 y R4 van por un canal propio que lee `gamesir.c`. En PS4, un toque fijo del touchpad (480, 466)
+  pasa a ser R4; puede ser algo guardado en ese mando y no de fábrica. En Switch no llega ninguno.
+- **Una macro guardada en el mando** manda botones comunes junto con la paleta. Llegan iguales a los apretados a mano:
+  el daemon no puede filtrarlos. Se borra desde el mando, y hay que hacerlo en cada modo.
 
 ## Lo que queda afuera
 

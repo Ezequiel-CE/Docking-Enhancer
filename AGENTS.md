@@ -134,6 +134,11 @@
   a real DualShock 4 has the same one.) SDL reports version 0 for every Bluetooth pad, so there the
   GameSir falls back to "PS4 Controller" without the Select quirk. Telling it apart would take its
   Bluetooth name: read it with the pad paired in PS4 mode.
+- **GameSir back buttons can carry a macro stored in the pad** (measured 2026-12-28): pressing the left one
+  moved the left stick, then RB, Y, d-pad and A, with the same timing to a few ms every time, under every mode. It reads
+  like a mirror pressing buttons by itself. M + the button, then the button again with nothing between, clears
+  it, one mode at a time. In PS4 mode the right one sends a touch at (480, 466); whether every unit does is
+  unknown.
 - **Retroid Pocket 6:** the rule assumes its twin's bits equal its built-in pad's (2022:3001). Confirm
   with a `/proc/bus/input/devices` dump taken with an external pad connected.
 

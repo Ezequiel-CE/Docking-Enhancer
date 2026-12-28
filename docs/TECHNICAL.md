@@ -135,6 +135,7 @@ lists such pads from `/sys/bus/usb/devices`. Options:
 | `--config-file PATH` | The live config (`input_mirror.config.json`). |
 | `--control-fifo PATH` | The command channel (`input_mirror.ctl`). |
 | `--capture-file PATH` | Where capture results are appended (`input_mirror.capture`). |
+| `--menu-file PATH` | What the quick menu's panel has to know (`input_mirror.menu`). |
 | `--pid-file PATH`, `--heartbeat-file PATH` | Liveness files (`input_mirror.pid`, `input_mirror.heartbeat`). |
 
 `input_mirror --heal [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH]`
@@ -151,10 +152,11 @@ record says `null`), and exits.
   "combo_hold_kill_app": false,
   "virtual_mouse": false,
   "touchpad_mouse": false,
+  "quick_menu": false,
   "rumble": true,
   "rumble_strength": 100,
   "activation_buzz": true,
-  "triggers": { "kill_app": [314, 315], "mouse": [314, 318], "back": [316] },
+  "triggers": { "kill_app": [314, 315], "mouse": [314, 318], "back": [316], "menu": [314, 317] },
   "mapping": {
     "bindings": [[0, 304, 0, 0, 305, 0], [1, 0, 1, 1, 3, 1]]
   }
@@ -166,7 +168,9 @@ its running value; a missing `bindings` clears the mapping (see Known limitation
 `[source_kind, source_code, source_dir, target_kind, target_code, target_dir]`, where kind is `0` a
 button, `1` a whole axis and `2` one half of an axis, codes are evdev `KEY_*`/`ABS_*` numbers, and dir
 is `1` or `-1` (ignored for buttons). A row with an unknown kind or an out-of-range code is dropped
-on its own.
+on its own. Two more kinds are for targets only: `3` sends the button nowhere, and `4` runs a shortcut
+instead, `target_code` being which: `1` quick menu, `2` Back, `3` Home, `4` Recent apps, `5` Mouse mode, `6`
+Close app (held as long as its combo). The game never gets a button that has a shortcut.
 
 `rumble_strength` is a percentage (clamped to 0-100) applied to every vibration the pad gets, the
 activation buzz included. Changing it on a running daemon plays a short sample at the new strength.
@@ -176,19 +180,27 @@ pad SDL reports touches for (PS4, PS5) and has no command-line flag. The daemon 
 when the option comes on and keeps it until it goes off or the run ends, sharing it with Mouse mode:
 adding or removing an input device cuts a vibration in progress.
 
+`quick_menu` turns the menu's combo on. A button given shortcut `1` opens the menu either way.
+
 Extra buttons arrive on codes of their own: `KEY_RECORD` (Share, Capture, the PS5's mic), the paddles on
 `BTN_TRIGGER_HAPPY5` to `8` as xpad numbers them (right upper and lower, left upper and lower), and the
 touchpad's click on `BTN_TRIGGER_HAPPY9`. On a pad SDL reads they reach the game only through a row of the
 binding table. A pad passing as another model has that model's list, not its own, so the app can also add
 one by asking for a press; it keeps them by the pad's full GUID, version included.
 
+The GameSir Tegenaria Lite in its Xbox modes (3537:1093 and 3537:1094) leaves its two back buttons out of the
+report SDL reads. They come on a HID channel of its own, which `gamesir.c` reads beside SDL: report `0x10`,
+byte 14, `0x04` the left one and `0x08` the right. It streams by itself, and the daemon writes nothing to
+it. Linux shows that channel inside one hidraw node that also describes a keyboard and a mouse, so it is
+found by its usage page (`0xFFF0`) and not by how the descriptor starts.
+
 A pad the kernel reads sends its extra buttons on codes of its own (an 8BitDo Ultimate 2C's paddles are
 `BTN_C` and `BTN_Z`). The app takes them from the pad's line in SDL's database, whose numbers count over the
 real pad's buttons and not its twin's, and offers those the twin declares. The daemon cannot tell them from
 the rest, so one with nothing to do travels as a row to nowhere: `[0, CODE, 0, 3, 0, 0]`.
 
-`triggers` names the buttons behind each shortcut, as the pad's own codes (before any remap). `kill_app`
-and `mouse` take exactly two buttons, `back` one or two. A missing block or action keeps its running
+`triggers` names the buttons behind each shortcut, as the pad's own codes (before any remap). `kill_app`,
+`mouse` and `menu` take exactly two buttons, `back` one or two. A missing block or action keeps its running
 value; a list that is there but unusable falls back to the factory one shown above, never to none.
 
 **Control fifo.** The app creates it with `Os.mkfifo` and writes one command per line, non-blocking:
@@ -201,6 +213,8 @@ value; a list that is there but unusable falls back to the factory one shown abo
 | `capture chord` | Stop forwarding and report the one or two buttons pressed together, once all are released. |
 | `capture off` | End the capture step and resume forwarding. |
 | `rumble test` | Shake the controller once, at the configured strength. |
+| `menu keep` | The panel is still on screen. Without one for 5 s the menu ends and the game has the pad again. |
+| `menu close` | The panel is gone: forward again. |
 | `hide PATH` | Hide this node too. The firmware publishes its twin of a pad seconds after the pad, often once the mirror is already reading it; restarting for it would cut the game off. |
 
 A capture step with no command for 30 s ends on its own, so a crashed wizard cannot leave the pad mute.
@@ -230,6 +244,16 @@ if they are still its own.
 - `stick FIRST SECOND FIRST_SIGN SECOND_SIGN` — the two axes moved in a stick step, in order.
 - `chord CODE` or `chord CODE CODE` — the button or pair pressed in a chord step.
 - `chord_axis` — a trigger or the d-pad was pressed in a chord step; neither can be a shortcut.
+
+**Menu file.** Written by the daemon while the quick menu is open, and emptied each time it opens. The app
+watches its folder for changes. One line each:
+
+- `open TIME` — the first line; the time tells one menu from the next.
+- `up 1`, `up 0`, and the same for `down`, `left`, `right`, `a` and `b` — pressed and let go, after the mapping
+  that was in force when the menu opened.
+- `close` — the controller closed it, or nobody was showing it.
+
+While it is open nothing reaches the game: what was held is let go first, as for a capture step.
 
 ## Latency
 
@@ -292,7 +316,7 @@ The daemon is one binary split across a few translation units — `input_mirror.
 loop and its handlers, `config.c` the live configuration and control fifo, `hide_nodes.c` the
 hide/restore/heal of `/dev/input` entries, `mapping.c` the per-controller remapping, `capture.c` the
 wizard's capture step, `combos.c` the shortcut buttons, `mouse.c` the virtual pointer, `touchpad.c` what fingers on a
-pad's touchpad mean for it, and `evdev.c` the few write primitives the rest
+pad's touchpad mean for it, `quick_menu.c` the controller's side of the quick menu, `gamesir.c` the GameSir's back buttons, and `evdev.c` the few write primitives the rest
 share. The build script compiles every `.c` in that directory, so adding a module means dropping a
 file in rather than editing the script.
 
