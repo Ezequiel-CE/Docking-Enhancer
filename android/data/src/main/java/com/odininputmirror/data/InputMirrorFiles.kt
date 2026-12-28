@@ -169,6 +169,7 @@ internal class InputMirrorFiles(
         temp.setExecutable(true, false)
         // Over the old one, so there is a whole binary at this path at every moment.
         Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        installedShaCache = null
         return target
     }
 
