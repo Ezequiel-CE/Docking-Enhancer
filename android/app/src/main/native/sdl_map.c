@@ -19,6 +19,11 @@ static const unsigned short button_codes[] = {
     [SDLM_BUTTON_LEFT_SHOULDER] = BTN_TL,
     [SDLM_BUTTON_RIGHT_SHOULDER] = BTN_TR,
     [SDLM_BUTTON_MISC1] = KEY_RECORD,
+    // As xpad numbers an Elite's: right upper and lower, left upper and lower.
+    [SDLM_BUTTON_RIGHT_PADDLE1] = BTN_TRIGGER_HAPPY5,
+    [SDLM_BUTTON_RIGHT_PADDLE2] = BTN_TRIGGER_HAPPY6,
+    [SDLM_BUTTON_LEFT_PADDLE1] = BTN_TRIGGER_HAPPY7,
+    [SDLM_BUTTON_LEFT_PADDLE2] = BTN_TRIGGER_HAPPY8,
     [SDLM_BUTTON_TOUCHPAD] = SDLM_CODE_TOUCHPAD,
 };
 
@@ -157,6 +162,28 @@ int sdl_map_button(struct sdl_map_state *st, int sdl_button, int down, struct in
         return 0;
     }
     return sdlm_put(out, max, EV_KEY, button_codes[sdl_button], down ? 1 : 0);
+}
+
+int sdl_map_is_extra(unsigned short code) {
+    return code == KEY_RECORD || (code >= BTN_TRIGGER_HAPPY5 && code <= SDLM_CODE_TOUCHPAD);
+}
+
+void sdl_map_extras_line(int quirks, unsigned buttons, char *out, size_t size) {
+    struct sdl_map_state st;
+    sdl_map_init(&st);
+    sdl_map_set_quirks(&st, quirks);
+    size_t length = (size_t)snprintf(out, size, "extras");
+    // Through the same translation a press takes, so a pad's quirks count here too.
+    for (int button = 0; button <= SDLM_BUTTON_TOUCHPAD; button++) {
+        struct input_event ev;
+        if ((buttons >> button & 1u) && sdl_map_button(&st, button, 1, &ev, 1) == 1 && ev.type == EV_KEY &&
+            sdl_map_is_extra(ev.code) && length < size) {
+            length += (size_t)snprintf(out + length, size - length, " %u", (unsigned)ev.code);
+        }
+    }
+    if (length < size) {
+        snprintf(out + length, size - length, "\n");
+    }
 }
 
 int sdl_map_touch(int finger, enum sdl_map_touch_phase phase, float x, float y, struct input_event *out, int max) {

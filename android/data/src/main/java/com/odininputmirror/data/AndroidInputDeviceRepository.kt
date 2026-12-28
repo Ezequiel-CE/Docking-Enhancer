@@ -279,16 +279,8 @@ internal class AndroidInputDeviceRepository(
         controllerNumber = 0,
         hideNodePath = hideNodePath,
         mappingKey = MappingKey("sdl:" + guidWithoutVersion(guid)),
-        // A serial (a Bluetooth MAC, a USB serial) follows the pad anywhere; without one, the USB port:
-        // a libusb source names it, a hidraw node sits under it (its number changes with every
-        // replug, so it is no identity), and a GameCube adapter adds the slot ("#1").
-        stableId = if (serial.isNotEmpty()) {
-            "$vendorProduct/sn/$serial"
-        } else {
-            val device = source.removePrefix("sdl:")
-            val port = if (device.startsWith("/dev/")) usbInterfaceOf(syspath) else null
-            "$vendorProduct/port/" + (port ?: device.removeSuffix("#0"))
-        },
+        extrasKey = extrasKey(),
+        stableId = stableId(),
         family = PadFamily.of(driver, vendorProduct),
         // SDL reads a pad over libusb (a source that is no /dev node) or through a HID node.
         connection = if (!source.startsWith("sdl:/dev/") || usbInterfaceOf(syspath) != null) {
@@ -297,6 +289,21 @@ internal class AndroidInputDeviceRepository(
             PadConnection.BLUETOOTH
         },
     )
+
+    // A serial (a Bluetooth MAC, a USB serial) follows the pad anywhere; without one, the USB port:
+    // a libusb source names it, a hidraw node sits under it (its number changes with every
+    // replug, so it is no identity), and a GameCube adapter adds the slot ("#1").
+    private fun SdlPad.stableId(): String {
+        if (serial.isNotEmpty()) return "$vendorProduct/sn/$serial"
+        val device = source.removePrefix("sdl:")
+        val port = if (device.startsWith("/dev/")) usbInterfaceOf(syspath) else null
+        return "$vendorProduct/port/" + (port ?: device.removeSuffix("#0"))
+    }
+
+    // The version tells a pad passing as another model from the real one. Over Bluetooth SDL reports
+    // none, which leaves only the pad's own identity to tell them apart.
+    private fun SdlPad.extrasKey(): MappingKey =
+        MappingKey(if (guid == guidWithoutVersion(guid)) "sdl:$guid@${stableId()}" else "sdl:$guid")
 
     // "1-1.2.2:1.0" from ".../1-1.2.2/1-1.2.2:1.0/0003:057E:2009.001A": the USB interface a HID node
     // belongs to. Null for a node with none (Bluetooth).

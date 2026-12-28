@@ -111,8 +111,8 @@ class InputMirrorGraph private constructor(context: Context, forceDockMode: Bool
      * The binding table for the controller behind [key], read through [sourcePath]. BLOCKS on /proc
      * reads. Never throws: a failure forwards the pad untouched rather than refusing to mirror it.
      */
-    fun bindingsFor(key: MappingKey, sourcePath: String): ControllerMapping =
-        runCatching { controllerProfiles.bindingsFor(key, sourcePath) }.getOrElse { failure ->
+    fun bindingsFor(key: MappingKey, sourcePath: String, extrasKey: MappingKey? = null): ControllerMapping =
+        runCatching { controllerProfiles.bindingsFor(key, sourcePath, extrasKey) }.getOrElse { failure ->
             AppLog.w("ControllerProfiles", "Could not resolve a profile for ${key.value}", failure)
             ControllerMapping()
         }

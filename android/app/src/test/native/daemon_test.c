@@ -3218,6 +3218,101 @@ static void the_config_carries_the_touchpad_option(void) {
     CHECK(next.touchpad_mouse == 0);
 }
 
+// ---- extra buttons --------------------------------------------------------------------------------
+
+static void extra_buttons_have_codes_of_their_own(void) {
+    struct sdl_map_state st;
+    sdl_map_init(&st);
+    struct input_event out[4];
+    CHECK(sdl_map_button(&st, 16, 1, out, 4) == 1 && out[0].code == BTN_TRIGGER_HAPPY5);  // right, upper
+    CHECK(sdl_map_button(&st, 17, 1, out, 4) == 1 && out[0].code == BTN_TRIGGER_HAPPY7);  // left, upper
+    CHECK(sdl_map_button(&st, 18, 1, out, 4) == 1 && out[0].code == BTN_TRIGGER_HAPPY6);  // right, lower
+    CHECK(sdl_map_button(&st, 19, 1, out, 4) == 1 && out[0].code == BTN_TRIGGER_HAPPY8);  // left, lower
+    CHECK(sdl_map_is_extra(KEY_RECORD) && sdl_map_is_extra(BTN_TRIGGER_HAPPY5) && sdl_map_is_extra(SDLM_CODE_TOUCHPAD));
+    CHECK(!sdl_map_is_extra(BTN_SOUTH) && !sdl_map_is_extra(BTN_MODE) && !sdl_map_is_extra(BTN_SELECT));
+}
+
+static void the_heartbeat_line_names_the_pads_extras(void) {
+    char line[64];
+    unsigned standard = 0x7fff;  // every button up to the d-pad
+    sdl_map_extras_line(0, standard, line, sizeof(line));
+    CHECK(strcmp(line, "extras\n") == 0);
+    sdl_map_extras_line(0, standard | 1u << 20, line, sizeof(line));
+    CHECK(strcmp(line, "extras 712\n") == 0);
+    sdl_map_extras_line(0, standard | 0x1fu << 15, line, sizeof(line));
+    CHECK(strcmp(line, "extras 167 708 710 709 711\n") == 0);
+    // The GameSir as a PS4: its touchpad click is Select, and its Capture comes as Share.
+    sdl_map_extras_line(SDLM_QUIRK_TOUCHPAD_IS_SELECT, standard | 1u << 20, line, sizeof(line));
+    CHECK(strcmp(line, "extras 167\n") == 0);
+}
+
+static void heartbeat_carries_the_extras_of_an_sdl_pad(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    char beat[64], text[1024];
+    temp_path(beat, sizeof(beat), "extras_beat");
+    s.heartbeat_file_path = beat;
+    s.heartbeat_fd = -1;
+    s.sdl_active = 1;
+    snprintf(s.extras, sizeof(s.extras), "extras 712\n");
+    snprintf(s.open_pad, sizeof(s.open_pad), "pad\tsdl:x\n");
+    write_heartbeat(&s);
+    read_whole(beat, text, sizeof(text));
+    CHECK(strstr(text, "\nextras 712\npad\t") != NULL);
+    s.sdl_active = 0;
+    write_heartbeat(&s);
+    read_whole(beat, text, sizeof(text));
+    CHECK(strstr(text, "extras") == NULL);
+    if (s.heartbeat_fd >= 0) close(s.heartbeat_fd);
+    unlink(beat);
+}
+
+static void an_unassigned_extra_never_reaches_the_game(void) {
+    struct mirror_state s;
+    touch_state(&s, 0);
+    struct input_event out[16];
+    send_event(&s, EV_KEY, KEY_RECORD, 1);
+    send_event(&s, EV_KEY, KEY_RECORD, 0);
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY5, 1);
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 1);
+    CHECK(read_target(out, 16) == 0);
+    // A pad the kernel reads has codes of its own, and nothing is known about them.
+    s.sdl_active = 0;
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY5, 1);
+    CHECK(read_target(out, 16) == 1);
+}
+
+static void an_extra_shares_its_target_with_the_real_button(void) {
+    struct mirror_state s;
+    touch_state(&s, 0);
+    struct binding paddle_to_a = {BIND_KEY, BTN_TRIGGER_HAPPY5, 0, BIND_KEY, BTN_SOUTH, 0};
+    mapping_load(&s.mapping, &paddle_to_a, 1);
+    struct input_event out[16];
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY5, 1);
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    int n = read_target(out, 16);
+    CHECK(find_event(out, n, EV_KEY, BTN_SOUTH, 1));
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY5, 0);
+    n = read_target(out, 16);
+    CHECK(!find_event(out, n, EV_KEY, BTN_SOUTH, 0));
+    send_event(&s, EV_KEY, BTN_SOUTH, 0);
+    n = read_target(out, 16);
+    CHECK(find_event(out, n, EV_KEY, BTN_SOUTH, 0));
+}
+
+static void an_extra_works_in_a_combo(void) {
+    struct mirror_state s;
+    touch_state(&s, 0);
+    s.combo_hold_kill_app = 1;
+    s.kill_app_trigger = pair(BTN_TRIGGER_HAPPY5, SDLM_CODE_TOUCHPAD);
+    commands_run = 0;
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY5, 1);
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 1);
+    s.kill_combo.armed_at_ms -= COMBO_HOLD_KILL_APP_MS + 1;
+    maybe_fire_kill_combo(&s);
+    CHECK(commands_run == 1);
+}
+
 int main(void) {
     run_command = record_command;
     struct {
@@ -3363,6 +3458,12 @@ int main(void) {
         {"a click held two ways ends with the last", a_click_held_two_ways_ends_with_the_last},
         {"the end of the run lets go of the click", the_end_of_the_run_lets_go_of_the_click},
         {"the config carries the touchpad option", the_config_carries_the_touchpad_option},
+        {"extra buttons have codes of their own", extra_buttons_have_codes_of_their_own},
+        {"the heartbeat line names the pads extras", the_heartbeat_line_names_the_pads_extras},
+        {"heartbeat carries the extras of an sdl pad", heartbeat_carries_the_extras_of_an_sdl_pad},
+        {"an unassigned extra never reaches the game", an_unassigned_extra_never_reaches_the_game},
+        {"an extra shares its target with the real button", an_extra_shares_its_target_with_the_real_button},
+        {"an extra works in a combo", an_extra_works_in_a_combo},
     };
     size_t count = sizeof(tests) / sizeof(tests[0]);
     for (size_t i = 0; i < count; i++) {

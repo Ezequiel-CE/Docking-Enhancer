@@ -22,6 +22,7 @@ struct sdl_info {
     unsigned short vendor, product;
     int can_rumble;
     int has_touchpad;
+    unsigned buttons;  // bit n: the pad has SDL button n
     int n;             // its order among the pads sharing its path (start fills it in)
 };
 

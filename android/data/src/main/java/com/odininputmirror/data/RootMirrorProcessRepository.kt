@@ -374,6 +374,7 @@ internal fun parseHeartbeat(lines: List<String>): DaemonHeartbeat {
         openPad = lines.firstNotNullOfOrNull { parseSdlPadLine(it) },
         opening = valueOf(STATE_PREFIX) == "opening",
         battery = valueOf(BATTERY_PREFIX)?.let(::parseBattery),
+        extras = valueOf(EXTRAS_PREFIX)?.split(' ')?.mapNotNull { it.toIntOrNull() }?.toSet(),
     )
 }
 

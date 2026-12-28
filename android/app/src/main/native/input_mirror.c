@@ -432,6 +432,7 @@ struct mirror_state {
     char held_paths[MAX_SIBLINGS + 1][64];
     int held_count;
     char input_driver[48];
+    char extras[64];     // the heartbeat's line on its extra buttons
     char open_pad[768];  // the pad SDL holds, as a --scan line: a scan cannot open it while we do
 };
 
@@ -526,11 +527,11 @@ static void write_heartbeat(struct mirror_state *s) {
     // `state` tells a daemon still opening its pad (which may yet fail) from a mirror that works.
     char battery[32];
     battery_line(s->sdl_active ? sdl->battery() : battery_latest(), battery, sizeof(battery));
-    char stamp[1184];
-    int length = snprintf(stamp, sizeof(stamp), "%lld\nstate %s\ngeneration %lld\nrumble %s\ninput %s\n%s%s", now_ms(),
+    char stamp[1248];
+    int length = snprintf(stamp, sizeof(stamp), "%lld\nstate %s\ngeneration %lld\nrumble %s\ninput %s\n%s%s%s", now_ms(),
                           s->running ? "running" : "opening", s->config_generation, rumble_state_name(s->rumble_state),
                           s->input_driver[0] != '\0' ? s->input_driver : "kernel",
-                          battery, s->sdl_active ? s->open_pad : "");
+                          battery, s->sdl_active ? s->extras : "", s->sdl_active ? s->open_pad : "");
     if (length <= 0 || (size_t)length >= sizeof(stamp)) {
         return;
     }
@@ -1048,6 +1049,11 @@ static int forward_event(struct mirror_state *s, const struct input_event *ev) {
     int count = mapping_apply(&s->mapping, s->source_axes, s->target_axes, ev,
                               mapped, MAX_MAPPED_EVENTS, &bound, rows);
 
+    // An extra button does what the user chose for it, and nothing until then.
+    if (!bound && s->sdl_active && ev->type == EV_KEY && sdl_map_is_extra(ev->code)) {
+        return 0;
+    }
+
     // The face-button swap corrects a pad whose layout we had to GUESS at. A binding is the user
     // telling us, so it wins: swapping on top of one would invert exactly what they just set, which
     // is maddening precisely because the editor shows the binding they wanted, working, and the pad
@@ -1457,6 +1463,7 @@ static int choose_sdl(struct mirror_state *s, const char *source_path, const cha
     s->sdl_usb = usb;
     s->sdl_can_rumble = info.can_rumble;
     s->has_touchpad = info.has_touchpad;
+    sdl_map_extras_line(sdl_map_quirks_for_guid(info.guid), info.buttons, s->extras, sizeof(s->extras));
     snprintf(s->input_driver, sizeof(s->input_driver), "sdl %s", info.driver);
     char syspath[256] = "";
     if (sdl_syspath(sysfs_root, path, syspath, sizeof(syspath)) != 0) {

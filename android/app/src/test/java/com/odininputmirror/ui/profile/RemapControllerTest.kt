@@ -9,6 +9,7 @@ import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
 import com.odininputmirror.domain.model.TargetTraits
 import com.odininputmirror.domain.model.odinFallbackTraits
+import com.odininputmirror.domain.profile.Extras
 import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.profile.RoleTarget
 import com.odininputmirror.domain.profile.UserProfile
@@ -198,6 +199,9 @@ class RemapControllerTest {
         override fun clearUsers(key: MappingKey) = Unit
         override fun remaps(key: MappingKey) = stored
         override fun saveRemaps(key: MappingKey, remaps: Remaps) { stored = remaps }
+        val extras = java.util.concurrent.ConcurrentHashMap<MappingKey, Extras>()
+        override fun extras(key: MappingKey) = extras[key] ?: Extras()
+        override fun saveExtras(key: MappingKey, extras: Extras) { this.extras[key] = extras }
         override fun isMigrated(key: MappingKey) = true
         override fun markMigrated(key: MappingKey, lost: Int) = Unit
         override fun migrationLost(key: MappingKey) = 0

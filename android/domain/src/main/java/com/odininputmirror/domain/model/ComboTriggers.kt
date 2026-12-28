@@ -107,6 +107,12 @@ object ButtonNames {
         545 to "D-pad down",
         546 to "D-pad left",
         547 to "D-pad right",
+        167 to "Share/Capture",
+        708 to "Right paddle 1",
+        709 to "Right paddle 2",
+        710 to "Left paddle 1",
+        711 to "Left paddle 2",
+        712 to "Touchpad",
     )
 
     fun label(code: Int): String = names[ComboCodes.canonical(code)] ?: "Button $code"

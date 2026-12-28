@@ -32,6 +32,10 @@ enum sdl_map_button_id {
     SDLM_BUTTON_DPAD_LEFT = 13,
     SDLM_BUTTON_DPAD_RIGHT = 14,
     SDLM_BUTTON_MISC1 = 15,
+    SDLM_BUTTON_RIGHT_PADDLE1 = 16,
+    SDLM_BUTTON_LEFT_PADDLE1 = 17,
+    SDLM_BUTTON_RIGHT_PADDLE2 = 18,
+    SDLM_BUTTON_LEFT_PADDLE2 = 19,
     SDLM_BUTTON_TOUCHPAD = 20,
 };
 
@@ -97,6 +101,18 @@ enum sdl_map_touch_phase { SDLM_TOUCH_DOWN, SDLM_TOUCH_MOVE, SDLM_TOUCH_UP };
  * on a surface of 1920 by 1080. All of them or, short of room, none.
  */
 int sdl_map_touch(int finger, enum sdl_map_touch_phase phase, float x, float y, struct input_event *out, int max);
+
+/**
+ * Whether `code` is one of the buttons no standard gamepad has: Share/Capture, the paddles, the
+ * touchpad's click. They do nothing until the user says what.
+ */
+int sdl_map_is_extra(unsigned short code);
+
+/**
+ * The heartbeat's line on the extras of a pad: "extras" and the codes they arrive as. `buttons` has bit
+ * n set for each SDL button the pad has.
+ */
+void sdl_map_extras_line(int quirks, unsigned buttons, char *out, size_t size);
 
 /** One axis change, SDL's value passed through (its Y grows downward, as evdev's does). */
 int sdl_map_axis(int sdl_axis, int value, struct input_event *out, int max);

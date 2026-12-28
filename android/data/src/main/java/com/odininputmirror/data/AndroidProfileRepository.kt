@@ -2,6 +2,7 @@ package com.odininputmirror.data
 
 import android.content.Context
 import com.odininputmirror.domain.model.MappingKey
+import com.odininputmirror.domain.profile.Extras
 import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.profile.UserProfile
 import com.odininputmirror.domain.repository.ProfileRepository
@@ -22,6 +23,10 @@ internal class AndroidProfileRepository(context: Context) : ProfileRepository {
     override fun remaps(key: MappingKey): Remaps = read(key).remaps
 
     override fun saveRemaps(key: MappingKey, remaps: Remaps) = update(key) { it.withRemaps(remaps) }
+
+    override fun extras(key: MappingKey): Extras = read(key).extras
+
+    override fun saveExtras(key: MappingKey, extras: Extras) = update(key) { it.copy(extras = extras) }
 
     // A record exists once anything was written, and migration writes one even when nothing moved.
     override fun isMigrated(key: MappingKey): Boolean = prefs.contains(keyOf(key))

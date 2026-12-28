@@ -25,5 +25,7 @@ data class MirrorStatus(
     val rumbleState: RumbleState? = null,
     // The mirrored pad's battery, as the running daemon reports it; null when it does not.
     val battery: PadBattery? = null,
+    // The extra buttons the running daemon says the pad has; null when it does not say.
+    val padExtras: Set<Int>? = null,
     val console: ConsoleOptions = ConsoleOptions(),
 )

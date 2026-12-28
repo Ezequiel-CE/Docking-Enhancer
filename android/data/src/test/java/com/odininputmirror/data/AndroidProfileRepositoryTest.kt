@@ -5,6 +5,7 @@ import android.content.ContextWrapper
 import android.content.SharedPreferences
 import com.odininputmirror.domain.model.GamepadRole
 import com.odininputmirror.domain.model.MappingKey
+import com.odininputmirror.domain.profile.Extras
 import com.odininputmirror.domain.profile.Layout
 import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.profile.RoleTarget
@@ -37,6 +38,18 @@ class AndroidProfileRepositoryTest {
         assertEquals("a:b1,b:b0", reloaded.users(key).single().mapping.format())
         assertEquals(usb, reloaded.users(key).single().fingerprint)
         assertEquals(RoleTarget(GamepadRole.Y), reloaded.remaps(key).targetOf(GamepadRole.X))
+    }
+
+    @Test
+    fun extrasPersistOnTheirOwn() {
+        val extras = Extras(mapOf(0x2c4 to RoleTarget(GamepadRole.A)))
+        repository().apply {
+            saveExtras(key, extras)
+            // A preset replaces the remaps and nothing else.
+            saveRemaps(key, Remaps.swapFaceButtons())
+        }
+        assertEquals(extras, repository().extras(key))
+        assertEquals(Extras(), repository().extras(other))
     }
 
     @Test

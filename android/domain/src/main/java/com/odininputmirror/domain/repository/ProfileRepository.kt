@@ -1,6 +1,7 @@
 package com.odininputmirror.domain.repository
 
 import com.odininputmirror.domain.model.MappingKey
+import com.odininputmirror.domain.profile.Extras
 import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.profile.UserProfile
 
@@ -20,6 +21,11 @@ interface ProfileRepository {
     fun remaps(key: MappingKey): Remaps
 
     fun saveRemaps(key: MappingKey, remaps: Remaps)
+
+    /** What the user chose for the pad's extra buttons, by [com.odininputmirror.domain.model.ControllerDevice.extrasKey]. */
+    fun extras(key: MappingKey): Extras
+
+    fun saveExtras(key: MappingKey, extras: Extras)
 
     /** True once this controller's old-editor mapping, if any, has been carried over. */
     fun isMigrated(key: MappingKey): Boolean

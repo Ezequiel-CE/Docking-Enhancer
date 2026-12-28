@@ -8,6 +8,7 @@ import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.model.MappingSlot
 import com.odininputmirror.domain.model.mappingSlots
 import com.odininputmirror.domain.profile.ControllerIdentity
+import com.odininputmirror.domain.profile.Extras
 import com.odininputmirror.domain.profile.Layout
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.domain.profile.Remaps
@@ -51,8 +52,9 @@ internal class ControllerProfiles(
     /** The whole profile the last push used for [key]. */
     fun lastProfile(key: MappingKey): ResolvedProfile? = lastResolved[key]
 
-    fun bindingsFor(key: MappingKey, sourcePath: String): ControllerMapping {
-        if (sourcePath.startsWith("sdl:")) return sdlBindings(key)
+    /** [extrasKey] is the pad's own, for its extra buttons; without it they do nothing. */
+    fun bindingsFor(key: MappingKey, sourcePath: String, extrasKey: MappingKey? = null): ControllerMapping {
+        if (sourcePath.startsWith("sdl:")) return sdlBindings(key, extrasKey?.let(profiles::extras) ?: Extras())
         // Without either layout nothing can be resolved honestly: forward everything untouched, and
         // leave migration for a push that can see both.
         val target = devices.targetTraits() ?: return ControllerMapping()
@@ -82,7 +84,7 @@ internal class ControllerProfiles(
 
     // An SDL pad needs no database: the daemon already lands every role on its standard code
     // (SDL_LAYOUT). A profile the user made against that layout replaces it; remaps go on top.
-    private fun sdlBindings(key: MappingKey): ControllerMapping {
+    private fun sdlBindings(key: MappingKey, extras: Extras): ControllerMapping {
         val target = devices.targetTraits() ?: return ControllerMapping()
         val slots = mappingSlots(target)
         noteMappingFromBeforeSdl(key)
@@ -95,11 +97,11 @@ internal class ControllerProfiles(
         lastResolved[key] = resolved
         val remaps = profiles.remaps(key)
         // Untouched, the daemon's own translation (and its axis layout bridge) does the whole job.
-        if (user == null && remaps.isEmpty) return ControllerMapping()
+        if (user == null && remaps.isEmpty && extras.assigned.isEmpty()) return ControllerMapping()
         val named = user?.mapping?.resolve(SDL_LAYOUT) ?: emptyMap()
         val claimed = named.values.toSet()
         val sources = SDL_SOURCES.filter { (role, ref) -> role !in named && ref !in claimed } + named
-        return compileBindings(sources, slots, remaps)
+        return compileBindings(sources, slots, remaps, extras)
     }
 
     /**

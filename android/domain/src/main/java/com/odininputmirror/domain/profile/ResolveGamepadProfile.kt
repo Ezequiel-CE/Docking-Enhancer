@@ -75,10 +75,12 @@ fun describeProfileSource(source: ProfileSource): String = when (source) {
 }
 
 /**
- * Whether the card should say the user changed this pad: a profile of theirs in force, or a remap.
+ * Whether the card should say the user changed this pad: a profile of theirs in force, a remap, or an
+ * extra button with something to do.
  * A saved profile that resolution set aside here is not what the pad is doing, so it does not count.
  */
-fun isCustomized(source: ProfileSource?, remaps: Remaps): Boolean = source == ProfileSource.User || !remaps.isEmpty
+fun isCustomized(source: ProfileSource?, remaps: Remaps, extras: Extras = Extras()): Boolean =
+    source == ProfileSource.User || !remaps.isEmpty || extras.assigned.isNotEmpty()
 
 /**
  * Whether a profile made now could ever apply. Not on a node the firmware already translates:

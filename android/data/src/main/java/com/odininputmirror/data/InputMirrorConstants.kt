@@ -81,6 +81,7 @@ internal const val HEARTBEAT_FUTURE_MS = 1000L
 // heartbeat stays the timestamp the liveness check reads; everything after is "key value" pairs.
 internal const val STATE_PREFIX = "state "
 internal const val BATTERY_PREFIX = "battery "
+internal const val EXTRAS_PREFIX = "extras"
 internal const val GENERATION_PREFIX = "generation "
 internal const val RUMBLE_PREFIX = "rumble "
 internal const val INPUT_PREFIX = "input "

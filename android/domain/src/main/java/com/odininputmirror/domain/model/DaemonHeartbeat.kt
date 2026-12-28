@@ -30,4 +30,6 @@ data class DaemonHeartbeat(
     val opening: Boolean = false,
     /** Null too when the pad does not say. */
     val battery: PadBattery? = null,
+    /** The extra buttons SDL says the pad has, by code; null when nothing is known about them. */
+    val extras: Set<Int>? = null,
 )

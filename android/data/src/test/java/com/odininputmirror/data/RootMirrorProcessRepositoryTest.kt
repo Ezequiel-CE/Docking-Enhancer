@@ -369,6 +369,14 @@ class RootMirrorProcessRepositoryTest {
     }
 
     @Test
+    fun heartbeatNamesTheExtraButtons() {
+        assertEquals(setOf(167, 712), parseHeartbeat(listOf("1", "extras 167 712")).extras)
+        assertEquals(emptySet<Int>(), parseHeartbeat(listOf("1", "extras")).extras)
+        // An older daemon, or a pad the kernel reads: nothing is known, which is not "none".
+        assertNull(parseHeartbeat(listOf("1", "input kernel")).extras)
+    }
+
+    @Test
     fun heartbeatCarriesTheOpenPad() {
         val beat = parseHeartbeat(
             listOf(

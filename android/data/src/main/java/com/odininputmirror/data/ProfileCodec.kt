@@ -1,6 +1,8 @@
 package com.odininputmirror.data
 
 import com.odininputmirror.domain.model.GamepadRole
+import com.odininputmirror.domain.profile.ExtraButtons
+import com.odininputmirror.domain.profile.Extras
 import com.odininputmirror.domain.profile.Layout
 import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.profile.RoleTarget
@@ -13,6 +15,7 @@ internal data class ProfileRecord(
     val remaps: Remaps = Remaps(),
     /** Old bindings migration could not carry over; any new work by the user clears it. */
     val lost: Int = 0,
+    val extras: Extras = Extras(),
 ) {
     /** This record with [profile] in place of any profile for the same layout. */
     fun withUser(profile: UserProfile) =
@@ -29,13 +32,16 @@ internal data class ProfileRecord(
  * user	a:b1,b:b0	130,131	0,1,10,11
  * remap	a	b	0
  * lost	2
+ * extra	2c4	a	0
+ * extra	a7	-	0
  * ```
  *
- * Capability codes in hex. Anything unreadable decodes to an empty record rather than failing: a
+ * Codes in hex; an extra button with "-" does nothing. Anything unreadable decodes to an empty record rather than failing: a
  * corrupt entry costs the user their customisation, never the mirror.
  */
 internal object ProfileCodec {
     private const val HEADER = "v1"
+    private const val NOTHING = "-"
 
     fun encode(record: ProfileRecord): String = buildList {
         add(HEADER)
@@ -45,6 +51,9 @@ internal object ProfileCodec {
         record.remaps.map.forEach { (role, to) ->
             add(listOf("remap", role.sdlName, to.role.sdlName, to.direction.toString()).joinToString("\t"))
         }
+        record.extras.map.forEach { (code, to) ->
+            add(listOf("extra", code.toString(16), to?.role?.sdlName ?: NOTHING, (to?.direction ?: 0).toString()).joinToString("\t"))
+        }
         if (record.lost > 0) add("lost\t${record.lost}")
     }.joinToString("\n")
 
@@ -53,6 +62,7 @@ internal object ProfileCodec {
         if (lines.firstOrNull() != HEADER) return ProfileRecord()
         val users = mutableListOf<UserProfile>()
         val remaps = mutableMapOf<GamepadRole, RoleTarget>()
+        val extras = mutableMapOf<Int, RoleTarget?>()
         var lost = 0
         for (line in lines.drop(1)) {
             val parts = line.split('\t')
@@ -68,10 +78,19 @@ internal object ProfileCodec {
                     val direction = parts[3].toIntOrNull()?.coerceIn(-1, 1) ?: continue
                     remaps[from] = RoleTarget(to, direction)
                 }
+                "extra" -> if (parts.size == 4) {
+                    val code = parts[1].toIntOrNull(16)?.takeIf { it in ExtraButtons.ALL } ?: continue
+                    val direction = parts[3].toIntOrNull()?.coerceIn(-1, 1) ?: continue
+                    extras[code] = if (parts[2] == NOTHING) {
+                        null
+                    } else {
+                        RoleTarget(GamepadRole.fromSdl(parts[2]) ?: continue, direction)
+                    }
+                }
                 "lost" -> if (parts.size == 2) lost = parts[1].toIntOrNull()?.coerceAtLeast(0) ?: 0
             }
         }
-        return ProfileRecord(users, Remaps(remaps), lost)
+        return ProfileRecord(users, Remaps(remaps), lost, Extras(extras))
     }
 
     private fun hex(codes: Set<Int>) = codes.sorted().joinToString(",") { it.toString(16) }

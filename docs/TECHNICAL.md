@@ -176,6 +176,12 @@ pad SDL reports touches for (PS4, PS5) and has no command-line flag. The daemon 
 when the option comes on and keeps it until it goes off or the run ends, sharing it with Mouse mode:
 adding or removing an input device cuts a vibration in progress.
 
+Extra buttons arrive on codes of their own: `KEY_RECORD` (Share, Capture, the PS5's mic), the paddles on
+`BTN_TRIGGER_HAPPY5` to `8` as xpad numbers them (right upper and lower, left upper and lower), and the
+touchpad's click on `BTN_TRIGGER_HAPPY9`. On a pad SDL reads they reach the game only through a row of the
+binding table. A pad passing as another model has that model's list, not its own, so the app can also add
+one by asking for a press; it keeps them by the pad's full GUID, version included.
+
 `triggers` names the buttons behind each shortcut, as the pad's own codes (before any remap). `kill_app`
 and `mouse` take exactly two buttons, `back` one or two. A missing block or action keeps its running
 value; a list that is there but unusable falls back to the factory one shown above, never to none.
@@ -204,7 +210,8 @@ not got its pad yet and may still fail, so the app does not call the mirror up. 
 pad cannot take it (no force feedback the daemon can reach), or it is off (turned off, or it failed).
 Line 5 is `input sdl <type>` (SDL reads the pad; `<type>` is SDL's name for it, such as `ps4` or
 `xbox360`) or `input kernel`. Then, only when the pad says it, `battery N` or `battery N charging`: its
-level, 0 to 100, read once a minute. Under SDL a last line describes the pad it holds, in the exact format
+level, 0 to 100, read once a minute. Under SDL, `extras CODE CODE...` lists the buttons the pad has beyond
+a standard one, by the code each arrives as, and is there even when it lists none; and a last line describes the pad it holds, in the exact format
 of `input_mirror --scan` (`pad <source> <vid:pid> <guid> <serial> <driver> <rumble> <syspath> <name>`,
 tab-separated): a scan cannot open a pad the daemon holds, so the app takes it from here. Each line is
 `key value`, and a reader skips keys it does not know.

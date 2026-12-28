@@ -9,6 +9,7 @@ import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.model.TargetTraits
 import com.odininputmirror.domain.model.odinFallbackTraits
 import com.odininputmirror.domain.profile.ControllerIdentity
+import com.odininputmirror.domain.profile.Extras
 import com.odininputmirror.domain.profile.Layout
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.domain.profile.Remaps
@@ -58,6 +59,9 @@ class ControllerProfilesTest {
         override fun clearUsers(key: MappingKey) { users.remove(key) }
         override fun remaps(key: MappingKey) = remaps[key] ?: Remaps()
         override fun saveRemaps(key: MappingKey, remaps: Remaps) { this.remaps[key] = remaps }
+        val extras = mutableMapOf<MappingKey, Extras>()
+        override fun extras(key: MappingKey) = extras[key] ?: Extras()
+        override fun saveExtras(key: MappingKey, extras: Extras) { this.extras[key] = extras }
         override fun isMigrated(key: MappingKey) = key in migrated
         override fun markMigrated(key: MappingKey, lost: Int) { migrated += key; this.lost[key] = lost }
         override fun migrationLost(key: MappingKey) = lost[key] ?: 0
@@ -218,6 +222,19 @@ class ControllerProfilesTest {
         assertEquals(ProfileSource.User, subject.lastSource(sdlKey))
         assertTrue(Binding(ControlRef.button(0x131), ControlRef.button(0x130)) in bindings)
         assertTrue(Binding(ControlRef.button(0x130), ControlRef.button(0x131)) in bindings)
+    }
+
+    @Test
+    fun anAssignedExtraReachesTheTableOfItsOwnPadOnly() {
+        val store = FakeProfiles()
+        val gameSir = MappingKey("sdl:03008fe54c050000cc09000079016800")
+        val dualShock = MappingKey("sdl:03008fe54c050000cc09000000016800")
+        store.extras[gameSir] = Extras(mapOf(0xa7 to RoleTarget(GamepadRole.A)))
+        val subject = profiles(FakeDevices(target, read = null, real = real, identity = identity), store)
+        val path = "sdl:/dev/hidraw0#0"
+        assertTrue(Binding(ControlRef.button(0xa7), ControlRef.button(0x130)) in subject.bindingsFor(sdlKey, path, gameSir).bindings)
+        assertTrue(subject.bindingsFor(sdlKey, path, dualShock).isEmpty)
+        assertTrue(subject.bindingsFor(sdlKey, path).isEmpty)
     }
 
     @Test

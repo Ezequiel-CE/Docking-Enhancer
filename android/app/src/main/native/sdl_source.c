@@ -32,6 +32,10 @@ _Static_assert((int)SDLM_BUTTON_RIGHT_SHOULDER == (int)SDL_GAMEPAD_BUTTON_RIGHT_
 _Static_assert((int)SDLM_BUTTON_DPAD_UP == (int)SDL_GAMEPAD_BUTTON_DPAD_UP, "sdl_map button values");
 _Static_assert((int)SDLM_BUTTON_DPAD_RIGHT == (int)SDL_GAMEPAD_BUTTON_DPAD_RIGHT, "sdl_map button values");
 _Static_assert((int)SDLM_BUTTON_MISC1 == (int)SDL_GAMEPAD_BUTTON_MISC1, "sdl_map button values");
+_Static_assert((int)SDLM_BUTTON_RIGHT_PADDLE1 == (int)SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, "sdl_map button values");
+_Static_assert((int)SDLM_BUTTON_LEFT_PADDLE1 == (int)SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, "sdl_map button values");
+_Static_assert((int)SDLM_BUTTON_RIGHT_PADDLE2 == (int)SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2, "sdl_map button values");
+_Static_assert((int)SDLM_BUTTON_LEFT_PADDLE2 == (int)SDL_GAMEPAD_BUTTON_LEFT_PADDLE2, "sdl_map button values");
 _Static_assert((int)SDLM_BUTTON_TOUCHPAD == (int)SDL_GAMEPAD_BUTTON_TOUCHPAD, "sdl_map button values");
 _Static_assert((int)SDLM_AXIS_LEFTX == (int)SDL_GAMEPAD_AXIS_LEFTX, "sdl_map axis values");
 _Static_assert((int)SDLM_AXIS_RIGHTY == (int)SDL_GAMEPAD_AXIS_RIGHTY, "sdl_map axis values");
@@ -148,6 +152,11 @@ static void fill_info(SDL_Gamepad *pad, struct sdl_info *info) {
     info->can_rumble = SDL_GetBooleanProperty(SDL_GetGamepadProperties(pad),
                                               SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
     info->has_touchpad = SDL_GetNumGamepadTouchpads(pad) > 0;
+    for (int button = 0; button <= SDL_GAMEPAD_BUTTON_TOUCHPAD; button++) {
+        if (SDL_GamepadHasButton(pad, (SDL_GamepadButton)button)) {
+            info->buttons |= 1u << button;
+        }
+    }
 }
 
 static void signal_ready(char ok) {

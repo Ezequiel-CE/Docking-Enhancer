@@ -1310,6 +1310,8 @@ class AndroidInputDeviceRepositoryTest {
         assertEquals("03008fe54c050000cc09000079016800", pad.guid)
         // The key leaves out the firmware version (0x0179 here): a pad's update must not lose its mapping.
         assertEquals(MappingKey("sdl:03008fe54c050000cc09000000006800"), pad.mappingKey)
+        // The version is what tells the GameSir from the DualShock 4 it passes as.
+        assertEquals(MappingKey("sdl:03008fe54c050000cc09000079016800"), pad.extrasKey)
         assertEquals("054c:09cc/sn/8c-41-f2-0c-05-f0", pad.stableId)
         assertEquals(twin.path, pad.hideNodePath)
         assertFalse(pad.isInternal)

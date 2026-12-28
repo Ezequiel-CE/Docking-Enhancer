@@ -37,6 +37,7 @@ class GetMirrorStatusUseCase(
             comboTriggers = settings.comboTriggers,
             rumbleState = heartbeat?.rumble,
             battery = heartbeat?.battery,
+            padExtras = heartbeat?.extras,
         )
     }
 }

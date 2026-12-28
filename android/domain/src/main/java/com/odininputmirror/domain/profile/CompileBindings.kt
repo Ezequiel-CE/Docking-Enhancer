@@ -8,7 +8,8 @@ import com.odininputmirror.domain.model.GamepadRole
 import com.odininputmirror.domain.model.MappingSlot
 
 /**
- * The daemon's binding table for a profile and the user's remaps, on this target's slots.
+ * The daemon's binding table for a profile, the user's remaps and the pad's extra buttons, on this
+ * target's slots.
  *
  * Recomputed on every push and never stored: a derived table saved to disk is exactly what went stale
  * in the old seeding. A binding whose source already is its target is left out, so an identity
@@ -20,9 +21,16 @@ fun compileBindings(
     sources: Map<GamepadRole, ControlRef>,
     slots: List<MappingSlot>,
     remaps: Remaps,
+    extras: Extras = Extras(),
 ): ControllerMapping {
     val bindings = mutableListOf<Binding>()
+    val assigned = extras.assigned.mapKeys { (code, _) -> ControlRef.button(code) }
+    for ((source, target) in assigned) {
+        bindings += landing(source, target, slots)
+    }
     for ((role, source) in sources) {
+        // Mapped as another button before it was given something to do: the assignment wins.
+        if (source in assigned) continue
         val wanted = remaps.map[role] ?: RoleTarget(role)
         // A remap onto a role this target lacks lands nowhere; the role keeps its own place instead.
         val targets = landing(source, wanted, slots).ifEmpty { landing(source, RoleTarget(role), slots) }

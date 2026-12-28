@@ -542,6 +542,7 @@ class InputMirrorSupervisorService : Service() {
                 console = consoleOptions,
                 rumbleState = heartbeat?.rumble,
                 battery = heartbeat?.battery,
+                padExtras = heartbeat?.extras,
             ),
         )
     }
@@ -555,9 +556,9 @@ class InputMirrorSupervisorService : Service() {
      */
     private fun mappingFor(devices: List<ControllerDevice>, sourcePath: String?): ControllerMapping {
         if (sourcePath == null) return ControllerMapping()
-        val key = devices.firstOrNull { it.path == sourcePath }?.mappingKey
-            ?: return ControllerMapping()
-        return graph.bindingsFor(key, sourcePath)
+        val device = devices.firstOrNull { it.path == sourcePath }
+        val key = device?.mappingKey ?: return ControllerMapping()
+        return graph.bindingsFor(key, sourcePath, device.extrasKey)
     }
 
     /**

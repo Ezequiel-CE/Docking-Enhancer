@@ -78,6 +78,7 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
     val wizardState by viewModel.mappingWizard.state.collectAsStateWithLifecycle()
     val testState by viewModel.controllerTest.state.collectAsStateWithLifecycle()
     val remapState by viewModel.remapEditor.state.collectAsStateWithLifecycle()
+    val extrasState by viewModel.extraButtons.state.collectAsStateWithLifecycle()
     var page by rememberSaveable { mutableStateOf(Page.MAIN) }
     var door by remember { mutableStateOf<Door?>(null) }
 
@@ -119,6 +120,7 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
                     sticks = viewModel.controllerTest.sticks,
                     wizard = wizardState,
                     remap = remapState,
+                    extras = extrasState,
                     note = mappingNote(state.profileSource, state.migrationLost),
                     customized = state.hasCustomizations,
                     actions = remember(viewModel) {
@@ -130,6 +132,11 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
                             onCancelPick = { viewModel.remapEditor.cancelPicking() },
                             onPreset = { viewModel.remapEditor.applyPreset(it) },
                             onResetToDefault = { viewModel.controllerSetup.resetToDefault() },
+                            onPickExtraRow = { viewModel.extraButtons.startPicking(it) },
+                            onPickExtra = { viewModel.extraButtons.pick(it) },
+                            onCancelExtra = { viewModel.extraButtons.cancelPicking() },
+                            onFindButton = { viewModel.controllerSetup.findButton() },
+                            onCancelFind = { viewModel.controllerSetup.cancelFind() },
                             onClose = { viewModel.controllerSetup.close() },
                         )
                     },

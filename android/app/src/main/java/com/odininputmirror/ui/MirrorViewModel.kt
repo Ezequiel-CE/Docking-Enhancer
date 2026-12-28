@@ -15,10 +15,12 @@ import com.odininputmirror.domain.model.ComboTriggers
 import com.odininputmirror.domain.model.ConsoleOptions
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.MappingKey
+import com.odininputmirror.domain.profile.Extras
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.domain.profile.isCustomized
 import com.odininputmirror.ui.profile.ControllerSetup
 import com.odininputmirror.ui.profile.ControllerTestController
+import com.odininputmirror.ui.profile.ExtraButtonsController
 import com.odininputmirror.ui.profile.MappingWizardController
 import com.odininputmirror.ui.profile.RemapController
 import com.odininputmirror.domain.model.MirrorStatus
@@ -126,6 +128,14 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         onSaved = ::onMappingChanged,
     )
 
+    val extraButtons = ExtraButtonsController(
+        profiles = graph.profileRepository,
+        settings = graph.settingsRepository,
+        process = graph.processRepository,
+        scope = viewModelScope,
+        onSaved = ::onMappingChanged,
+    )
+
     val controllerTest = ControllerTestController(
         devices = graph.inputDeviceRepository,
         process = graph.processRepository,
@@ -139,13 +149,14 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
     fun openControllerSetup() {
         val device = _state.value.externalDevice ?: return
         val key = device.mappingKey ?: return
-        controllerSetup.open(device.name, key)
+        controllerSetup.open(device.name, key, device.extrasKey)
     }
 
     val controllerSetup = ControllerSetup(
         wizard = mappingWizard,
         remaps = remapEditor,
         test = controllerTest,
+        extras = extraButtons,
         profiles = graph.profileRepository,
         settings = graph.settingsRepository,
         // Only the supervisor's pushes record what is in force; right after the app starts there may
@@ -306,19 +317,23 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 // Database profiles deliberately do not count: the green border and CUSTOM MAPPING
                 // badge mean "the user made this", and a pad that merely matched its profile would
                 // otherwise wear them out of the box.
-                hasCustomizations = externalDevice?.mappingKey?.let(::hasCustomizationsFor) ?: false,
+                hasCustomizations = externalDevice?.let(::hasCustomizationsFor) ?: false,
                 profileSource = externalDevice?.mappingKey?.let(graph::profileSource),
                 migrationLost = externalDevice?.mappingKey?.let(graph.profileRepository::migrationLost) ?: 0,
-                customizedKeys = available.mapNotNull { device -> device.mappingKey }.filter(::hasCustomizationsFor).toSet(),
+                customizedKeys = available.filter(::hasCustomizationsFor).mapNotNull { device -> device.mappingKey }.toSet(),
                 console = status.console,
                 error = null,
             )
         }
-        controllerSetup.onPadInUse(externalDevice?.mappingKey)
+        controllerSetup.onPadInUse(externalDevice?.mappingKey, externalDevice?.extrasKey)
+        extraButtons.onReported(status.padExtras)
     }
 
-    private fun hasCustomizationsFor(key: MappingKey): Boolean =
-        isCustomized(graph.profileSource(key), graph.profileRepository.remaps(key))
+    private fun hasCustomizationsFor(device: ControllerDevice): Boolean {
+        val key = device.mappingKey ?: return false
+        val profiles = graph.profileRepository
+        return isCustomized(graph.profileSource(key), profiles.remaps(key), device.extrasKey?.let(profiles::extras) ?: Extras())
+    }
 
     /**
      * Recompute just the badge fields after the editor writes.
@@ -331,9 +346,10 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
      */
     fun refreshMappingBadges() {
         viewModelScope.launch {
-            val key = _state.value.externalDevice?.mappingKey ?: return@launch
+            val device = _state.value.externalDevice ?: return@launch
+            val key = device.mappingKey ?: return@launch
             val (custom, source, lost) = withContext(Dispatchers.IO) {
-                Triple(hasCustomizationsFor(key), graph.profileSource(key), graph.profileRepository.migrationLost(key))
+                Triple(hasCustomizationsFor(device), graph.profileSource(key), graph.profileRepository.migrationLost(key))
             }
             _state.update { it.copy(hasCustomizations = custom, profileSource = source, migrationLost = lost) }
         }
