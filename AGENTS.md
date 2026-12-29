@@ -65,6 +65,8 @@
 
 ## Testing
 - Unit tests cover the pure logic: use cases, device resolution, settings, process/file handling.
+- `SettingsPageTest` lays the Settings screen out with Robolectric at the Odin's size and on a TV: it fails if
+  anything is left to scroll to, or the D-pad skips a control. Its pictures land in `android/app/build/screens/`.
 - Everything that only breaks on real hardware — evdev grabs, `/dev/input` node lifetimes, SELinux
   labels, a root daemon outliving its app — is covered by the on-device e2e suite in
   `.claude/skills/mirror-e2e/` (tracked; see its `SKILL.md`). Run it with:
