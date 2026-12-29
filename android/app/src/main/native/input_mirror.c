@@ -279,7 +279,7 @@ static void settle_target_rest(struct axis_range *axes) {
         // last value someone wrote, not a rest: believed, a run would put it back there on exit.
         int trigger = (code == ABS_GAS || code == ABS_BRAKE) && a->minimum >= 0;
         if (at_end || trigger || a->minimum < 0) {
-            a->rest = a->minimum < 0 ? (a->minimum + a->maximum) / 2 : a->minimum;
+            a->rest = a->minimum < 0 ? (int)(((long long)a->minimum + a->maximum) / 2) : a->minimum;
         }
     }
 }

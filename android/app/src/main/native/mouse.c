@@ -42,8 +42,8 @@ static void query_axis(int source_fd, struct axis *axis, unsigned short code) {
     axis->raw = 0;
     if (ioctl(source_fd, EVIOCGABS(code), &info) == 0 && info.maximum > info.minimum) {
         axis->present = 1;
-        axis->center = (info.maximum + info.minimum) / 2;
-        axis->half_range = (info.maximum - info.minimum) / 2;
+        axis->center = (int)(((long long)info.maximum + info.minimum) / 2);
+        axis->half_range = ((long long)info.maximum - info.minimum) / 2;
         if (axis->half_range < 1) {
             axis->half_range = 1;
         }
@@ -57,7 +57,7 @@ static double axis_normalised(const struct axis *axis) {
     if (!axis->present || axis->half_range < 1) {
         return 0.0;
     }
-    double n = (double)(axis->raw - axis->center) / (double)axis->half_range;
+    double n = ((double)axis->raw - (double)axis->center) / (double)axis->half_range;
     if (n > 1.0) n = 1.0;
     if (n < -1.0) n = -1.0;
     if (fabs(n) < MOUSE_DEADZONE) {
@@ -272,8 +272,8 @@ void mouse_bind_source_axes(struct mouse_state *m, int source_fd) {
 static void axis_from_range(struct axis *axis, unsigned short code, const struct axis_range *range) {
     axis->code = code;
     axis->present = range->present && range->maximum > range->minimum;
-    axis->center = axis->present ? (range->maximum + range->minimum) / 2 : 0;
-    axis->half_range = axis->present ? (range->maximum - range->minimum) / 2 : 1;
+    axis->center = axis->present ? (int)(((long long)range->maximum + range->minimum) / 2) : 0;
+    axis->half_range = axis->present ? ((long long)range->maximum - range->minimum) / 2 : 1;
     if (axis->half_range < 1) {
         axis->half_range = 1;
     }

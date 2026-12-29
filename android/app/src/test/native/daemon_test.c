@@ -33,6 +33,7 @@
 #include "../../main/native/usb_state.c"
 #include "../../main/native/vibrate_setting.c"
 
+#include <limits.h>
 #include <sys/sysmacros.h>
 
 static int failures = 0;
@@ -4187,6 +4188,35 @@ static void lost_events_forget_where_the_sticks_were(void) {
     CHECK(s.abs_last[ABS_X] == 0);
 }
 
+// A pad may declare any range its descriptor can spell. The checkers this is built with see the overflow.
+static void the_widest_ranges_do_not_overflow(void) {
+    static const struct axis_range wide[] = {{1, INT_MIN, INT_MAX, 0}, {1, INT_MIN, INT_MAX, INT_MIN},
+                                             {1, INT_MIN, INT_MAX, INT_MAX}, {1, INT_MAX - 1, INT_MAX, INT_MAX},
+                                             {1, INT_MIN, 0, 0}};
+    static const int values[] = {INT_MIN, -1, 0, 1, INT_MAX};
+    CHECK(mapping_scale_axis(&wide[0], &wide[0], INT_MAX, 0) == INT_MAX);
+    CHECK(mapping_scale_axis(&wide[0], &wide[0], INT_MIN, 0) == INT_MIN);
+    CHECK(mapping_scale_axis(&wide[0], &wide[0], INT_MAX, 1) == INT_MIN);
+    CHECK(menu_direction(&wide[0], INT_MAX) == 1 && menu_direction(&wide[0], INT_MIN) == -1);
+    CHECK(menu_direction(&wide[1], INT_MAX) == 1 && menu_direction(&wide[1], INT_MIN) == 0);
+    for (size_t i = 0; i < sizeof(wide) / sizeof(wide[0]); i++) {
+        struct mirror_state s;
+        fresh_state(&s);
+        s.source_axes[ABS_X] = s.target_axes[ABS_X] = s.target_axes[ABS_Y] = wide[i];
+        struct binding rows[2] = {{BIND_AXIS, ABS_X, 1, BIND_HALF, ABS_Y, 1}, {BIND_HALF, ABS_X, 1, BIND_HALF, ABS_X, -1}};
+        mapping_load(&s.mapping, rows, 2);
+        mouse_bind_axis_ranges(&s.mouse, s.source_axes);
+        for (size_t v = 0; v < sizeof(values) / sizeof(values[0]); v++) {
+            send_event(&s, EV_ABS, ABS_X, values[v]);
+            for (int code = ABS_X; code <= ABS_Y; code++) {
+                CHECK(s.abs_last[code] >= wide[i].minimum && s.abs_last[code] <= wide[i].maximum);
+            }
+            double pushed = axis_normalised(&s.mouse.left_x);
+            CHECK(pushed >= -1.0 && pushed <= 1.0);
+        }
+    }
+}
+
 // An app that is there says so at once. One that is not must not keep the pad mute for long.
 static void a_menu_no_app_answers_is_over_sooner(void) {
     struct mirror_state s;
@@ -4430,6 +4460,7 @@ int main(void) {
         {"a capture lets go of the pointers clicks", a_capture_lets_go_of_the_pointers_clicks},
         {"lost events leave no click down", lost_events_leave_no_click_down},
         {"lost events forget where the sticks were", lost_events_forget_where_the_sticks_were},
+        {"the widest ranges do not overflow", the_widest_ranges_do_not_overflow},
         {"a menu no app answers is over sooner", a_menu_no_app_answers_is_over_sooner},
         {"the menu combo is off until asked for", the_menu_combo_is_off_until_asked_for},
         {"the menu combo leaves the shade alone in mouse mode", the_menu_combo_leaves_the_shade_alone_in_mouse_mode},

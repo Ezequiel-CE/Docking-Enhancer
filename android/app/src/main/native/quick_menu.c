@@ -69,10 +69,11 @@ int quick_menu_expired(const struct quick_menu *m, long long now_ms) {
 
 // Which way an axis is pushed, past half of its travel.
 static int menu_direction(const struct axis_range *axis, int value) {
-    int up = axis->maximum - axis->rest;
-    int down = axis->rest - axis->minimum;
-    if (up > 0 && (value - axis->rest) * 2LL > up) return 1;
-    if (down > 0 && (axis->rest - value) * 2LL > down) return -1;
+    const long long pushed = (long long)value - axis->rest;
+    const long long up = (long long)axis->maximum - axis->rest;
+    const long long down = (long long)axis->rest - axis->minimum;
+    if (up > 0 && pushed * 2 > up) return 1;
+    if (down > 0 && -pushed * 2 > down) return -1;
     return 0;
 }
 

@@ -23,7 +23,7 @@ struct axis {
     unsigned short code;
     int present;
     int center;
-    int half_range;
+    long long half_range;  // of a range as wide as an int, more than an int holds
     int raw;  // last raw value seen
 };
 
