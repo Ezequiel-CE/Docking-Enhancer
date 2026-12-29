@@ -270,15 +270,7 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
 
     private fun applyStatus(status: MirrorStatus, available: List<ControllerDevice>) {
         val autoLocal = available.firstOrNull { it.isInternal }
-        // The same selection the supervisor makes, so the card never names a pad other than the one
-        // being mirrored.
-        val autoExternal = available.selectExternalController(
-            autoLocal,
-            status.manualExternalGuid,
-            status.manualExternalName,
-            status.favoriteExternalId,
-            status.manualExternalId,
-        )
+        val autoExternal = available.externalInUse(status, autoLocal)
         val savedExternalIsLocal =
             autoLocal != null && savedIdentityMatches(status.source, status.sourceGuid, autoLocal)
 
@@ -672,3 +664,18 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         }
     }
 }
+
+/**
+ * The same selection the supervisor makes, so the card never names a pad other than the one being
+ * mirrored.
+ */
+internal fun List<ControllerDevice>.externalInUse(status: MirrorStatus, local: ControllerDevice?): ControllerDevice? =
+    selectExternalController(
+        local,
+        status.manualExternalGuid,
+        status.manualExternalName,
+        status.favoriteExternalId,
+        status.manualExternalId,
+        currentPath = status.source,
+        currentGuid = status.sourceGuid,
+    )
