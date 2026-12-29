@@ -115,7 +115,8 @@
   which the daemon takes from the kernel, took 6720 such reports. The daemon now takes a republished SDL pad's own
   nodes by device number (`hold_unlisted_nodes`), which keeps the service from reading
   them: on the Odin its twin got 0 of 3 presses with PS4 and PS5 pads, and 3 of 3 without the grab (2026-12-29). The
-  fast changes that crashed it were not tried again. The log says "holding ... by its number", or "cannot hold" where a
+  same fast changes then ran for 40 s, 6720 reports, where 270 had crashed it. Pads the kernel reads through the twin
+  (8BitDo, PS3, generic) are not protected: the twin is the source, so the service has to go on reading the pad. The log says "holding ... by its number", or "cannot hold" where a
   firmware has the grab, and all is then as before. A pad with a button always down at rest (the GameSir in Switch mode) is never taken. It also never closes the nodes of pads that
   left (1965 of them open then); whether that slows it is unknown.
 - The Odin's built-in pad is called "Xbox Wireless Controller", as is every Xbox pad over Bluetooth, and so
