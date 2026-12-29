@@ -139,6 +139,13 @@
   like a mirror pressing buttons by itself. M + the button, then the button again with nothing between, clears
   it, one mode at a time. In PS4 mode the right one sends a touch at (480, 466); whether every unit does is
   unknown.
+- **Right stick not scrolling in mouse mode entered with a paddle** (reported once, 2026-12-28, 8BitDo Ultimate
+  2C as 2dc8:301c; "with Select + R3 it does"). Not reproduced and not fixed. A later recording of an entry by
+  L4 has 100 `REL_WHEEL` events and the page moved. Both ways in run `toggle_mouse_mode`, and host runs of
+  entering, scrolling and leaving, by either way and in random order, never lost the wheel; real time and the
+  main loop were not covered. A stick pushed about a third of its way scrolls one step every 1.7 s, which
+  can pass for not scrolling. If it comes back, record `getevent -lt` on the handheld: with `REL_WHEEL` in it the
+  fault is after the daemon, without it before.
 - **Retroid Pocket 6:** the rule assumes its twin's bits equal its built-in pad's (2022:3001). Confirm
   with a `/proc/bus/input/devices` dump taken with an external pad connected.
 
