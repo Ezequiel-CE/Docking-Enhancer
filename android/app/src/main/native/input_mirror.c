@@ -754,9 +754,9 @@ static int compute_loop_timeout(const struct mirror_state *s) {
 }
 
 // Release what is held on the target through the mapping in force: every button, since a button's
-// release will go wherever the new table sends it, and the axes its one-way rows push off rest.
-// Called before that mapping is replaced.
-static void release_mapping_holds(struct mirror_state *s) {
+// release will go wherever the new table sends it, and every axis off its rest, since its next move will
+// too. Called before that mapping is replaced; the caller closes the report. Returns whether it wrote.
+static int release_mapping_holds(struct mirror_state *s) {
     int wrote = 0;
     for (int code = 0; code < KEY_CNT; code++) {
         if (s->key_down[code]) {
@@ -765,25 +765,16 @@ static void release_mapping_holds(struct mirror_state *s) {
             wrote = 1;
         }
     }
-    for (int i = 0; i < s->mapping.count; i++) {
-        const struct binding *b = &s->mapping.entries[i];
-        if (b->target_kind == BIND_KEY) {
-            continue;
-        }
-        if (b->target_code >= ABS_CNT || s->mapping.drive[i] <= 0.0f) {
-            continue;
-        }
-        const struct axis_range *axis = &s->target_axes[b->target_code];
-        if (axis->present && s->abs_last[b->target_code] != axis->rest) {
-            emit_event(s->target_fd, EV_ABS, b->target_code, axis->rest);
-            s->abs_last[b->target_code] = axis->rest;
+    for (int code = 0; code < ABS_CNT; code++) {
+        const struct axis_range *axis = &s->target_axes[code];
+        if (axis->present && s->abs_last[code] != axis->rest) {
+            emit_event(s->target_fd, EV_ABS, (unsigned short)code, axis->rest);
+            s->abs_last[code] = axis->rest;
             wrote = 1;
         }
     }
-    if (wrote) {
-        emit_event(s->target_fd, EV_SYN, SYN_REPORT, 0);
-    }
     forget_holds(s);
+    return wrote;
 }
 
 // Take the sink down and give the user's setting back.
@@ -872,6 +863,7 @@ static void rumble_sync(struct mirror_state *s) {
 
 static int deliver_withheld_press(struct mirror_state *s);
 static int deliver_owed_releases(struct mirror_state *s);
+static void send_axis_positions(struct mirror_state *s);
 
 /*
  * Adopt a freshly parsed config.
@@ -963,8 +955,14 @@ static void apply_config(struct mirror_state *s, const struct config *next) {
     }
     // A different table: let go of everything the old one is holding first. Its rows mean nothing
     // to the new one, so nothing else would ever release them.
-    release_mapping_holds(s);
+    int wrote = release_mapping_holds(s);
     mapping_load(&s->mapping, next->bindings, next->binding_count);
+    if (!s->mouse.mode && !s->menu.open && s->capture.want == CAPTURE_OFF) {
+        // In the same report, so a stick the new table leaves alone does not blink.
+        send_axis_positions(s);
+    } else if (wrote) {
+        emit_event(s->target_fd, EV_SYN, SYN_REPORT, 0);
+    }
 }
 
 // Read whatever the app queued on the control fifo and report whether a reload was asked for.

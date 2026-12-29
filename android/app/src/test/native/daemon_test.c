@@ -258,6 +258,31 @@ static void a_new_table_releases_what_the_old_one_held(void) {
     CHECK(s.mapping.count == 0);
 }
 
+// A stick held while its remap changes: where it used to go hears nothing more of it.
+static void a_new_table_lets_go_of_a_held_stick(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    const struct axis_range stick = {.present = 1, .minimum = -100, .maximum = 100, .rest = 0};
+    s.source_axes[ABS_X] = s.source_axes[ABS_Y] = s.target_axes[ABS_X] = s.target_axes[ABS_Y] = stick;
+    struct input_event push = {.type = EV_ABS, .code = ABS_X, .value = 100};
+    process_event(&s, &push);
+
+    struct config next;
+    running_config(&s, &next);
+    next.bindings[0] = (struct binding){BIND_AXIS, ABS_X, 1, BIND_AXIS, ABS_Y, 1};
+    next.binding_count = 1;
+    apply_config(&s, &next);
+    CHECK(s.abs_last[ABS_X] == 0);
+    CHECK(s.abs_last[ABS_Y] == 100);
+
+    // Back while the pointer has the controller: the game must not hear of the stick.
+    s.mouse.mode = 1;
+    next.binding_count = 0;
+    apply_config(&s, &next);
+    CHECK(s.abs_last[ABS_X] == 0);
+    CHECK(s.abs_last[ABS_Y] == 0);
+}
+
 static void the_pointer_tracks_sticks_while_it_is_down(void) {
     struct mouse_state m;
     mouse_init(&m);
@@ -4171,6 +4196,7 @@ int main(void) {
         {"a target axis held at its end is not its rest", a_target_axis_held_at_its_end_is_not_its_rest},
         {"a reload with the same table keeps a held trigger", a_reload_with_the_same_table_keeps_a_held_trigger},
         {"a new table releases what the old one held", a_new_table_releases_what_the_old_one_held},
+        {"a new table lets go of a held stick", a_new_table_lets_go_of_a_held_stick},
         {"the pointer tracks sticks while it is down", the_pointer_tracks_sticks_while_it_is_down},
         {"exit removes only its own files", exit_removes_only_its_own_files},
         {"heal restores only evdev nodes", heal_restores_only_evdev_nodes},
