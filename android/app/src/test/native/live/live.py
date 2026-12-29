@@ -114,7 +114,7 @@ class Bench:
 
     def config(self, generation=1, **options):
         with open(self.path("config.tmp"), "w") as f:
-            json.dump(dict(generation=generation, activation_buzz=False, rumble=False, **options), f)
+            json.dump({"generation": generation, "activation_buzz": False, "rumble": False, **options}, f)
         os.rename(f.name, self.path("config"))
 
     def start(self, limit=None, wait_running=True):
@@ -397,7 +397,30 @@ def liar(b):
     assert not b.target.down()
 
 
-TESTS = [play, stop, kill, heal_killed, flood, unplug, target_gone, twins, few_files, full_storage, hung_command, noise, liar]
+def long_run(b):
+    """Settings changed over and over: no file, process or thread piles up."""
+    def holding():
+        proc = "/proc/%d/" % b.proc.pid
+        return len(os.listdir(proc + "fd")), len(os.listdir(proc + "task"))
+
+    b.start()
+    before = None
+    for i in range(1, 201):
+        b.config(generation=i, home_as_back=True, rumble=i % 2 == 0, bindings=[[0, A, 0, 0, B, 0]] if i % 3 else [])
+        b.tell(b"reload\ncapture stick\ncapture off\nmonitor on\nmonitor off\n")
+        b.pad.send((EV_KEY, MODE, i % 2))
+        if i % 20 == 0:
+            assert wait(lambda: str(i) in open(b.path("beat")).read().split())
+            before = before or holding()
+    assert holding() == before, (before, holding())
+    children = open("/proc/%d/task/%d/children" % (b.proc.pid, b.proc.pid)).read().split()
+    assert len(children) < 5, children
+    b.end()
+    assert b.proc.returncode == 0, b.said()
+    b.all_is_given_back()
+
+
+TESTS = [play, stop, kill, heal_killed, flood, unplug, target_gone, twins, few_files, full_storage, hung_command, noise, liar, long_run]
 
 
 def main():
