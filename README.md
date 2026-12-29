@@ -55,6 +55,12 @@ It runs without root, using a privileged service the stock firmware already ship
 Each one has its own switch, and **⚙ Settings** lets you move it to other buttons. It tells you when a
 button you pick already does something else.
 
+<div align="center">
+
+<img src="docs/images/quick-menu.png" alt="Quick menu: brightness, volume and rumble sliders, and switches for the dock options, the button swap and the touchpad" width="360">
+
+</div>
+
 The **quick menu** has brightness, volume and rumble, the dock options below, a swap of A/B and X/Y, and
 the touchpad's mouse. It shows only what your console and controller have.
 
@@ -79,7 +85,7 @@ controller is drawn there, as an Xbox, PlayStation or Switch pad.
 <table>
 <tr>
 <td width="50%"><img src="docs/images/mapping.png" alt="Mapping screen: the controller in the middle and its buttons on both sides"></td>
-<td width="50%"><img src="docs/images/try-it.png" alt="Try it screen, with Triangle and R1 lit and the left stick moved"></td>
+<td width="50%"><img src="docs/images/extra-button.png" alt="Choosing what an extra button does: a PS4 controller's touchpad press, with the Quick menu shortcut selected"></td>
 </tr>
 </table>
 
