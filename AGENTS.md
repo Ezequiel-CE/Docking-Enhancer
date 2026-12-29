@@ -68,6 +68,8 @@
   `.\.claude\skills\mirror-e2e\scripts\build-harness.ps1` then `adb shell sh /data/local/tmp/e2e.sh`.
 - The suite drives synthetic uinput controllers, so no physical pad is needed and runs are
   reproducible. It force-stops the app first; relaunch the app afterwards.
+- Test pads press only into the suite's own screen (`NeutralScreen`, see `SKILL.md`): their buttons reach
+  whatever is in front, and once opened a game. Never send a press without it.
 - The e2e suite cannot run in CI: it needs the handheld attached. Unit tests, compilation, the
   daemon host tests and the binary sync check need no device, so those could.
 - A change to the daemon or the hide/restore paths is not done until the e2e suite passes on-device.

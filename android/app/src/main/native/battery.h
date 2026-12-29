@@ -18,7 +18,8 @@ struct battery {
 
 /**
  * The battery of the pad behind evdev node `event_name` ("event9"): the one under its own HID device,
- * else the one named after its uniq (a firmware twin shares only that with the real pad). Only a supply
+ * else, for a firmware twin, the one named after its uniq or, as most twins have none, that of the pad
+ * with the same name made just before it. Only a supply
  * that says it powers a peripheral counts, so it is never the console's. Percent -1 when there is none.
  */
 struct battery battery_read_sysfs(const char *sysfs_root, const char *event_name);

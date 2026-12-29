@@ -112,8 +112,19 @@ static int create_uinput_mouse(void) {
 // A pointer only so the host tests can stand in.
 static int (*make_pointer)(void) = create_uinput_mouse;
 
+// Destroying the device throws away what its reader has not read yet, a release included.
+static const long long POINTER_SETTLE_MS = 20;
+static void settle_pointer(void) {
+    usleep((useconds_t)POINTER_SETTLE_MS * 1000);
+}
+static void (*pointer_settle)(void) = settle_pointer;  // host tests stand in
+
 static void destroy_pointer(struct mouse_state *m) {
     if (m->uinput_fd >= 0) {
+        if (now_ms() - m->released_at_ms < POINTER_SETTLE_MS) {
+            pointer_settle();
+            m->released_at_ms = 0;
+        }
         ioctl(m->uinput_fd, UI_DEV_DESTROY);
         close(m->uinput_fd);
         m->uinput_fd = -1;
@@ -127,6 +138,9 @@ static void left_click(struct mouse_state *m, int who, int down) {
     if (m->uinput_fd >= 0 && (before != 0) != (m->left_click_down != 0)) {
         emit_event(m->uinput_fd, EV_KEY, BTN_LEFT, m->left_click_down != 0);
         emit_event(m->uinput_fd, EV_SYN, SYN_REPORT, 0);
+        if (!m->left_click_down) {
+            m->released_at_ms = now_ms();
+        }
     }
 }
 
@@ -134,6 +148,9 @@ static void right_click(struct mouse_state *m, int down) {
     if (m->uinput_fd >= 0 && m->right_click_down != down) {
         emit_event(m->uinput_fd, EV_KEY, BTN_RIGHT, down);
         emit_event(m->uinput_fd, EV_SYN, SYN_REPORT, 0);
+        if (!down) {
+            m->released_at_ms = now_ms();
+        }
     }
     m->right_click_down = down;
 }

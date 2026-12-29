@@ -16,6 +16,8 @@ STATE=$TMP/hidden.state
 HEART=$TMP/heartbeat
 LOG=$TMP/mirror.log
 
+. /data/local/tmp/guard-lib.sh
+
 PASS=0
 FAIL=0
 
@@ -63,6 +65,7 @@ cleanup() {
     restore_vibration
     exec 3>&- 4>&- 5>&-
     sleep 0.5
+    guard_stop
     su -c "rm -rf $TMP $MIRROR" 2>/dev/null
 }
 restore_vibration() {
@@ -81,12 +84,13 @@ stop_mirror
 
 trap cleanup EXIT
 trap 'exit 1' INT TERM HUP
+guard_start
 
 rm -rf $TMP
 mkdir -p $TMP
 
 # Test the binary the app actually ships, not a rebuild that might drift from it.
-if ! su -c "cp /data/data/com.odininputmirror/files/bin/input_mirror $MIRROR && chmod 755 $MIRROR" 2>/dev/null; then
+if ! su -c "cp ${E2E_DAEMON:-/data/data/com.odininputmirror/files/bin/input_mirror} $MIRROR && chmod 755 $MIRROR" 2>/dev/null; then
     echo "  ABORT: no pude copiar el binario del daemon (esta instalada la app?)"
     exit 1
 fi
@@ -1174,14 +1178,6 @@ combo_config() {
         "$1" "$2" "$3" > $CFG.tmp
     mv $CFG.tmp $CFG
 }
-focused() { dumpsys window 2>/dev/null | grep -m1 mCurrentFocus; }
-in_settings() { focused | grep -q com.android.settings; }
-open_settings() {
-    am start -a android.settings.SETTINGS > /dev/null 2>&1
-    i=0
-    while ! in_settings && [ "$i" -lt 30 ]; do sleep 0.1; i=$((i + 1)); done
-    sleep 0.5
-}
 
 combo_config 1 "[316]" "[314, 318]"
 start_mirror "$SRC" "$DST" --config-file $CFG --control-fifo $FIFO --heartbeat-file $HEART
@@ -1193,25 +1189,20 @@ else
     timeout 2 sh -c "echo reload > $FIFO"
     sleep 1
 
-    open_settings
-    if in_settings; then
-        getevent -lt "$DST" > $TMP/t23.txt 2>&1 &
-        CAP=$!
-        sleep 0.4
-        press_source 316
-        sleep 1.5
-        # A press Back consumes never reaches the target. Android takes this one to the launcher, as any
-        # Home, so Settings has to be brought back.
-        expect_contains $TMP/t23.txt "BTN_MODE" "Home ya no hace Back: llega al target"
-        open_settings
-        press_source 304
-        sleep 2
-        if in_settings; then bad "el boton elegido no hizo Back"; else ok "el boton elegido hace Back"; fi
-        kill $CAP 2>/dev/null
-        if grep -q "BTN_GAMEPAD" $TMP/t23.txt; then bad "y ademas llega al target"; else ok "y no llega al target"; fi
-    else
-        bad "no pude abrir Ajustes para probar Back (pantalla apagada?) [$(focused)]"
-    fi
+    getevent -lt "$DST" > $TMP/t23.txt 2>&1 &
+    CAP=$!
+    sleep 0.4
+    : > $NEUTRAL_KEYS
+    press_source 316
+    sleep 1.5
+    # A press Back consumes never reaches the target. The test screen writes down every key it gets.
+    expect_contains $TMP/t23.txt "BTN_MODE" "Home ya no hace Back: llega al target"
+    if grep -q "^key 4 " $NEUTRAL_KEYS; then bad "Home sigue haciendo Back"; else ok "y Android no recibe Back"; fi
+    press_source 304
+    sleep 2
+    if grep -q "^key 4 down" $NEUTRAL_KEYS; then ok "el boton elegido hace Back"; else bad "el boton elegido no hizo Back [$(tr '\n' '|' < $NEUTRAL_KEYS)]"; fi
+    kill $CAP 2>/dev/null
+    if grep -q "BTN_GAMEPAD" $TMP/t23.txt; then bad "y ademas llega al target"; else ok "y no llega al target"; fi
 
     hold_mouse_combo
     if [ -z "$(mouse_node)" ]; then ok "Select+R3 ya no abre el raton"; else bad "Select+R3 sigue abriendo el raton"; fi
@@ -1267,7 +1258,8 @@ else
     sleep 0.3
     # Two commands in one write: the second used to replace the first.
     write_config 2 false
-    timeout 2 sh -c "printf 'capture button\nreload\n' > $FIFO"
+    # The shell's own echo: printf is a program there and writes in pieces, which the app never does.
+    timeout 2 sh -c "echo 'capture button\nreload' > $FIFO"
     sleep 1.2
     if grep -q "BTN_GAMEPAD *UP" $TMP/t25.txt; then ok "el boton apretado se suelta en el target"; else bad "el boton quedo apretado en el target [$(tail -n 2 $TMP/t25.txt | tr '\n' '|')]"; fi
     G=$(generation)

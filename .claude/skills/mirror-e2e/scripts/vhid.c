@@ -46,6 +46,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "guard.h"
+
 #define MAX_FEATURES 64
 
 struct feature {
@@ -326,7 +328,12 @@ int main(int argc, char **argv) {
     while (!done) {
         struct pollfd fds[2] = {{fd, POLLIN, 0}, {STDIN_FILENO, POLLIN, 0}};
         int nfds = stdin_open && started ? 2 : 1;  // commands wait for the device to exist
-        if (poll(fds, (nfds_t)nfds, -1) < 0) {
+        int polled = poll(fds, (nfds_t)nfds, GUARD_POLL_MS);
+        if (!guard_ok()) {
+            fprintf(stderr, "vhid: the test screen is not in front, leaving\n");
+            break;
+        }
+        if (polled < 0) {
             if (errno == EINTR) {
                 continue;
             }

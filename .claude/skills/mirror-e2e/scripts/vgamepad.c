@@ -53,6 +53,8 @@
 #include <time.h>
 #include <unistd.h>
 
+#include "guard.h"
+
 #define ODIN_VENDOR_ID 0x2020
 
 // Mirror a real pad's capability set. The kernel drops any event a device did not declare, so a
@@ -458,7 +460,23 @@ int main(int argc, char **argv) {
     }
 
     char line[128];
-    while (fgets(line, sizeof(line), stdin) != NULL) {
+    int stopped = 0;
+    setvbuf(stdin, NULL, _IONBF, 0);  // a line poll() reported must not sit in stdio's buffer
+    for (;;) {
+        // Asked before every line, and while there is none: a button may be held. Leaving lets go of it.
+        struct pollfd in = {STDIN_FILENO, POLLIN, 0};
+        int ready = poll(&in, 1, GUARD_POLL_MS);
+        if (!guard_ok()) {
+            fprintf(stderr, "vgamepad: the test screen is not in front, leaving\n");
+            stopped = 1;
+            break;
+        }
+        if (ready <= 0) {
+            continue;
+        }
+        if (fgets(line, sizeof(line), stdin) == NULL) {
+            break;
+        }
         int code = 0;
         int value = 0;
         if (strncmp(line, "quit", 4) == 0) {
@@ -484,5 +502,5 @@ int main(int argc, char **argv) {
 
     ioctl(fd, UI_DEV_DESTROY);
     close(fd);
-    return 0;
+    return stopped ? 3 : 0;
 }
