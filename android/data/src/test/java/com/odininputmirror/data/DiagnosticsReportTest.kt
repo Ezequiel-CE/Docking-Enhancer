@@ -70,4 +70,24 @@ class DiagnosticsReportTest {
         val text = "U: Uniq=\nB: PROP=0"
         assertEquals(text, DiagnosticsReport.maskAddresses(text))
     }
+
+    @Test
+    fun eachReportHasItsOwnMarks() {
+        val text = "Uniq=e4:17:d8:12:34:56 /sn/e4aa8fa3ba"
+        assertTrue(DiagnosticsReport.maskAddresses(text) != DiagnosticsReport.maskAddresses(text))
+    }
+
+    @Test
+    fun masksAnAddressWrittenWithDashes() {
+        val masked = DiagnosticsReport.maskAddresses("pad serial 8c-41-f2-0c-05-f0, Uniq=8C:41:F2:0C:05:F0")
+        assertFalse(masked, masked.contains("0c-05-f0"))
+        assertEquals(1, Regex("#[0-9a-f]{6}").findAll(masked).map { it.value }.toSet().size)
+    }
+
+    @Test
+    fun masksAllOfASerialWithSpaces() {
+        val masked = DiagnosticsReport.maskAddresses("U: Uniq=AB 12 secret\nH: Handlers=event3\nseen AB 12 secret again")
+        assertFalse(masked, masked.contains("secret"))
+        assertTrue(masked, masked.contains("H: Handlers=event3"))
+    }
 }

@@ -5,7 +5,7 @@ import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import java.io.File
-import java.security.MessageDigest
+import java.security.SecureRandom
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -118,42 +118,54 @@ internal class DiagnosticsReport(
     }
 
     companion object {
-        private val MAC = Regex("(?i)\\b([0-9a-f]{2}):([0-9a-f]{2}):([0-9a-f]{2}):[0-9a-f]{2}:[0-9a-f]{2}:[0-9a-f]{2}\\b")
+        private val MAC = Regex("(?i)\\b[0-9a-f]{2}([:-])[0-9a-f]{2}\\1[0-9a-f]{2}\\1[0-9a-f]{2}\\1[0-9a-f]{2}\\1[0-9a-f]{2}\\b")
 
         /**
-         * Replace every MAC-shaped string with its vendor prefix and a short hash of the whole.
+         * Replace every address and serial with a mark, the address keeping its vendor prefix.
          *
-         * The prefix still says what kind of radio it is, and the hash still lets a reader see that two
-         * lines name the same controller — which is most of what the address is for in a diagnosis —
-         * without publishing the address itself.
+         * The prefix still says what kind of radio it is, and the mark still lets a reader see that two
+         * lines name the same controller, which is most of what the address is for in a diagnosis. It is
+         * drawn anew for each report.
          */
         internal fun maskAddresses(text: String): String {
+            val marks = Marks()
             // Serials go by where they appear, then everywhere else the same one does: the app log, the
             // saved settings and the daemon's pad line carry it too, in either case.
-            val serials = SERIAL.findAll(text).map { it.groupValues[1] }
-                .filterNot { MAC.matches(it) }
+            val serials = SERIALS.flatMap { it.findAll(text) }.map { it.groupValues[1].trim() }
+                .filterNot { it.isEmpty() || MAC.matches(it) }
                 .map { it.lowercase() }.toSet()
                 .sortedByDescending { it.length }
-            var masked = SERIAL.replace(text) { match ->
-                val serial = match.groupValues[1]
-                if (MAC.matches(serial)) match.value else match.value.removeSuffix(serial) + "#${hash(serial)}"
+            var masked = SERIALS.fold(text) { current, pattern ->
+                pattern.replace(current) { match ->
+                    val serial = match.groupValues[1]
+                    if (serial.isBlank() || serial.startsWith("#") || MAC.matches(serial.trim())) {
+                        match.value
+                    } else {
+                        match.value.removeSuffix(serial) + marks.of(serial)
+                    }
+                }
             }
             // A very short one ("1", "0001") would also match things that are no serial.
             serials.filter { it.length >= MIN_SERIAL_ANYWHERE }.forEach { serial ->
-                masked = masked.replace(serial, "#${hash(serial)}", ignoreCase = true)
+                masked = masked.replace(serial, marks.of(serial), ignoreCase = true)
             }
-            return MAC.replace(masked) { match ->
-                "${match.groupValues[1]}:${match.groupValues[2]}:${match.groupValues[3]}:#${hash(match.value)}"
-            }
+            return MAC.replace(masked) { match -> match.value.take(9) + marks.of(match.value) }
         }
 
-        // The kernel's "Uniq=" line, and the ids the app makes of it ("uniq/x", "054c:09cc/sn/x").
-        private val SERIAL = Regex("(?i)(?:\\bUniq=|\\buniq/|/sn/)([^\\s,)\"']+)")
+        // The kernel's "Uniq=" line, which runs to its end, and the ids the app makes of it ("uniq/x",
+        // "054c:09cc/sn/x").
+        private val SERIALS = listOf(Regex("(?im)^U: Uniq=(.*)$"), Regex("(?i)(?:\\bUniq=|\\buniq/|/sn/)([^\\s,)\"']+)"))
         private const val MIN_SERIAL_ANYWHERE = 6
 
-        private fun hash(value: String): String =
-            MessageDigest.getInstance("SHA-256").digest(value.lowercase().toByteArray())
-                .take(3).joinToString("") { "%02x".format(it) }
+        // One mark for each address or serial, however it is written.
+        private class Marks {
+            private val given = mutableMapOf<String, String>()
+            private val random = SecureRandom()
+
+            fun of(value: String): String = given.getOrPut(value.trim().lowercase().replace('-', ':')) {
+                generateSequence { "#%06x".format(random.nextInt(1 shl 24)) }.first { it !in given.values }
+            }
+        }
 
         private val PROBE_KEYS = listOf(
             KeyEvent.KEYCODE_BUTTON_A to "A",
