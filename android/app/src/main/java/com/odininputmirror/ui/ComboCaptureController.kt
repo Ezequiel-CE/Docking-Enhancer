@@ -8,6 +8,8 @@ import com.odininputmirror.domain.model.ComboTrigger
 import com.odininputmirror.domain.model.ComboTriggers
 import com.odininputmirror.domain.model.TriggerCheck
 import com.odininputmirror.domain.model.checkTrigger
+import com.odininputmirror.domain.model.savable
+import com.odininputmirror.domain.profile.Shortcut
 import com.odininputmirror.domain.repository.MirrorProcessRepository
 import com.odininputmirror.domain.repository.MirrorSettingsRepository
 import kotlinx.coroutines.CoroutineScope
@@ -52,6 +54,8 @@ class ComboCaptureController(
     private val settings: MirrorSettingsRepository,
     private val scope: CoroutineScope,
     private val onSaved: () -> Unit = {},
+    /** What the extra buttons of the pad in use do, by code. Reads storage. */
+    private val shortcuts: () -> Map<Int, Shortcut> = { emptyMap() },
     private val stepTimeoutMs: Long = STEP_TIMEOUT_MS,
     private val settleMs: Long = SETTLE_MS,
 ) {
@@ -83,7 +87,7 @@ class ComboCaptureController(
 
     fun save() {
         val captured = _state.value as? ComboCaptureState.Captured ?: return
-        if (captured.check is TriggerCheck.UsedBy || captured.check is TriggerCheck.NeedsTwoButtons) return
+        if (!captured.check.savable) return
         _state.value = ComboCaptureState.Idle
         store { settings.setComboTrigger(captured.action, captured.trigger) }
     }
@@ -133,7 +137,7 @@ class ComboCaptureController(
             if (result != null) {
                 if (result is CaptureResult.Chord) {
                     val trigger = complete(listening.first, result.codes)
-                    val check = checkTrigger(action, trigger, settings.getSettings().comboTriggers)
+                    val check = checkTrigger(action, trigger, settings.getSettings().comboTriggers, shortcuts())
                     if (check != TriggerCheck.NeedsTwoButtons) {
                         stopCapture()
                         return publish(ComboCaptureState.Captured(action, trigger, check))

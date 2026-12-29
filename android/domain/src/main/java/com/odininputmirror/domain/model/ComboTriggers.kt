@@ -1,5 +1,6 @@
 package com.odininputmirror.domain.model
 
+import com.odininputmirror.domain.profile.Shortcut
 import com.odininputmirror.domain.profile.SideButton
 
 /** A shortcut the external controller can trigger while mirrored. */
@@ -82,14 +83,37 @@ sealed interface TriggerCheck {
 
     /** Allowed, but games stop receiving this button: Back takes over every press of it. */
     data object SwallowsButton : TriggerCheck
+
+    /** Allowed, but [code] alone is all of [action]'s trigger, or all of this one and part of [action]'s. */
+    data class SharedWith(val code: Int, val action: ComboAction) : TriggerCheck
+
+    /** Allowed, but the extra button [code] runs [shortcut] by itself. */
+    data class HasShortcut(val code: Int, val shortcut: Shortcut) : TriggerCheck
 }
 
-fun checkTrigger(action: ComboAction, trigger: ComboTrigger, current: ComboTriggers): TriggerCheck {
+/** Whether it can be saved, warning or not. */
+val TriggerCheck.savable: Boolean
+    get() = this !is TriggerCheck.UsedBy && this !is TriggerCheck.NeedsTwoButtons
+
+/** [shortcuts] is what the extra buttons of the pad in use do, by code. */
+fun checkTrigger(
+    action: ComboAction,
+    trigger: ComboTrigger,
+    current: ComboTriggers,
+    shortcuts: Map<Int, Shortcut> = emptyMap(),
+): TriggerCheck {
     val codes = trigger.canonicalCodes()
     if (action.needsTwoButtons && codes.size != 2) return TriggerCheck.NeedsTwoButtons
     ComboAction.entries
         .firstOrNull { it != action && current.of(it).canonicalCodes() == codes }
         ?.let { return TriggerCheck.UsedBy(it) }
+    trigger.codes.forEach { code -> shortcuts[code]?.let { return TriggerCheck.HasShortcut(code, it) } }
+    // Two pairs may share a button, as the defaults share Select: it fires neither alone.
+    ComboAction.entries.filter { it != action }.forEach { other ->
+        val others = current.of(other).canonicalCodes()
+        if (codes.size > 1 && others.size > 1) return@forEach
+        trigger.codes.firstOrNull { ComboCodes.canonical(it) in others }?.let { return TriggerCheck.SharedWith(it, other) }
+    }
     // Home never reached games as a button, so taking it costs nothing.
     if (codes.size == 1 && codes.single() != ComboCodes.HOME) return TriggerCheck.SwallowsButton
     return TriggerCheck.Ok

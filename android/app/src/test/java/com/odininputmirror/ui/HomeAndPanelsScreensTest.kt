@@ -1,5 +1,6 @@
 package com.odininputmirror.ui
 
+import androidx.compose.ui.test.onNodeWithText
 import com.odininputmirror.domain.model.ComboAction
 import com.odininputmirror.domain.model.ComboTrigger
 import com.odininputmirror.domain.model.ComboTriggers
@@ -8,10 +9,12 @@ import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.PadBattery
 import com.odininputmirror.domain.model.PadFamily
 import com.odininputmirror.domain.model.TriggerCheck
+import com.odininputmirror.domain.profile.Shortcut
 import com.odininputmirror.quickmenu.Level
 import com.odininputmirror.quickmenu.MenuItem
 import com.odininputmirror.quickmenu.QuickMenuPanel
 import com.odininputmirror.quickmenu.QuickMenuState
+import org.junit.Assert.assertEquals
 import org.junit.Test
 import org.robolectric.RuntimeEnvironment
 
@@ -67,6 +70,27 @@ open class HomeAndPanelsScreensTest : ScreenFitsTest() {
             ),
         )
         assertFits("change-taken")
+    }
+
+    @Test
+    fun `a button with a shortcut of its own fits, and says so`() {
+        change(
+            ComboCaptureState.Captured(
+                ComboAction.BACK,
+                ComboTrigger(listOf(712)),
+                TriggerCheck.HasShortcut(712, Shortcut.RECENTS),
+            ),
+        )
+        assertFits("change-has-shortcut")
+        compose.onNodeWithText("Touchpad press is already a shortcut for Recent apps, so Back won't work.").assertExists()
+        assertEquals("Use it anyway", focused())
+    }
+
+    @Test
+    fun `a button another combo uses fits, and says so`() {
+        change(ComboCaptureState.Captured(ComboAction.BACK, ComboTrigger(listOf(318)), TriggerCheck.SharedWith(318, ComboAction.MOUSE)))
+        assertFits("change-shared")
+        compose.onNodeWithText("R3 is already used by Mouse mode. Both can run. Games stop receiving R3 while Back is on.").assertExists()
     }
 
     @Test

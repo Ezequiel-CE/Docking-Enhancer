@@ -15,6 +15,7 @@ import com.odininputmirror.MirrorStateStore
 import com.odininputmirror.data.AppLog
 import com.odininputmirror.data.InputMirrorGraph
 import com.odininputmirror.domain.model.RumbleHints
+import com.odininputmirror.domain.profile.Shortcut
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.awaitCancellation
@@ -67,6 +68,7 @@ class SettingsViewModel(private val appContext: Context) : ViewModel() {
             AppLog.i(TAG, "User: combos ${graph.settingsRepository.getSettings().comboTriggers}")
             MirrorStateStore.wake()
         },
+        shortcuts = ::shortcutsOfPadInUse,
     )
 
     private var strengthWrite: Job? = null
@@ -85,6 +87,13 @@ class SettingsViewModel(private val appContext: Context) : ViewModel() {
             }
         },
     )
+
+    private fun shortcutsOfPadInUse(): Map<Int, Shortcut> {
+        val (devices, status) = MirrorStateStore.snapshot.value ?: return emptyMap()
+        val key = devices.externalInUse(status, devices.firstOrNull { it.isInternal })?.extrasKey ?: return emptyMap()
+        return graph.profileRepository.extras(key).assigned
+            .mapNotNull { (code, use) -> (use as? Shortcut)?.let { code to it } }.toMap()
+    }
 
     /**
      * Show [percent] now, and save it once the user stops: the controller shakes at every strength
