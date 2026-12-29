@@ -261,6 +261,11 @@ watches its folder for changes. One line each:
 
 While it is open nothing reaches the game: what was held is let go first, as for a capture step.
 
+The menu's brightness is `screen_brightness`, written through the shell so the app needs no permission for it,
+and its percentage follows the curve of Android's own bar. The volume is the media stream's, in the steps
+Android has. A held button moves a bar faster than the console takes it: only the last value waiting is
+written, and the console is read again half a second after it settles.
+
 ## Latency
 
 **The mirror adds roughly 0.04 ms to a button press** (p95 ≈ 0.11 ms), measured on an Odin 2 Portal
