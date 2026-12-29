@@ -54,6 +54,9 @@
 - Build script `scripts/build-input-mirror.ps1` uses `ANDROID_NDK_HOME` (else the newest local NDK) and compiles with `aarch64-linux-android23-clang`.
 - Output must be `android/app/src/main/assets/input_mirror/input_mirror` (tracked intentionally via `.gitignore` exceptions).
 - At runtime Kotlin copies that asset to app files dir and launches it via the no-root PServer shell (`RootMirrorProcessRepository` → `MirrorShell.launchDaemon`). The daemon runs foreground inside a backgrounded `sh` script — never `setsid`/inline `&` (input_mirror catches SIGHUP and would exit).
+- The launch script also heals: when the daemon dies by a signal it runs `--heal` at once, so no button stays
+  down until the app notices. The daemon holds a `flock` on the target node for as long as it lives, and a heal that
+  finds it taken touches nothing: that is what keeps a late heal off the next mirror. A clean exit needs no heal.
 
 ## Runtime/ops constraints
 - No root. Privileged commands go through PServerBinder (`PServerShell`), which returns only the first stdout line and no exit code — reads stage output through a file, status checks use a stdout token. On devices without the service, `isPServerSupported()` is false: the UI shows an "Unsupported device" dialog and the supervisor idles.

@@ -19,6 +19,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Rule
 import org.junit.Test
@@ -129,10 +130,32 @@ class RootMirrorProcessRepositoryTest {
         val command = shell.launchedDaemons.single()
         // Inside a brace group, so the launcher's trailing `>/dev/null 2>&1` cannot override it.
         val log = files.daemonLogFile.absolutePath
+        assertTrue(command.contains("--heartbeat-file '${files.heartbeatFile.absolutePath}' >>'$log' 2>&1; "))
         assertTrue(command.endsWith(">>'$log' 2>&1; }"))
         assertTrue(command.contains("{ nice -n -20 "))
         val header = files.daemonLogFile.readText()
         assertTrue(header.contains("start /dev/input/event9 -> /dev/input/event2 hide=/dev/input/event11"))
+    }
+
+    // Killed, it left the buttons down until the app noticed, 5 to 8 s later on the Odin.
+    @Test
+    fun aMirrorKilledIsHealedByItsLaunchScript() {
+        assumeTrue(runCatching { ProcessBuilder("sh", "-c", "exit 0").start().waitFor() == 0 }.getOrDefault(false))
+        fun healsAfter(ending: String): Boolean {
+            shell.launchedDaemons.clear()
+            repository.start(MirrorStartRequest(source = "/dev/input/event9", target = "/dev/input/event2", homeAsBack = false, comboHoldKillApp = false))
+            val launch = shell.launchedDaemons.single().substringAfter("; { ").let { "{ $it" }
+                .replace(Regex("nice -n -20 '[^']*'"), "mirror").replace(Regex("'[^']*input_mirror' --heal"), "heal --heal")
+                .replace(Regex(">>'[^']*' 2>&1"), "")
+            val script = File(temp.root, "launch.sh")
+            script.writeText("mirror() { sh -c '$ending'; }\nheal() { echo healed; }\n$launch\n")
+            val process = ProcessBuilder("sh", script.invariantSeparatorsPath).redirectErrorStream(true).start()
+            return process.inputStream.bufferedReader().readText().contains("healed")
+        }
+        assertTrue(healsAfter("kill -9 \$\$"))
+        assertTrue(healsAfter("kill -6 \$\$"))
+        assertFalse(healsAfter("exit 0"))
+        assertFalse(healsAfter("exit 1"))
     }
 
     @Test

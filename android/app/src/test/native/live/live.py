@@ -4,7 +4,7 @@
 What it must always give back, however it ends: every node, the pad's grab, and a target with nothing
 held. Needs root, /dev/uinput and evdev (`modprobe evdev uinput`; WSL's kernel has both).
 Run it with run.sh, or one test with `run.sh kill`."""
-import array, fcntl, json, os, random, resource, shutil, signal, struct, subprocess, sys, tempfile, time
+import array, fcntl, json, os, random, resource, shlex, shutil, signal, struct, subprocess, sys, tempfile, time
 
 BIN = sys.argv[1]
 EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
@@ -117,7 +117,7 @@ class Bench:
             json.dump({"generation": generation, "activation_buzz": False, "rumble": False, **options}, f)
         os.rename(f.name, self.path("config"))
 
-    def start(self, limit=None, wait_running=True):
+    def start(self, limit=None, wait_running=True, watched=False):
         states = ["--hidden-state-file", os.path.join(self.state, "hidden"), "--rumble-state-file",
                   os.path.join(self.state, "rumble"), "--usb-state-file", os.path.join(self.state, "usb")]
         self.heal_args = [BIN, "--heal"] + states
@@ -127,6 +127,8 @@ class Bench:
                 "--heartbeat-file", self.path("beat")] + states
         self.env = dict(os.environ, PATH=self.tools + ":" + os.environ["PATH"])
         self.log = open(self.path("log"), "ab")
+        if watched:  # the launch script of RootMirrorProcessRepository, which heals a mirror that was killed
+            args = ["sh", "-c", '"$@"; [ $? -gt 128 ] && %s; :' % shlex.join(self.heal_args), "sh"] + args
         self.proc = subprocess.Popen(args, env=self.env, stdin=subprocess.DEVNULL, stdout=self.log, stderr=self.log,
                                      preexec_fn=limit)
         if wait_running:
@@ -258,6 +260,63 @@ def heal_killed(b):
     for left in [n for n in os.listdir("/dev") if n.startswith(".input_mirror")]:
         os.unlink("/dev/" + left)
         print("      (a staged node was left in /dev: %s)" % left)
+
+
+def watched_kill(b):
+    """Killed while it plays: its launch script lets go of the buttons at once, with no app to ask for it."""
+    slowest = 0
+    for i in range(10):
+        b.start(watched=True)
+        hold(b)
+        assert wait(lambda: A in b.target.down())
+        b.pad.send((EV_KEY, A, 0), (EV_ABS, 0, 0), (EV_ABS, 16, 0))
+        hold(b)
+        os.kill(int(open(b.path("pid")).read()), signal.SIGKILL)
+        began = time.time()
+        assert wait(lambda: not b.target.down(), 2), "still held"
+        slowest = max(slowest, time.time() - began)
+        b.proc.wait(3)
+        b.all_is_given_back()
+        b.pad.send((EV_KEY, A, 0), (EV_ABS, 0, 0), (EV_ABS, 16, 0))
+    print("      (let go after %.0f ms at most)" % (slowest * 1000))
+
+
+def watcher_killed(b):
+    """The script is killed first, then the mirror: the heal the app runs is still there."""
+    b.start(watched=True)
+    hold(b)
+    assert wait(lambda: A in b.target.down())
+    b.proc.kill()
+    b.proc.wait(3)
+    os.kill(int(open(b.path("pid")).read()), signal.SIGKILL)
+    assert wait(lambda: not b.pad.grabbed())
+    b.heal()
+    b.all_is_given_back()
+
+
+def heal_spares_the_new(b):
+    """A heal that comes late, with the next mirror already playing or starting, takes nothing from it."""
+    for i in range(20):
+        b.start()
+        b.end(signal.SIGKILL)
+        b.start(wait_running=i % 2 == 0)
+        if i % 2:
+            time.sleep(random.random() * 0.15)
+        else:
+            hold(b)
+            assert wait(lambda: A in b.target.down())
+        b.heal()
+        assert wait(b.running), b.said()
+        if i % 2:
+            hold(b)
+        assert wait(lambda: A in b.target.down()), "the heal let go of the new mirror's button"
+        time.sleep(0.05)
+        assert A in b.target.down() and b.target.at(0) == 30000
+        assert not os.path.exists(b.twin.node) and not os.path.exists(b.pad.node), "the heal showed a pad again"
+        assert os.path.exists(b.path("hidden")), "the heal took the new mirror's record"
+        b.end()
+        b.all_is_given_back()
+        b.pad.send((EV_KEY, A, 0), (EV_ABS, 0, 0), (EV_ABS, 16, 0))
 
 
 def flood(b):
@@ -420,7 +479,7 @@ def long_run(b):
     b.all_is_given_back()
 
 
-TESTS = [play, stop, kill, heal_killed, flood, unplug, target_gone, twins, few_files, full_storage, hung_command, noise, liar, long_run]
+TESTS = [play, stop, kill, heal_killed, watched_kill, watcher_killed, heal_spares_the_new, flood, unplug, target_gone, twins, few_files, full_storage, hung_command, noise, liar, long_run]
 
 
 def main():
