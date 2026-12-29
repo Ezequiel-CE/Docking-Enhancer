@@ -1,5 +1,6 @@
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <linux/input.h>
 #include <signal.h>
 #include <paths.h>
@@ -10,6 +11,7 @@
 #include <sys/ioctl.h>
 #include <sys/poll.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <sys/types.h>
 #include <unistd.h>
 
@@ -338,6 +340,8 @@ static const char *rumble_state_name(enum rumble_state state) {
 // readable dispatcher and lets each feature live in its own handler.
 // The most evdev nodes one pad has besides the one polled (a DualShock: touchpad, motion sensors).
 #define MAX_SIBLINGS 3
+// How often a node waiting for its pad to be let go is asked again.
+#define UNLISTED_RETRY_MS 100
 
 #define MAX_KEY_HOLDS 64
 struct key_hold {
@@ -472,6 +476,15 @@ struct mirror_state {
     // Android reads none of the pad's nodes while SDL drives it, never polled.
     int sibling_fds[MAX_SIBLINGS];
     int sibling_count;
+    // Those of its nodes whose /dev entry the firmware deleted, opened by number: held so that the
+    // firmware's service, which has them open still, stops reading the pad (see hold_unlisted_nodes).
+    struct unlisted_node {
+        int fd;
+        int held;
+        char path[64];
+    } unlisted[MAX_SIBLINGS + 1];
+    int unlisted_count;
+    long long unlisted_next_ms;
     // The paths of every node held above (grab_fd's and the siblings'): the daemon hides them itself.
     char held_paths[MAX_SIBLINGS + 1][64];
     int held_count;
@@ -717,6 +730,16 @@ static void leave_mouse_mode(struct mirror_state *s) {
     mouse_leave(&s->mouse);
 }
 
+// Whether one of the pad's unlisted nodes waits for the pad to be let go.
+static int unlisted_waiting(const struct mirror_state *s) {
+    for (int i = 0; i < s->unlisted_count; i++) {
+        if (s->unlisted[i].fd >= 0 && !s->unlisted[i].held) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
 // Poll timeout for the next iteration: fast while a hold combo is pending (to catch the threshold
 // without new events) or in mouse mode (frame cadence), otherwise idle at 1s (heartbeat rate).
 static int compute_loop_timeout(const struct mirror_state *s) {
@@ -736,6 +759,9 @@ static int compute_loop_timeout(const struct mirror_state *s) {
     }
     if (s->menu.open && timeout_ms > 500) {
         timeout_ms = 500;
+    }
+    if (timeout_ms > UNLISTED_RETRY_MS && unlisted_waiting(s)) {
+        timeout_ms = UNLISTED_RETRY_MS;
     }
     if (s->menu_tap.owed_count > 0) {
         long long left = s->menu_tap.release_at_ms - now_ms();
@@ -1699,6 +1725,119 @@ static void add_held_nodes(const char **paths, int *count, int max, char (*held)
     }
 }
 
+static int read_dev_number(const char *path, unsigned out[2]) {
+    FILE *f = fopen(path, "r");
+    if (f == NULL) {
+        return -1;
+    }
+    const int read = fscanf(f, "%u:%u", &out[0], &out[1]);
+    fclose(f);
+    return read == 2 ? 0 : -1;
+}
+
+// Open a node the firmware deleted from /dev/input by its number. The number is read again once it is open:
+// a pad that left meanwhile may have passed it on to another device.
+static int open_unlisted_node(const char *sysfs_root, const char *hidraw, const char *path) {
+    char event[PATH_MAX];
+    snprintf(event, sizeof(event), "%s/class/input/%s/dev", sysfs_root, path + strlen("/dev/input/"));
+    unsigned before[2], after[2];
+    if (read_dev_number(event, before) != 0) {
+        errno = ENOENT;
+        return -1;
+    }
+    // One name for every run, so that whatever a kill leaves the next run takes away.
+    int fd = open_input_device("/dev/.input_mirror_own", makedev(before[0], before[1]), O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+    if (fd < 0) {
+        return -1;
+    }
+    char now[MAX_SIBLINGS + 1][64];
+    int count = sdl_resolve_hidraw_evdevs(sysfs_root, hidraw, now, MAX_SIBLINGS + 1);
+    int same = 0;
+    for (int i = 0; i < count; i++) {
+        same |= strcmp(now[i], path) == 0;
+    }
+    if (!same || read_dev_number(event, after) != 0 || before[0] != after[0] || before[1] != after[1]) {
+        close(fd);
+        errno = ENODEV;
+        return -1;
+    }
+    return fd;
+}
+
+// Closing one lets go of it, as the daemon's death does.
+static void close_unlisted_nodes(struct mirror_state *s) {
+    for (int i = 0; i < s->unlisted_count; i++) {
+        if (s->unlisted[i].fd >= 0) {
+            close(s->unlisted[i].fd);
+        }
+    }
+    s->unlisted_count = 0;
+}
+
+// Whether nothing on it is held. An axis is judged only on a gamepad: a motion sensor never rests.
+static int node_at_rest(int fd) {
+    unsigned long bits[KEY_CNT / (8 * sizeof(unsigned long)) + 1];
+    const size_t word = 8 * sizeof(unsigned long);
+    memset(bits, 0, sizeof(bits));
+    if (ioctl(fd, EVIOCGKEY(sizeof(bits)), bits) < 0) {
+        return 0;
+    }
+    for (size_t i = 0; i < sizeof(bits) / sizeof(bits[0]); i++) {
+        if (bits[i] != 0) {
+            return 0;
+        }
+    }
+    memset(bits, 0, sizeof(bits));
+    if (ioctl(fd, EVIOCGBIT(EV_KEY, sizeof(bits)), bits) < 0 || !(bits[BTN_GAMEPAD / word] >> (BTN_GAMEPAD % word) & 1)) {
+        return 1;
+    }
+    memset(bits, 0, sizeof(bits));
+    ioctl(fd, EVIOCGBIT(EV_ABS, sizeof(bits)), bits);
+    for (int code = ABS_X; code <= ABS_HAT3Y; code++) {
+        struct input_absinfo a;
+        if (!(bits[(size_t)code / word] >> ((size_t)code % word) & 1) || ioctl(fd, EVIOCGABS(code), &a) < 0 ||
+            a.maximum <= a.minimum) {
+            continue;
+        }
+        const long long travel = (long long)a.maximum - a.minimum;
+        const long long from_low = (long long)a.value - a.minimum;
+        const long long from_middle = llabs(2 * from_low - travel);  // twice the distance
+        // A trigger rests at its low end, and only these codes are ever a trigger's.
+        const int trigger = code == ABS_Z || code == ABS_RZ || (code >= ABS_THROTTLE && code <= ABS_BRAKE);
+        if (from_middle > travel / 4 && !(trigger && from_low <= travel / 8)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/*
+ * Take the pad's unlisted nodes for ourselves. The firmware's service reads them to feed its copy of the
+ * pad, which is hidden anyway, and crashes when many controls change at once.
+ *
+ * Each only while nothing on it is held: the service would never read the release, and its copy would come
+ * back after the mirror with that button down. A node the firmware has taken itself stays the firmware's.
+ */
+static void hold_unlisted_nodes(struct mirror_state *s) {
+    for (int i = 0; i < s->unlisted_count; i++) {
+        struct unlisted_node *n = &s->unlisted[i];
+        if (n->fd < 0 || n->held || !node_at_rest(n->fd)) {
+            continue;
+        }
+        if (ioctl(n->fd, EVIOCGRAB, 1) < 0) {
+            fprintf(stderr, "sdl: cannot hold %s (%s); the run goes on without it\n", n->path, strerror(errno));
+            close(n->fd);
+            n->fd = -1;
+        } else if (!node_at_rest(n->fd)) {  // pressed in between
+            ioctl(n->fd, EVIOCGRAB, 0);
+        } else {
+            n->held = 1;
+            fprintf(stderr, "sdl: holding %s by its number\n", n->path);
+        }
+    }
+    s->unlisted_next_ms = now_ms() + UNLISTED_RETRY_MS;
+}
+
 // Everything open_source opened, closed again on a start that goes no further.
 static void close_source(struct mirror_state *s) {
     if (s->sdl_active) {
@@ -1720,6 +1859,7 @@ static void close_source(struct mirror_state *s) {
         close(s->sibling_fds[i]);
     }
     s->sibling_count = 0;
+    close_unlisted_nodes(s);
 }
 
 // `node` when it is one of the nodes in `owned` (the daemon holds it, so it may be hidden whatever its
@@ -1875,13 +2015,19 @@ static int open_source(struct mirror_state *s, const char *source_path, const ch
         if (named) {
             // The pad's own evdev nodes, if the firmware left them: held like an evdev source's, so
             // Android never reads the pad twice (its kernel driver may even misread the reports
-            // SDL's driver switches it to) and --hide-node may hide them. Optional: a republished
-            // pad has none, and its twin is hidden by vendor.
+            // SDL's driver switches it to) and --hide-node may hide them. Optional: the firmware
+            // deletes a republished pad's, whose twin is hidden by vendor.
             char events[MAX_SIBLINGS + 1][64];
             const char *base = strncmp(sdl_path, "/dev/", 5) == 0 ? sdl_path + 5 : NULL;
             int found = base != NULL ? sdl_resolve_hidraw_evdevs(sysfs_root, base, events, MAX_SIBLINGS + 1) : 0;
             for (int i = 0; i < found; i++) {
                 int fd = open(events[i], O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+                if (fd < 0 && errno == ENOENT && (fd = open_unlisted_node(sysfs_root, base, events[i])) >= 0) {
+                    struct unlisted_node *n = &s->unlisted[s->unlisted_count++];
+                    *n = (struct unlisted_node){.fd = fd};
+                    memcpy(n->path, events[i], sizeof(n->path));
+                    continue;
+                }
                 if (fd < 0) {
                     fprintf(stderr, "sdl: cannot hold %s (%s); the run goes on without it\n", events[i], strerror(errno));
                     continue;
@@ -2383,6 +2529,8 @@ int main(int argc, char **argv) {
         }
     }
 
+    hold_unlisted_nodes(&s);
+
     s.running = 1;
     if (!s.sdl_active) {
         battery_start(source_path);
@@ -2444,6 +2592,9 @@ int main(int argc, char **argv) {
         int timeout_ms = compute_loop_timeout(&s);
 
         long long heartbeat_now_ms = now_ms();
+        if (heartbeat_now_ms >= s.unlisted_next_ms && unlisted_waiting(&s)) {
+            hold_unlisted_nodes(&s);
+        }
         // A daemon left capturing forwards nothing, so an app that died mid-wizard would leave the
         // controller mute with no way to revive it from the controller itself.
         if (capture_expired(&s.capture, heartbeat_now_ms)) {
@@ -2603,6 +2754,7 @@ int main(int argc, char **argv) {
         ioctl(s.sibling_fds[i], EVIOCGRAB, 0);
         close(s.sibling_fds[i]);
     }
+    close_unlisted_nodes(&s);
 
     // Shut mouse mode down the same way the user's own toggle does. Destroying the pointer device
     // is not enough on its own: Android goes on drawing the cursor until it fades, so stopping the

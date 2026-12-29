@@ -209,20 +209,12 @@ int pad_out_open(struct pad_out *o, int source_fd) {
     }
 
     // The real pad's /dev entry may be gone (the firmware deletes it when it makes its twin), and the
-    // source node is read-only anyway. A private node, labelled like a real input node and unlinked
-    // as soon as it is open, gives us a writable fd and leaves nothing behind for a heal to clean.
-    // In /dev, not /dev/input (EventHub would list it), and not /data (mounted nodev).
+    // source node is read-only anyway: opened by its number, for a writable fd.
     char path[64];
     snprintf(path, sizeof(path), "/dev/de_ff_%d", (int)getpid());
-    unlink(path);
-    if (make_input_node(path, all[pick].rdev) != 0) {
-        return -1;
-    }
-    o->fd = open(path, O_RDWR | O_CLOEXEC | O_NONBLOCK);
-    int open_errno = errno;
-    unlink(path);
+    o->fd = open_input_device(path, all[pick].rdev, O_RDWR | O_CLOEXEC | O_NONBLOCK);
     if (o->fd < 0) {
-        fprintf(stderr, "rumble: cannot open %s: %s\n", all[pick].event_dir, strerror(open_errno));
+        fprintf(stderr, "rumble: cannot open %s: %s\n", all[pick].event_dir, strerror(errno));
         return -1;
     }
     o->upload = evdev_upload;

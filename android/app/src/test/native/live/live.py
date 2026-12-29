@@ -102,6 +102,7 @@ class Bench:
         for tool in ("settings", "input", "dumpsys", "am", "cmd"):
             self.tool(tool, "echo null")
         os.mkfifo(self.path("fifo"))
+        self.sdl = None
         self.config()
 
     def path(self, name):
@@ -126,6 +127,11 @@ class Bench:
                 "--capture-file", self.path("capture"), "--menu-file", self.path("menu"), "--pid-file", self.path("pid"),
                 "--heartbeat-file", self.path("beat")] + states
         self.env = dict(os.environ, PATH=self.tools + ":" + os.environ["PATH"])
+        if self.sdl is not None:
+            args[1] = "sdl:/dev/hidraw0#0"
+            args[args.index("--input-driver") + 1] = "auto"
+            del args[args.index(self.pad.node) - 1:args.index(self.pad.node) + 1]
+            self.env.update(LIVE_SDL_FIFO=self.path("sdl"), LIVE_SDL_NODES=" ".join(self.sdl_nodes))
         self.log = open(self.path("log"), "ab")
         if watched:  # the launch script of RootMirrorProcessRepository, which heals a mirror that was killed
             args = ["sh", "-c", '"$@"; [ $? -gt 128 ] && %s; :' % shlex.join(self.heal_args), "sh"] + args
@@ -134,9 +140,34 @@ class Bench:
         if wait_running:
             assert wait(self.running), "it did not start:\n" + self.said()
 
+    def republish(self):
+        """SDL reads the pad, and the firmware has deleted its nodes: only its service, which opened them before,
+        still reads them (`pad.look`)."""
+        self.touchpad = Pad("Test pad Touchpad", 0x1234, 0x5678)
+        self.pads.append(self.touchpad)
+        self.sdl_nodes = [self.pad.node, self.touchpad.node]
+        for node in self.sdl_nodes:
+            os.unlink(node)
+        os.mkfifo(self.path("sdl"))
+        self.sdl = os.open(self.path("sdl"), os.O_RDWR | os.O_NONBLOCK)
+
+    def press(self, *events):
+        """The pad sends this: the kernel reads it, and so does SDL."""
+        self.pad.send(*events)
+        os.write(self.sdl, b"".join(struct.pack("<qqHHi", 0, 0, *e) for e in events + ((0, 0, 0),)))
+
+    def service_reads(self):
+        got = []
+        while True:
+            try:
+                data = os.read(self.pad.look, 24 * 64)
+            except BlockingIOError:
+                return got
+            got += [e for e in struct.iter_unpack("<qqHHi", data) if e[2] != EV_SYN]
+
     def running(self):
         try:
-            return "state running" in open(self.path("beat")).read() and self.pad.grabbed()
+            return "state running" in open(self.path("beat")).read() and (self.sdl is not None or self.pad.grabbed())
         except OSError:
             return False
 
@@ -180,6 +211,8 @@ class Bench:
         for pad in self.pads:
             pad.unplug()
         said = self.said() if self.proc is not None else ""
+        if self.sdl is not None:
+            os.close(self.sdl)
         shutil.rmtree(self.dir)
         assert "Sanitizer" not in said and "runtime error" not in said, said
 
@@ -479,7 +512,76 @@ def long_run(b):
     b.all_is_given_back()
 
 
-TESTS = [play, stop, kill, heal_killed, watched_kill, watcher_killed, heal_spares_the_new, flood, unplug, target_gone, twins, few_files, full_storage, hung_command, noise, liar, long_run]
+def held_by_number(b):
+    """SDL's pad, its nodes deleted by the firmware: the daemon keeps the firmware's service from reading them, and
+    lets go of them however it ends."""
+    b.republish()
+    for how in [signal.SIGTERM, signal.SIGKILL] * 5:
+        b.start()
+        assert wait(lambda: b.pad.grabbed() and b.touchpad.grabbed(), 1), "not held:\n" + b.said()
+        b.service_reads()
+        b.press((EV_KEY, A, 1), (EV_ABS, 0, 30000))
+        assert wait(lambda: A in b.target.down() and b.target.at(0) == 30000)
+        assert not b.service_reads(), "the service still reads the pad"
+        b.press((EV_KEY, A, 0), (EV_ABS, 0, 0))
+        assert wait(lambda: not b.target.down())
+        b.end(how)
+        assert not b.pad.grabbed() and not b.touchpad.grabbed(), "still held"
+        b.heal()
+        b.pad.send((EV_KEY, B, 1), (EV_KEY, B, 0))
+        assert len(b.service_reads()) == 2, "the service does not read the pad again"
+        assert os.path.exists(b.twin.node)
+        assert not [n for n in os.listdir("/dev") if n.startswith(".input_mirror")], "a node is left in /dev"
+    b.start()
+    assert wait(b.pad.grabbed, 1)
+    b.pad.unplug()
+    os.close(b.sdl)
+    b.sdl = None
+    b.proc.wait(3)
+    assert not b.touchpad.grabbed()
+    b.nothing_is_held()
+
+
+def held_by_the_firmware(b):
+    """The firmware's service has the pad for itself: the daemon plays on without it, as soon as ever."""
+    b.republish()
+    took = []
+    for theirs in (0, 1):
+        if theirs:
+            fcntl.ioctl(b.pad.look, ioc(1, "E", 0x90, 4), 1)
+        began = time.time()
+        b.start()
+        took.append(time.time() - began)
+        b.service_reads()
+        b.press((EV_KEY, A, 1))
+        assert wait(lambda: A in b.target.down())
+        if theirs:
+            assert b.service_reads(), "the service lost its pad"
+        b.press((EV_KEY, A, 0))
+        assert wait(lambda: not b.target.down())
+        b.end()
+        assert b.proc.returncode == 0
+    assert took[1] < took[0] + 0.1, took
+
+
+def held_once_let_go(b):
+    """A control held as the mirror starts: the service has to read its release, or the firmware's copy of the pad
+    would come back with it down."""
+    b.republish()
+    for held, rest in (((EV_KEY, A, 1), (EV_KEY, A, 0)), ((EV_ABS, 16, -1), (EV_ABS, 16, 0)), ((EV_ABS, 0, 32000), (EV_ABS, 0, 90)),
+                       ((EV_ABS, 9, 32767), (EV_ABS, 9, 0))):
+        b.press(held)
+        b.start()
+        time.sleep(0.4)
+        assert not b.pad.grabbed(), "taken with %s held" % (held,)
+        b.service_reads()
+        b.press(rest)
+        assert wait(b.pad.grabbed, 1), "never taken"
+        assert [e[2:] for e in b.service_reads()] == [rest], "the service missed the release"
+        b.end()
+
+
+TESTS = [play, stop, kill, heal_killed, watched_kill, watcher_killed, heal_spares_the_new, flood, unplug, held_by_number, held_by_the_firmware, held_once_let_go, target_gone, twins, few_files, full_storage, hung_command, noise, liar, long_run]
 
 
 def main():

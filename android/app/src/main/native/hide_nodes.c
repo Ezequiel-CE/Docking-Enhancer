@@ -228,6 +228,18 @@ int make_input_node(const char *path, dev_t rdev) {
     return 0;
 }
 
+int open_input_device(const char *path, dev_t rdev, int flags) {
+    unlink(path);
+    if (make_input_node(path, rdev) != 0) {
+        return -1;
+    }
+    int fd = open(path, flags);
+    int open_errno = errno;
+    unlink(path);
+    errno = open_errno;
+    return fd;
+}
+
 static int device_present(dev_t rdev) {
     char syschar[64];
     snprintf(syschar, sizeof(syschar), "/sys/dev/char/%u:%u", major(rdev), minor(rdev));

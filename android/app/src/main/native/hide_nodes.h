@@ -57,6 +57,13 @@ int hide_slot_for(const struct hidden_node *nodes, int *count, const char *path)
 // (root:input, 0666, u:object_r:input_device:s0). Returns 0 once the node exists, -1 otherwise.
 int make_input_node(const char *path, dev_t rdev);
 
+/**
+ * Open an input device by its number, for one whose /dev entry the firmware deleted: through a node made
+ * at `path` and unlinked again. -1 with errno set. `path` must be in /dev: EventHub would list a node in
+ * /dev/input, and /data is mounted nodev.
+ */
+int open_input_device(const char *path, dev_t rdev, int flags);
+
 // Recreate the nodes hidden by hide_node so the framework re-enumerates them when the mirror stops.
 void restore_hidden_nodes(struct hidden_node *nodes, int count);
 

@@ -15,5 +15,5 @@ sed 's#../../../main/native/##' "$here/no_sdl.c" > "$out/no_sdl.c"
 # Built in parallel: this many files with the checker on take a while.
 (cd "$out" && ls ./*.c | xargs -P 8 -I{} "${CC:-cc}" -std=c11 -D_GNU_SOURCE -O1 -g \
     -fsanitize=address,undefined -fno-sanitize-recover=undefined -c {})
-"${CC:-cc}" -fsanitize=address,undefined "$out"/*.o -lm -lpthread -o "$out/input_mirror"
+"${CC:-cc}" -fsanitize=address,undefined -Wl,--wrap=sdl_resolve_hidraw_evdevs "$out"/*.o -lm -lpthread -o "$out/input_mirror"
 python3 "$here/live.py" "$out/input_mirror" "$@"
