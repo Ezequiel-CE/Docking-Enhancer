@@ -1174,7 +1174,7 @@ combo_config() {
         "$1" "$2" "$3" > $CFG.tmp
     mv $CFG.tmp $CFG
 }
-focused() { dumpsys window 2>/dev/null | grep -m1 mCurrentFocus; }
+focused() { dumpsys window 2>/dev/null | grep mCurrentFocus; }  # one per display
 in_settings() { focused | grep -q com.android.settings; }
 open_settings() {
     am start -a android.settings.SETTINGS > /dev/null 2>&1
@@ -1267,7 +1267,8 @@ else
     sleep 0.3
     # Two commands in one write: the second used to replace the first.
     write_config 2 false
-    timeout 2 sh -c "printf 'capture button\nreload\n' > $FIFO"
+    # The shell's own echo: printf is a program there and writes in pieces, which the app never does.
+    timeout 2 sh -c "echo 'capture button\nreload' > $FIFO"
     sleep 1.2
     if grep -q "BTN_GAMEPAD *UP" $TMP/t25.txt; then ok "el boton apretado se suelta en el target"; else bad "el boton quedo apretado en el target [$(tail -n 2 $TMP/t25.txt | tr '\n' '|')]"; fi
     G=$(generation)
