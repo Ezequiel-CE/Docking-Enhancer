@@ -36,6 +36,8 @@ It runs without root, using a privileged service the stock firmware already ship
 - **Xbox, PlayStation and Switch pads** — read with [SDL3](https://libsdl.org)'s own drivers, over USB
   or Bluetooth. Pads SDL has no driver for are read through Android's kernel instead
 - **Rumble** — game vibration goes to the controller in your hands, as strong as you set it
+- **PlayStation touchpad as a mouse** — one finger moves the pointer and two scroll, while the rest of
+  the controller keeps playing. Turn it on in **⚙ Settings**
 - **Favorite controller** — tap the star next to a pad and it is the only one ever mirrored; while it
   is away the mirror waits for it. Two pads of the same model are told apart
 - **Nintendo layout aware** — swaps A/B and X/Y when targeting the Odin's Nintendo profile
@@ -48,8 +50,13 @@ It runs without root, using a privileged service the stock firmware already ship
 | **Back** | Tap Home | Goes back. Holding Home, as to power the pad off, does nothing |
 | **Close app** | Hold Select + Start for 3 seconds | Closes the app in front |
 | **Mouse mode** | Hold Select + R3 for half a second | Left stick moves a pointer, right stick scrolls, A and B click, R1 opens the notification shade |
+| **Quick menu** | Hold Select + R1 for half a second | Opens a small menu over the game |
 
-Each one has its own switch, and **⚙ Settings** lets you move it to other buttons.
+Each one has its own switch, and **⚙ Settings** lets you move it to other buttons. It tells you when a
+button you pick already does something else.
+
+The **quick menu** has brightness, volume and rumble, the dock options below, a swap of A/B and X/Y, and
+the touchpad's mouse. It shows only what your console and controller have.
 
 ### When docked
 
@@ -61,7 +68,8 @@ These two appear only on handhelds whose firmware supports them.
 ### Made for the couch
 
 The whole app can be used with the controller, without touching the screen. A short notice tells you
-when the mirror starts and stops, and replaces the firmware's own "controller connected" pop-up.
+when the mirror starts and stops, when the controller disconnects and when its battery is low, if it
+reports one. It replaces the firmware's own "controller connected" pop-up, and **⚙ Settings** can turn it off.
 
 ## Mapping
 
@@ -79,6 +87,14 @@ controller is drawn there, as an Xbox, PlayStation or Switch pad.
 - **Presets** — swap the face buttons, or use the d-pad as the left stick
 - **Map all buttons** — press each one as it lights up, for pads that arrive with the wrong buttons
 - **Try it** — watch every button light up and the sticks move as you play with them
+
+- **Extra buttons** — give paddles, L4 and R4, Share or a touchpad press something to do: another button, or
+  a shortcut such as the quick menu, Back, Home, recent apps, mouse mode or closing the app
+
+L1 and R1 move between these options.
+
+Which extra buttons can be used depends on the controller and on the mode it is in: some never send them,
+or send a copy of another button. If one is missing from the list, the app can look for it while you press it.
 
 **Reset** puts everything back. Pads SDL does not read are mapped from the bundled
 [controller database](third-party/gamecontrollerdb/NOTICE.md).
