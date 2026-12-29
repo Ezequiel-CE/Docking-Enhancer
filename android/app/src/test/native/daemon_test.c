@@ -2897,6 +2897,8 @@ static int kill_script_stops(const char *foreground, const char *home) {
 
 static void the_kill_combo_spares_the_home_app(void) {
     CHECK(kill_script_stops("com.some.game", "com.magneticchen.daijishou/.app.HomeActivity"));
+    // The "Open with" list is an activity of Android itself.
+    CHECK(!kill_script_stops("android", "com.magneticchen.daijishou/.app.HomeActivity"));
     CHECK(!kill_script_stops("com.magneticchen.daijishou", "com.magneticchen.daijishou/.app.HomeActivity"));
     CHECK(!kill_script_stops("com.android.launcher3", "org.es_de.frontend/.MainActivity"));
     CHECK(!kill_script_stops("com.odininputmirror", "org.es_de.frontend/.MainActivity"));
