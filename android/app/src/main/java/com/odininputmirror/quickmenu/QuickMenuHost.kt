@@ -1,7 +1,9 @@
 package com.odininputmirror.quickmenu
 
+import android.app.KeyguardManager
 import android.content.Context
 import android.os.FileObserver
+import android.os.PowerManager
 import com.odininputmirror.MirrorStateStore
 import com.odininputmirror.data.AppLog
 import com.odininputmirror.data.InputMirrorGraph
@@ -40,6 +42,8 @@ interface QuickMenuWindow {
  * and gives the controller back.
  */
 class QuickMenuHost(context: Context, private val graph: InputMirrorGraph, private val window: QuickMenuWindow) {
+    private val power = context.getSystemService(PowerManager::class.java)
+    private val keyguard = context.getSystemService(KeyguardManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val menu = MutableStateFlow(QuickMenuState())
     private val signals = Channel<Unit>(Channel.CONFLATED)
@@ -84,29 +88,18 @@ class QuickMenuHost(context: Context, private val graph: InputMirrorGraph, priva
         hide()
         AppLog.i(TAG, "Quick menu opened")
         showing = scope.launch {
-            val device = pad()
-            menu.value = withContext(Dispatchers.IO) { read(device) }
-            if (!draw()) {
-                withContext(Dispatchers.IO) { channel.allowOverlay() }
-                // The permission takes a moment to reach this process.
-                var tries = 0
-                while (!draw()) {
-                    if (++tries > DRAW_TRIES) {
-                        AppLog.w(TAG, "Android does not let the app draw the quick menu")
-                        withContext(Dispatchers.IO) { channel.close() }
-                        return@launch
-                    }
-                    delay(DRAW_RETRY_MS)
-                }
+            MenuPanel(channel, ::screenUsable, ::draw, window::hide).run {
+                val device = pad()
+                menu.value = withContext(Dispatchers.IO) { read(device) }
             }
-            // The daemon takes the controller back from a menu nobody shows.
-            while (isActive && withContext(Dispatchers.IO) { channel.keep() }) delay(KEEP_MS)
-            window.hide()
         }
         closeChannel = { scope.launch(Dispatchers.IO) { channel.close() } }
     }
 
     private var closeChannel: () -> Unit = {}
+
+    // Both true of a console whose own panel is dark while it plays on a television.
+    private fun screenUsable() = power.isInteractive && !keyguard.isKeyguardLocked
 
     private fun draw() = window.show(menu, ::act) { item -> menu.update { it.copy(selected = item) } }
 
@@ -219,9 +212,6 @@ class QuickMenuHost(context: Context, private val graph: InputMirrorGraph, priva
     private companion object {
         const val TAG = "QuickMenu"
         const val MENU_FILE = "input_mirror.menu"
-        const val KEEP_MS = 2000L
-        const val DRAW_TRIES = 10
-        const val DRAW_RETRY_MS = 100L
         const val REPEAT_AFTER_MS = 400L
         const val REPEAT_MS = 120L
         const val STRENGTH_SETTLE_MS = 300L

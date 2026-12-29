@@ -103,4 +103,14 @@ class BatteryWatchTest {
         assertEquals(emptyList<Int>(), hold(8, pad = "pad-a"))
         assertEquals(listOf(8), hold(8, pad = "pad-b"))
     }
+
+    // The kernel's list has a pad first and SDL's a little later: the mirror moves over, same pad.
+    @Test
+    fun `the same pad under its other name is not another session`() {
+        assertEquals(listOf(8), hold(8, pad = "uniq/aa:bb:cc:00:11:22"))
+        assertEquals(emptyList<Int>(), hold(8, pad = "054c:09cc/sn/AA-BB-CC-00-11-22"))
+        assertEquals(listOf(8), hold(8, pad = "054c:09cc/sn/AA-BB-CC-00-11-23"))
+        assertEquals(listOf(8), hold(8, pad = "2dc8:3106/usb/1-1.2"))
+        assertEquals(emptyList<Int>(), hold(8, pad = "2dc8:3106/port/1-1.2:1.0"))
+    }
 }

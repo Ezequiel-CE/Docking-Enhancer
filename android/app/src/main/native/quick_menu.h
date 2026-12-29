@@ -14,10 +14,13 @@
 
 // The app says it is still there more often than this, or the controller goes back to the game.
 #define QUICK_MENU_ALIVE_MS 5000
+// How long it has to say so the first time, which it does before it draws anything.
+#define QUICK_MENU_ANSWER_MS 1500
 
 struct quick_menu {
     int open;
     long long alive_ms;
+    int answered;  // the app has said it is there
     const char *log_path;
     // The table in force when it opened: a swap made from the menu must not move the button under the
     // thumb that made it.

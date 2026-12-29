@@ -1,6 +1,7 @@
 package com.odininputmirror
 
 import com.odininputmirror.domain.model.PadBattery
+import com.odininputmirror.domain.model.isSamePad
 
 /**
  * Decides when to warn that the external controller is running out.
@@ -24,7 +25,8 @@ class BatteryWatch {
             return null
         }
         if (padId != null && padId != this.padId) {
-            if (this.padId != null) reset(padId)
+            // The kernel's list and SDL's name one pad differently, and the mirror can move from one to the other.
+            if (this.padId?.let { isSamePad(it, padId) } == false) reset(padId)
             this.padId = padId
         }
         val percent = battery?.takeUnless { it.charging }?.percent

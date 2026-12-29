@@ -219,7 +219,7 @@ value; a list that is there but unusable falls back to the factory one shown abo
 | `capture chord` | Stop forwarding and report the one or two buttons pressed together, once all are released. |
 | `capture off` | End the capture step and resume forwarding. |
 | `rumble test` | Shake the controller once, at the configured strength. |
-| `menu keep` | The panel is still on screen. Without one for 5 s the menu ends and the game has the pad again. |
+| `menu keep` | The panel is still on screen. The first must come within 1.5 s and the next ones within 5 s, or the menu ends and the game has the pad again. |
 | `menu close` | The panel is gone: forward again. |
 | `hide PATH` | Hide this node too. The firmware publishes its twin of a pad seconds after the pad, often once the mirror is already reading it; restarting for it would cut the game off. |
 
