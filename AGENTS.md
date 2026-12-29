@@ -108,9 +108,14 @@
 - A dozen controls changing in one report crash `com.odin.mapping` (a stack buffer in `librsinput.so`),
   mirror or no mirror. Every twin and the built-in pad's node go with it. After one crash, replugging the
   same pad brought no twin back; another kind of pad did. Scripts should stagger such changes.
-  It also crashed (2026-12-29) with only three buttons and a stick held, two seconds into some 130 reports a second
-  of random jumps from a PS4 pad; an Xbox 360 one took 6720 such reports. So the rate counts, not just how many
-  change at once. The service came back by itself with the built-in pad's node.
+  Its crash dump of 2026-12-29 (PS4 pad, three buttons and a stick held, some 130 reports a second) says why, by the
+  layout of its stack, not by its code: each change becomes several events (a button two, an axis one, a d-pad move
+  four) in an array of 16, and the 17th lands on the stack's guard. Reports it reads together add up, so a few
+  controls are enough when it falls behind. It reads the pad's own kernel node, mirror or no mirror. An Xbox 360 pad,
+  which the daemon takes from the kernel, took 6720 such reports. The daemon does not grab a republished SDL pad's own
+  node ("cannot hold", its /dev entry is gone); grabbing it by device number, as `pad_out.c` opens one, should keep the
+  service from reading it. Untried: the service may have the grab itself. It also never closes the nodes of pads that
+  left (1965 of them open then); whether that slows it is unknown.
 - The Odin's built-in pad is called "Xbox Wireless Controller", as is every Xbox pad over Bluetooth, and so
   is that pad's twin. Tell the built-in one by its id (2020:0112), never by name alone.
 - Bluetooth pads sleep on their own mid-session. A mirror that "stopped working" is usually that.
