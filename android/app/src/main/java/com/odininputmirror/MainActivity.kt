@@ -17,6 +17,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.odininputmirror.ui.MirrorScreen
 import com.odininputmirror.ui.MirrorViewModel
+import com.odininputmirror.ui.ShortcutKeys
 import com.odininputmirror.ui.theme.DockingEnhancerTheme
 import kotlin.math.abs
 
@@ -136,6 +137,11 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    private val shortcutKeys = ShortcutKeys()
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
+        shortcutKeys.take(event.keyCode, event.action == KeyEvent.ACTION_DOWN) || super.dispatchKeyEvent(event)
+
     private fun sendDpadTap(keyCode: Int) {
         val now = SystemClock.uptimeMillis()
         // In at the top of the window, the way a real key arrives.
@@ -145,6 +151,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
+        shortcutKeys.forget()
         if (hasFocus) onWindowFocused?.invoke()
     }
 

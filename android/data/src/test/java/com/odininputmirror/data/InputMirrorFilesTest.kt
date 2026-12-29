@@ -60,6 +60,19 @@ class InputMirrorFilesTest {
     }
 
     @Test
+    fun anInstallIsSeenEvenWhenSizeAndTimeStayTheSame() {
+        val files = files()
+        val binary = files.ensureBinaryInstalled()
+        binary.writeBytes("previous-build-daemon".toByteArray())
+        binary.setLastModified(1_000_000L)
+        assertFalse(files.isInstalledBinaryCurrent())
+
+        files.ensureBinaryInstalled()
+        binary.setLastModified(1_000_000L)
+        assertTrue(files.isInstalledBinaryCurrent())
+    }
+
+    @Test
     fun clearProcessFilesDeletesPidAndHeartbeat() {
         val files = files()
         files.pidFile.writeText("123")

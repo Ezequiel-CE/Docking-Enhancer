@@ -58,6 +58,10 @@ internal class InputMirrorFiles(
     val captureFile: File
         get() = File(filesDir, "input_mirror.capture")
 
+    // What happens in the quick menu, written by the daemon and emptied each time it opens.
+    val menuFile: File
+        get() = File(filesDir, "input_mirror.menu")
+
     val controlFifo: File
         get() = File(filesDir, "input_mirror.ctl")
 
@@ -169,6 +173,7 @@ internal class InputMirrorFiles(
         temp.setExecutable(true, false)
         // Over the old one, so there is a whole binary at this path at every moment.
         Files.move(temp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+        installedShaCache = null
         return target
     }
 

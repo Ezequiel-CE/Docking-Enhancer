@@ -25,6 +25,9 @@ data class ControllerDevice(
     // vendor:product, so they all share a guid. Null when no distinct real device was found — an
     // internal controller, or a pad the firmware did not republish.
     val mappingKey: MappingKey? = null,
+    // What this pad's extra buttons are saved under; null when they cannot be told. Narrower than
+    // [mappingKey]: a pad passing as another model shares that one's mapping, and not its buttons.
+    val extrasKey: MappingKey? = null,
     // Which physical controller this is, as precisely as the kernel lets us say: the real pad's
     // Bluetooth MAC or USB serial when it reports one, else the USB port it is plugged into, else
     // only its model and name. [guid] cannot tell two pads of the same model apart; this can, as long

@@ -14,6 +14,9 @@ import com.odininputmirror.domain.repository.InputDeviceRepository
 import java.io.File
 import java.util.Locale
 
+// The supervisor lists every 2.5 s with a mirror on and every 8 s at the slowest.
+private const val RECENT_MS = 10_000L
+
 internal class AndroidInputDeviceRepository(
     private val shell: MirrorShell = UnavailableShell,
     private val pathExists: (String) -> Boolean = { File(it).exists() },
@@ -37,19 +40,24 @@ internal class AndroidInputDeviceRepository(
     private val sdlScan: () -> String = { "" },
     // The pad the running mirror holds through SDL, from its heartbeat: the scan leaves it unopened.
     private val openPadProvider: () -> SdlPad? = { null },
+    private val nowMs: () -> Long = { System.nanoTime() / 1_000_000 },
 ) : InputDeviceRepository {
     private fun handheldSnapshot(entries: List<ProcInputEntry>): HandheldSnapshot =
         HandheldSnapshot(entries, pathExists, hiddenNodesProvider(), learnedVendorProvider())
 
     /**
      * What the internal pad can actually receive, straight from the running system: its capability
-     * bitmasks out of /proc, and its Android key layout for what the codes mean. Built fresh per
-     * call — the editor opens rarely, and a cached answer would survive a controller swap.
+     * bitmasks out of /proc, and its Android key layout for what the codes mean.
+     *
+     * Taken from the last listing when it is recent. Listing can take three seconds, the Mapping screen
+     * waits for this to open, and the supervisor makes a listing every few seconds while it is on.
      */
     override fun targetTraits(): TargetTraits? {
-        val procEntries = readProcEntries()
-        val internal = getConnectedControllers().firstOrNull { it.isInternal } ?: return null
-        val entry = procEntries.firstOrNull { it.path == internal.path } ?: return null
+        val recent = recentInternal?.takeIf { nowMs() - it.first < RECENT_MS }?.second
+        val entry = recent ?: run {
+            getConnectedControllers()
+            recentInternal?.second ?: return null
+        }
         if (entry.keyBits.isEmpty() && entry.absBits.isEmpty()) {
             return null
         }
@@ -60,6 +68,15 @@ internal class AndroidInputDeviceRepository(
             keyLabels = layout.keyLabels,
             axisLabels = layout.axisLabels,
         )
+    }
+
+    // The built-in pad's entry in the last listing, and when that was. Null when it had none.
+    @Volatile
+    private var recentInternal: Pair<Long, ProcInputEntry>? = null
+
+    internal fun rememberInternal(entries: List<ProcInputEntry>, devices: List<ControllerDevice>) {
+        val path = devices.firstOrNull { it.isInternal }?.path
+        recentInternal = entries.firstOrNull { it.path == path }?.let { nowMs() to it }
     }
 
     // The real pad keeps its /proc entry — bitmasks included — even while its /dev node is hidden,
@@ -160,6 +177,7 @@ internal class AndroidInputDeviceRepository(
         val devices = withSdlPads(kernel, sdlPadsFrom(scan, openPad, procEntries), procEntries)
 
         return resolveInternalController(devices, manualInternalGuidProvider())
+            .also { rememberInternal(procEntries, it) }
     }
 
     /**
@@ -279,16 +297,8 @@ internal class AndroidInputDeviceRepository(
         controllerNumber = 0,
         hideNodePath = hideNodePath,
         mappingKey = MappingKey("sdl:" + guidWithoutVersion(guid)),
-        // A serial (a Bluetooth MAC, a USB serial) follows the pad anywhere; without one, the USB port:
-        // a libusb source names it, a hidraw node sits under it (its number changes with every
-        // replug, so it is no identity), and a GameCube adapter adds the slot ("#1").
-        stableId = if (serial.isNotEmpty()) {
-            "$vendorProduct/sn/$serial"
-        } else {
-            val device = source.removePrefix("sdl:")
-            val port = if (device.startsWith("/dev/")) usbInterfaceOf(syspath) else null
-            "$vendorProduct/port/" + (port ?: device.removeSuffix("#0"))
-        },
+        extrasKey = extrasKey(),
+        stableId = stableId(),
         family = PadFamily.of(driver, vendorProduct),
         // SDL reads a pad over libusb (a source that is no /dev node) or through a HID node.
         connection = if (!source.startsWith("sdl:/dev/") || usbInterfaceOf(syspath) != null) {
@@ -297,6 +307,21 @@ internal class AndroidInputDeviceRepository(
             PadConnection.BLUETOOTH
         },
     )
+
+    // A serial (a Bluetooth MAC, a USB serial) follows the pad anywhere; without one, the USB port:
+    // a libusb source names it, a hidraw node sits under it (its number changes with every
+    // replug, so it is no identity), and a GameCube adapter adds the slot ("#1").
+    private fun SdlPad.stableId(): String {
+        if (serial.isNotEmpty()) return "$vendorProduct/sn/$serial"
+        val device = source.removePrefix("sdl:")
+        val port = if (device.startsWith("/dev/")) usbInterfaceOf(syspath) else null
+        return "$vendorProduct/port/" + (port ?: device.removeSuffix("#0"))
+    }
+
+    // The version tells a pad passing as another model from the real one. Over Bluetooth SDL reports
+    // none, which leaves only the pad's own identity to tell them apart.
+    private fun SdlPad.extrasKey(): MappingKey =
+        MappingKey(if (guid == guidWithoutVersion(guid)) "sdl:$guid@${stableId()}" else "sdl:$guid")
 
     // "1-1.2.2:1.0" from ".../1-1.2.2/1-1.2.2:1.0/0003:057E:2009.001A": the USB interface a HID node
     // belongs to. Null for a node with none (Bluetooth).
@@ -375,6 +400,7 @@ internal class AndroidInputDeviceRepository(
                 hideNodePath = entry.path,
                 // The mirror is running, so this is the path the wizard sees the pad through.
                 mappingKey = resolveMappingKey(entry.name, procEntries),
+                extrasKey = kernelExtrasKey(entry, procEntries),
                 // Same answer the pad got before it was hidden: a favourite being mirrored must still
                 // be recognised as the favourite, or the supervisor would stop it on the next tick.
                 stableId = resolveStableId(entry, procEntries),
@@ -493,6 +519,12 @@ internal class AndroidInputDeviceRepository(
             real.phys.isNotBlank() -> "$model/phys/${real.phys}"
             else -> "$model/name/${real.name.lowercase()}"
         }
+    }
+
+    // With the version, as for a pad SDL reads: it tells one passing as another model from the real one.
+    internal fun kernelExtrasKey(source: ProcInputEntry, entries: List<ProcInputEntry>): MappingKey {
+        val real = realEntryOf(source, entries)
+        return MappingKey(String.format(Locale.US, "kernel:%04x:%04x:%04x", real.vendorId, real.productId, real.version))
     }
 
     // The twin's own vendor and bus are the firmware's: both questions are about the pad behind it.
@@ -615,6 +647,7 @@ internal class AndroidInputDeviceRepository(
                     // Only an external controller gets one: the internal pad IS the quirk vendor, so
                     // it has no separate real entry to point at, and it is never the one remapped.
                     mappingKey = if (isInternal) null else resolveMappingKey(entry.name, entries),
+                    extrasKey = if (isInternal) null else kernelExtrasKey(entry, entries),
                     stableId = if (isInternal) null else resolveStableId(entry, entries),
                     family = if (isInternal) PadFamily.XBOX else familyOf(entry, entries),
                     connection = if (isInternal) null else connectionOf(entry, entries),

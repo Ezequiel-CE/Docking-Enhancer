@@ -22,7 +22,10 @@ import com.odininputmirror.domain.model.ControllerMapping
 import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
 import com.odininputmirror.domain.model.MirrorStatus
+import com.odininputmirror.domain.model.PadFamily
 import com.odininputmirror.domain.usecase.AutoMirrorDecision
+import com.odininputmirror.quickmenu.OverlayQuickMenu
+import com.odininputmirror.quickmenu.QuickMenuHost
 
 class InputMirrorSupervisorService : Service() {
     @Volatile
@@ -34,6 +37,7 @@ class InputMirrorSupervisorService : Service() {
     private val eventHandler = Handler(Looper.getMainLooper())
     private var displayManager: DisplayManager? = null
     private var inputManager: InputManager? = null
+    private var quickMenu: QuickMenuHost? = null
     // The mirror notice currently on screen; touched only on the main thread.
     private var shownToast: Toast? = null
 
@@ -87,7 +91,12 @@ class InputMirrorSupervisorService : Service() {
         runCatching { startForeground(NOTIFICATION_ID, buildNotification(supervisorState)) }
             .onFailure { AppLog.w(TAG, "Could not enter the foreground", it) }
         registerSystemListeners()
+        quickMenu = QuickMenuHost(this, graph, OverlayQuickMenu(this) { externalFamily() })
     }
+
+    private fun externalFamily(): PadFamily = MirrorStateStore.snapshot.value?.let { snapshot ->
+        snapshot.devices.firstOrNull { it.path == snapshot.status.source }?.family
+    } ?: PadFamily.XBOX
 
     private fun registerSystemListeners() {
         displayManager = getSystemService(DisplayManager::class.java)?.also { manager ->
@@ -149,6 +158,8 @@ class InputMirrorSupervisorService : Service() {
 
     override fun onDestroy() {
         unregisterSystemListeners()
+        quickMenu?.destroy()
+        quickMenu = null
         running = false
         worker?.interrupt()
         worker = null
@@ -203,6 +214,8 @@ class InputMirrorSupervisorService : Service() {
             maxQuickRetries = MAX_QUICK_START_RETRIES,
         )
         val announcer = MirrorStartAnnouncer()
+        val padGoneWatch = PadGoneWatch()
+        val batteryWatch = BatteryWatch()
         val liveSettingsWatch = LiveSettingsWatch()
         var heldGeneration: Long? = null
         var sleepMs = SUPERVISOR_INTERVAL_MS
@@ -265,6 +278,7 @@ class InputMirrorSupervisorService : Service() {
                         )
                     }
                     announce(announcer.next(runningNow))
+                    batteryWatch.next(now, runningNow, padId = null, battery = null)
                     // Switched off by the user: switching back on is a deliberate fresh start, not a
                     // flapping device, so it must not inherit the previous launch's throttle.
                     startGate.reset()
@@ -422,7 +436,17 @@ class InputMirrorSupervisorService : Service() {
                         runningNow,
                     )
                 }
-                announce(announcer.next(runningNow, graph.processRepository.answeredSinceLaunch()))
+                // Leaving the dock takes a USB pad along with the screen: look at the dock again, so that
+                // reads as leaving the dock.
+                val padGone = padGoneWatch.next(decision, settings) && graph.dockStateRepository.isDockActive()
+                announce(announcer.next(runningNow, graph.processRepository.answeredSinceLaunch(), padGone))
+                val source = graph.settingsRepository.getSettings().source
+                batteryWatch.next(
+                    now,
+                    runningNow,
+                    padId = allDevices.firstOrNull { it.path == source }?.let { it.stableId ?: it.guid },
+                    battery = if (runningNow) graph.processRepository.readHeartbeat()?.battery else null,
+                )?.let(::announceBattery)
             } catch (interrupted: InterruptedException) {
                 // onDestroy interrupted us mid-tick (e.g. during shell IO); exit without publishing
                 // a stale Error notification for a service that is already gone.
@@ -498,6 +522,11 @@ class InputMirrorSupervisorService : Service() {
         devices: List<ControllerDevice>,
         mirrorRunning: Boolean,
     ) {
+        val heartbeat = if (mirrorRunning) {
+            runCatching { graph.processRepository.readHeartbeat() }.getOrNull()
+        } else {
+            null
+        }
         MirrorStateStore.publish(
             devices = devices,
             status = MirrorStatus(
@@ -520,13 +549,12 @@ class InputMirrorSupervisorService : Service() {
                 favoriteExternalName = settings.favoriteExternalName,
                 rumble = settings.rumble,
                 rumbleStrength = settings.rumbleStrength,
+                quickMenu = settings.quickMenu,
                 comboTriggers = settings.comboTriggers,
                 console = consoleOptions,
-                rumbleState = if (mirrorRunning) {
-                    runCatching { graph.processRepository.readHeartbeat()?.rumble }.getOrNull()
-                } else {
-                    null
-                },
+                rumbleState = heartbeat?.rumble,
+                battery = heartbeat?.battery,
+                padExtras = heartbeat?.extras,
             ),
         )
     }
@@ -540,9 +568,9 @@ class InputMirrorSupervisorService : Service() {
      */
     private fun mappingFor(devices: List<ControllerDevice>, sourcePath: String?): ControllerMapping {
         if (sourcePath == null) return ControllerMapping()
-        val key = devices.firstOrNull { it.path == sourcePath }?.mappingKey
-            ?: return ControllerMapping()
-        return graph.bindingsFor(key, sourcePath)
+        val device = devices.firstOrNull { it.path == sourcePath }
+        val key = device?.mappingKey ?: return ControllerMapping()
+        return graph.bindingsFor(key, sourcePath, device.extrasKey)
     }
 
     /**
@@ -587,14 +615,27 @@ class InputMirrorSupervisorService : Service() {
         val text = when (notice) {
             MirrorStartAnnouncer.Notice.On -> R.string.mirror_on_notice
             MirrorStartAnnouncer.Notice.Off -> R.string.mirror_off_notice
+            MirrorStartAnnouncer.Notice.Disconnected -> R.string.pad_disconnected_notice
             null -> return
         }
         AppLog.i(TAG, "Mirror notice: $notice")
+        showToast(getString(text), Toast.LENGTH_SHORT)
+    }
+
+    private fun announceBattery(percent: Int) {
+        AppLog.i(TAG, "Battery notice: $percent%")
+        showToast(getString(R.string.pad_battery_notice, percent), Toast.LENGTH_LONG)
+    }
+
+    private fun showToast(text: String, length: Int) {
+        if (!graph.settingsRepository.getSettings().popupMessages) {
+            return
+        }
         eventHandler.post {
             if (running) {
                 runCatching {
                     shownToast?.cancel()
-                    shownToast = Toast.makeText(applicationContext, getString(text), Toast.LENGTH_SHORT)
+                    shownToast = Toast.makeText(applicationContext, text, length)
                         .also { it.show() }
                 }.onFailure { AppLog.w(TAG, "Could not show the mirror notice", it) }
             }

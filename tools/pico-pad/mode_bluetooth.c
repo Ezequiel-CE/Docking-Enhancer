@@ -9,8 +9,10 @@
 
 static bool full;  // long packets, after the host asked for them
 
+// Sony's: the USB mode keeps the fingers.
 static void reset(void) {
     full = false;
+    mode_ps4.reset();
 }
 
 // CRC-32 over the HID transaction byte, which is not part of the packet, and the packet.
@@ -59,7 +61,7 @@ static size_t ps4_next(const struct pad_state *s, uint8_t out[PAD_PACKET_MAX]) {
     out[0] = 0x11;
     out[1] = 0xc0;
     memcpy(out + 3, usb + 1, 63);
-    out[32] = 0x0b;  // on battery, full
+    if (s->battery == BATTERY_AUTO) out[32] = 0x0b;  // on battery, full
     sign(0xa1, out, 78);
     return 78;
 }
@@ -106,20 +108,28 @@ static const uint8_t ps5_desc[] = {
     0xc0,
 };
 
-static size_t ps5_next(const struct pad_state *s, uint8_t out[PAD_PACKET_MAX]) {
+static size_t ps5_wrap(const struct pad_mode *usb_mode, const struct pad_state *s, uint8_t out[PAD_PACKET_MAX]) {
     static uint8_t counter;
     uint8_t usb[PAD_PACKET_MAX];
     if (!full) {
         mode_ps4.next(s, out);  // the short packet is the PS4 one
         return 10;
     }
-    mode_ps5.next(s, usb);
+    usb_mode->next(s, usb);
     memset(out, 0, 78);
     out[0] = 0x31;
     out[1] = (uint8_t)(counter++ << 4 | 1);
     memcpy(out + 2, usb + 1, 63);
     sign(0xa1, out, 78);
     return 78;
+}
+
+static size_t ps5_next(const struct pad_state *s, uint8_t out[PAD_PACKET_MAX]) {
+    return ps5_wrap(&mode_ps5, s, out);
+}
+
+static size_t ps5edge_next(const struct pad_state *s, uint8_t out[PAD_PACKET_MAX]) {
+    return ps5_wrap(&mode_ps5edge, s, out);
 }
 
 static void ps5_out(const uint8_t *p, size_t len) {
@@ -150,6 +160,19 @@ const struct pad_mode mode_ps5bt = {
     .period_ms = 8,
     .reset = reset,
     .next = ps5_next,
+    .out = ps5_out,
+    .feature = ps5_feature,
+};
+
+const struct pad_mode mode_ps5edgebt = {
+    .name = "ps5edgebt",
+    .bluetooth = &(const struct pad_bluetooth){0x054c, 0x0df2, 0x0100, 78},
+    .report_desc = ps5_desc,
+    .report_desc_len = sizeof ps5_desc,
+    .product = "DualSense Edge Wireless Controller",
+    .period_ms = 8,
+    .reset = reset,
+    .next = ps5edge_next,
     .out = ps5_out,
     .feature = ps5_feature,
 };

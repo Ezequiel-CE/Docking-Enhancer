@@ -9,6 +9,7 @@ import com.odininputmirror.domain.model.ComboTrigger
 import com.odininputmirror.domain.model.ComboTriggers
 import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
+import com.odininputmirror.domain.model.PadBattery
 import com.odininputmirror.domain.model.RumbleState
 import com.odininputmirror.domain.repository.MirrorSettingsRepository
 import java.io.ByteArrayInputStream
@@ -191,6 +192,8 @@ class RootMirrorProcessRepositoryTest {
                 homeAsBack = true,
                 comboHoldKillApp = false,
                 virtualMouse = true,
+                touchpadMouse = true,
+                quickMenu = true,
                 comboTriggers = ComboTriggers.DEFAULT.with(ComboAction.BACK, ComboTrigger(listOf(314, 304))),
                 configGeneration = 3L,
             )
@@ -201,9 +204,13 @@ class RootMirrorProcessRepositoryTest {
         assertTrue(config.contains("\"home_as_back\": true"))
         assertTrue(config.contains("\"combo_hold_kill_app\": false"))
         assertTrue(config.contains("\"virtual_mouse\": true"))
+        assertTrue(config.contains("\"touchpad_mouse\": true"))
         assertTrue(config.contains("\"kill_app\": [314, 315]"))
         assertTrue(config.contains("\"mouse\": [314, 318]"))
         assertTrue(config.contains("\"back\": [314, 304]"))
+        assertTrue(config.contains("\"quick_menu\": true"))
+        assertTrue(config.contains("\"menu\": [314, 311]"))
+        assertTrue(shell.launchedDaemons.single().contains(" --menu-file '${files.menuFile.absolutePath}'"))
     }
 
     /**
@@ -295,6 +302,7 @@ class RootMirrorProcessRepositoryTest {
                 configGeneration = 9L,
                 homeAsBack = true,
                 virtualMouse = false,
+                touchpadMouse = true,
                 comboTriggers = ComboTriggers.DEFAULT.with(ComboAction.MOUSE, ComboTrigger(listOf(310, 311))),
             ),
             ControllerMapping(listOf(Binding(ControlRef.button(304), ControlRef.button(307)))),
@@ -306,7 +314,9 @@ class RootMirrorProcessRepositoryTest {
         assertTrue(config.contains("\"generation\": 9"))
         assertTrue(config.contains("\"home_as_back\": true"))
         assertTrue(config.contains("\"virtual_mouse\": false"))
+        assertTrue(config.contains("\"touchpad_mouse\": true"))
         assertTrue(config.contains("\"mouse\": [310, 311]"))
+        assertTrue(config.contains("\"quick_menu\": false"))
         assertTrue(config.contains("\"bindings\": [[0, 304, 0, 0, 307, 0]]"))
         // The reload must never travel through PServer: that queue is serialized process-wide, and
         // keeping a toggle off it is the whole reason the fifo exists.
@@ -351,6 +361,32 @@ class RootMirrorProcessRepositoryTest {
         assertEquals("kernel", parseHeartbeat(listOf("1", "input kernel")).inputDriver)
         // A daemon predating the SDL driver says nothing about it.
         assertNull(parseHeartbeat(listOf("1", "generation 3", "rumble ok")).inputDriver)
+    }
+
+    @Test
+    fun heartbeatReadsTheBattery() {
+        assertEquals(PadBattery(62, charging = false), parseHeartbeat(listOf("1", "battery 62")).battery)
+        assertEquals(PadBattery(100, charging = true), parseHeartbeat(listOf("1", "battery 100 charging")).battery)
+        // An older daemon, a pad that does not say, or something that is not a level.
+        assertNull(parseHeartbeat(listOf("1", "input kernel")).battery)
+        assertNull(parseHeartbeat(listOf("1", "battery soon")).battery)
+        assertNull(parseHeartbeat(listOf("1", "battery 300")).battery)
+    }
+
+    // Target kind 3 is the daemon's "nowhere" (BIND_NONE).
+    @Test
+    fun aSilencedButtonGoesToTheDaemonAsARowOfItsOwn() {
+        val mapping = ControllerMapping(listOf(Binding(ControlRef.button(0x135), ControlRef.button(0x130))), silent = setOf(0x132))
+        assertFalse(ControllerMapping(silent = setOf(0x132)).isEmpty)
+        assertEquals("[0, 309, 0, 0, 304, 0], [0, 306, 0, 3, 0, 0]", mapping.configBindingRows())
+    }
+
+    @Test
+    fun heartbeatNamesTheExtraButtons() {
+        assertEquals(setOf(167, 712), parseHeartbeat(listOf("1", "extras 167 712")).extras)
+        assertEquals(emptySet<Int>(), parseHeartbeat(listOf("1", "extras")).extras)
+        // An older daemon, or a pad the kernel reads: nothing is known, which is not "none".
+        assertNull(parseHeartbeat(listOf("1", "input kernel")).extras)
     }
 
     @Test
@@ -664,6 +700,18 @@ private class FakeSettingsRepository(
 
     override fun setComboHoldKillAppEnabled(enabled: Boolean) {
         state = state.copy(comboHoldKillApp = enabled)
+    }
+
+    override fun setPopupMessagesEnabled(enabled: Boolean) {
+        state = state.copy(popupMessages = enabled)
+    }
+
+    override fun setQuickMenuEnabled(enabled: Boolean) {
+        state = state.copy(quickMenu = enabled)
+    }
+
+    override fun setTouchpadMouseEnabled(enabled: Boolean) {
+        state = state.copy(touchpadMouse = enabled)
     }
 
     override fun setVirtualMouseEnabled(enabled: Boolean) {

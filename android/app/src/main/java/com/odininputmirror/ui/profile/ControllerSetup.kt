@@ -16,9 +16,9 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
- * The controller setup screen as a whole: the pad live, its remaps, and mapping it.
+ * The controller setup screen as a whole: the pad live, its remaps, its extra buttons, and mapping it.
  *
- * The three share the daemon's one log and one capture, so whatever starts or stops one of them goes
+ * They share the daemon's one log and one capture, so whatever starts or stops one of them goes
  * through here, one step at a time and in the order it was asked for. The pad is the one the screen
  * was opened on for as long as it is open: another one connecting meanwhile must not get its mapping
  * replaced by a reset meant for this one.
@@ -27,6 +27,7 @@ class ControllerSetup(
     private val wizard: MappingWizardController,
     private val remaps: RemapController,
     private val test: ControllerTestController,
+    private val extras: ExtraButtonsController,
     private val profiles: ProfileRepository,
     private val settings: MirrorSettingsRepository,
     /** The profile in force for a pad, or null when there is none to know of. BLOCKS. */
@@ -35,19 +36,21 @@ class ControllerSetup(
     /** Called after the pad was put back to its defaults. */
     private val onReset: () -> Unit,
 ) {
-    private class Pad(val name: String, val key: MappingKey)
+    private class Pad(val name: String, val key: MappingKey, val extrasKey: MappingKey?)
 
     private var pad: Pad? = null
     private var hidden = false
     private var starting: Job? = null
     private val turn = Mutex()
 
-    fun open(name: String, key: MappingKey) {
+    /** [extrasKey] is null for a pad whose extra buttons cannot be told. */
+    fun open(name: String, key: MappingKey, extrasKey: MappingKey? = null) {
         if (pad != null) return
-        val opened = Pad(name, key).also { pad = it }
+        val opened = Pad(name, key, extrasKey).also { pad = it }
         step {
             test.open(opened.name)
             remaps.open(opened.name, opened.key)
+            extras.open(opened.extrasKey)
         }
     }
 
@@ -59,6 +62,7 @@ class ControllerSetup(
             wizard.cancelAndWait()
             test.close()
             remaps.close()
+            extras.close()
         }
     }
 
@@ -66,8 +70,11 @@ class ControllerSetup(
      * The pad being mirrored now, or null while there is none. Another one taking over closes the
      * screen: what is pressed on it would be saved as the mapping of the pad this was opened on.
      */
-    fun onPadInUse(key: MappingKey?) {
-        if (key != null && key != (pad ?: return).key) close()
+    fun onPadInUse(key: MappingKey?, extrasKey: MappingKey? = null) {
+        val pad = pad ?: return
+        // Two pads passing as one model share the first key and not the second.
+        val another = extrasKey != null && pad.extrasKey != null && extrasKey != pad.extrasKey
+        if (key != null && (key != pad.key || another)) close()
     }
 
     /**
@@ -102,6 +109,22 @@ class ControllerSetup(
         }
     }
 
+    /** Ask the user to press a button, [checking] or any, and tell them what it arrives as. */
+    fun findButton(checking: Int? = null) {
+        if (pad == null || wizard.state.value.open || starting?.isActive == true) return
+        starting = step {
+            test.pause()
+            extras.find(checking)
+            if (!hidden) test.resume()
+        }
+    }
+
+    fun cancelFind() {
+        starting?.cancel()
+        extras.dismissFinding()
+        step { if (!hidden) test.resume() }
+    }
+
     /** The wizard wrote its profile: back to the live view, which now shows it. */
     fun mappingSaved() {
         val changed = wizard.state.value.wizard.changed
@@ -113,17 +136,20 @@ class ControllerSetup(
 
     /**
      * Put this pad back exactly as the console first detected it: drop the user's own profiles and
-     * every remap, handing it back to the database or the firmware.
+     * every remap, handing it back to the database or the firmware. Its extra buttons do nothing again.
      */
     fun resetToDefault() {
-        val key = pad?.key ?: return
+        val pad = pad ?: return
+        val key = pad.key
         scope.launch {
             withContext(Dispatchers.IO) {
                 profiles.clearUsers(key)
                 profiles.saveRemaps(key, Remaps())
+                pad.extrasKey?.let { profiles.saveExtras(it, profiles.extras(it).cleared()) }
                 settings.bumpConfigGeneration()
             }
             remaps.reload()
+            extras.reload()
             test.say("Every button is back to normal.")
             onReset()
         }

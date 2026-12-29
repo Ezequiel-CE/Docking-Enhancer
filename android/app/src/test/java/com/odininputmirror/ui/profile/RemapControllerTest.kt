@@ -9,8 +9,11 @@ import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
 import com.odininputmirror.domain.model.TargetTraits
 import com.odininputmirror.domain.model.odinFallbackTraits
+import com.odininputmirror.domain.profile.Extras
 import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.profile.RoleTarget
+import com.odininputmirror.domain.profile.SideButton
+import com.odininputmirror.domain.profile.sideButtons
 import com.odininputmirror.domain.profile.UserProfile
 import com.odininputmirror.domain.repository.InputDeviceRepository
 import com.odininputmirror.domain.repository.MirrorSettingsRepository
@@ -46,6 +49,14 @@ class RemapControllerTest {
     private fun openAndAwait() {
         controller.open("Pad", key)
         awaitUntil { controller.state.value.open }
+    }
+
+    // Only what the console's own controller can send reaches a game.
+    @Test
+    fun l4AndR4AreOfferedWhereTheConsoleHasThem() {
+        openAndAwait()
+        assertEquals(SideButton.entries, controller.state.value.sides)
+        assertEquals(emptyList<SideButton>(), sideButtons(odinFallbackTraits().copy(keys = setOf(0x130))))
     }
 
     @Test
@@ -198,6 +209,9 @@ class RemapControllerTest {
         override fun clearUsers(key: MappingKey) = Unit
         override fun remaps(key: MappingKey) = stored
         override fun saveRemaps(key: MappingKey, remaps: Remaps) { stored = remaps }
+        val extras = java.util.concurrent.ConcurrentHashMap<MappingKey, Extras>()
+        override fun extras(key: MappingKey) = extras[key] ?: Extras()
+        override fun saveExtras(key: MappingKey, extras: Extras) { this.extras[key] = extras }
         override fun isMigrated(key: MappingKey) = true
         override fun markMigrated(key: MappingKey, lost: Int) = Unit
         override fun migrationLost(key: MappingKey) = 0
@@ -212,6 +226,9 @@ class RemapControllerTest {
         override fun setHomeAsBackEnabled(enabled: Boolean) = Unit
         override fun setComboHoldKillAppEnabled(enabled: Boolean) = Unit
         override fun setVirtualMouseEnabled(enabled: Boolean) = Unit
+        override fun setTouchpadMouseEnabled(enabled: Boolean) = Unit
+        override fun setQuickMenuEnabled(enabled: Boolean) = Unit
+        override fun setPopupMessagesEnabled(enabled: Boolean) = Unit
         override fun setRumbleEnabled(enabled: Boolean) = Unit
         override fun setRumbleStrength(percent: Int) = Unit
         override fun setComboTrigger(action: ComboAction, trigger: ComboTrigger) = Unit

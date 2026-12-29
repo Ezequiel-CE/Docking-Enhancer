@@ -13,6 +13,7 @@ class GetMirrorStatusUseCase(
     operator fun invoke(): MirrorStatus {
         val running = mirrorProcessRepository.isRunning()
         val settings = mirrorSettingsRepository.getSettings()
+        val heartbeat = if (running) mirrorProcessRepository.readHeartbeat() else null
         return MirrorStatus(
             running = running,
             expectedRunning = settings.expectedRunning,
@@ -33,8 +34,11 @@ class GetMirrorStatusUseCase(
             favoriteExternalName = settings.favoriteExternalName,
             rumble = settings.rumble,
             rumbleStrength = settings.rumbleStrength,
+            quickMenu = settings.quickMenu,
             comboTriggers = settings.comboTriggers,
-            rumbleState = if (running) mirrorProcessRepository.readHeartbeat()?.rumble else null,
+            rumbleState = heartbeat?.rumble,
+            battery = heartbeat?.battery,
+            padExtras = heartbeat?.extras,
         )
     }
 }

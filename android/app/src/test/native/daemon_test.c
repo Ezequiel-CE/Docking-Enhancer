@@ -13,6 +13,7 @@
 #define main input_mirror_main
 #include "../../main/native/input_mirror.c"
 #undef main
+#include "../../main/native/battery.c"
 #include "../../main/native/capture.c"
 #include "../../main/native/combos.c"
 #include "../../main/native/config.c"
@@ -22,10 +23,13 @@
 #include "../../main/native/motor_out.c"
 #include "../../main/native/mouse.c"
 #include "../../main/native/pad_out.c"
+#include "../../main/native/quick_menu.c"
+#include "../../main/native/gamesir.c"
 #include "../../main/native/rumble_sink.c"
 #include "../../main/native/sdl_map.c"
 #include "../../main/native/sdl_resolve.c"
 #include "../../main/native/sdl_scan.c"
+#include "../../main/native/touchpad.c"
 #include "../../main/native/usb_state.c"
 #include "../../main/native/vibrate_setting.c"
 
@@ -63,6 +67,7 @@ static void fresh_state(struct mirror_state *s) {
     s->kill_app_trigger = TRIGGER_DEFAULT_KILL_APP;
     s->mouse_trigger = TRIGGER_DEFAULT_MOUSE;
     s->back_trigger = TRIGGER_DEFAULT_BACK;
+    s->paddles_fd = -1;
     int fds[2];
     if (pipe(fds) != 0) {
         perror("pipe");
@@ -1390,12 +1395,11 @@ static void test_sdl_pump_interval_backs_off_when_idle(void) {
     CHECK(sdl_pump_interval_ms(600000) == 8);
 }
 
-static void test_sdl_map_drops_touchpad(void) {
+static void test_sdl_map_drops_what_it_does_not_carry(void) {
     struct sdl_map_state st;
     sdl_map_init(&st);
     struct input_event out[4];
-    CHECK(sdl_map_button(&st, 20, 1, out, 4) == 0);  // TOUCHPAD
-    CHECK(sdl_map_button(&st, 16, 1, out, 4) == 0);  // RIGHT_PADDLE1
+    CHECK(sdl_map_button(&st, 21, 1, out, 4) == 0);  // MISC2
     CHECK(sdl_map_axis(9, 5, out, 4) == 0);
 }
 
@@ -1403,9 +1407,9 @@ static void test_sdl_map_drops_touchpad(void) {
 // one in Select's place sends the touchpad click, and Capture sends Share. Only that pad is swapped,
 // told apart by the device version in its GUID (0x0179): SDL names every pad with these ids "PS4
 // Controller", so the name CRC is the same for all. A real DualShock (measured: 0x0100) keeps Share as
-// Select and its touchpad click dropped.
+// Select and its touchpad click apart.
 static void test_sdl_map_gamesir_ps4_swaps_select_and_capture(void) {
-    CHECK(sdl_map_quirks_for_guid("03008fe54c050000cc09000079016800") == SDLM_QUIRK_TOUCHPAD_IS_SELECT);
+    CHECK(sdl_map_quirks_for_guid("03008fe54c050000cc09000079016800") & SDLM_QUIRK_TOUCHPAD_IS_SELECT);
     CHECK(sdl_map_quirks_for_guid("03008fe54c050000cc09000000016800") == 0);  // a real DualShock 4
     CHECK(sdl_map_quirks_for_guid("05008fe54c050000cc09000000016800") == 0);  // ... over Bluetooth
     CHECK(sdl_map_quirks_for_guid("03008fe55e0400008e02000014010000") == 0);  // same CRC, other ids
@@ -1415,13 +1419,59 @@ static void test_sdl_map_gamesir_ps4_swaps_select_and_capture(void) {
     sdl_map_init(&st);
     struct input_event out[4];
     CHECK(sdl_map_button(&st, 4, 1, out, 4) == 1 && out[0].code == BTN_SELECT);  // BACK, a real DualShock
-    CHECK(sdl_map_button(&st, 20, 1, out, 4) == 0);
+    CHECK(sdl_map_button(&st, 20, 1, out, 4) == 1 && out[0].code == SDLM_CODE_TOUCHPAD);
 
     sdl_map_set_quirks(&st, SDLM_QUIRK_TOUCHPAD_IS_SELECT);
     CHECK(sdl_map_button(&st, 20, 1, out, 4) == 1 && out[0].type == EV_KEY && out[0].code == BTN_SELECT && out[0].value == 1);
     CHECK(sdl_map_button(&st, 20, 0, out, 4) == 1 && out[0].code == BTN_SELECT && out[0].value == 0);
     CHECK(sdl_map_button(&st, 4, 1, out, 4) == 1 && out[0].code == KEY_RECORD);
     CHECK(sdl_map_button(&st, 6, 1, out, 4) == 1 && out[0].code == BTN_START);
+}
+
+// Measured by USB (2026-12-28): its right paddle is a touch of a touchpad it does not have, always at
+// (480, 466) of 1920 by 942. As a touch it would move the pointer.
+static void a_gamesirs_paddle_is_no_finger(void) {
+    const char *gamesir = "03008fe54c050000cc09000079016800";
+    int quirks = sdl_map_quirks_for_guid(gamesir);
+    CHECK(quirks & SDLM_QUIRK_TOUCH_IS_R4);
+    struct sdl_map_state st;
+    struct input_event out[SDLM_TOUCH_EVENTS];
+    sdl_map_init(&st);
+    CHECK(sdl_map_pad_touch(&st, 0, SDLM_TOUCH_DOWN, 0.25f, 0.5f, out, SDLM_TOUCH_EVENTS) == 4 && out[0].type == EV_ABS);
+    sdl_map_set_quirks(&st, quirks);
+    CHECK(sdl_map_pad_touch(&st, 0, SDLM_TOUCH_DOWN, 0.25f, 466 / 920.0f, out, SDLM_TOUCH_EVENTS) == 1);
+    CHECK(out[0].type == EV_KEY && out[0].code == BTN_TRIGGER_HAPPY5 && out[0].value == 1);
+    CHECK(sdl_map_pad_touch(&st, 0, SDLM_TOUCH_MOVE, 0.25f, 466 / 920.0f, out, SDLM_TOUCH_EVENTS) == 0);
+    CHECK(sdl_map_pad_touch(&st, 0, SDLM_TOUCH_UP, 0.25f, 466 / 920.0f, out, SDLM_TOUCH_EVENTS) == 1 && out[0].value == 0);
+    // Anywhere else nobody knows what it is, and it is still no finger.
+    CHECK(sdl_map_pad_touch(&st, 0, SDLM_TOUCH_DOWN, 0.75f, 0.5f, out, SDLM_TOUCH_EVENTS) == 0);
+    CHECK(sdl_map_pad_touch(&st, 0, SDLM_TOUCH_UP, 0.75f, 0.5f, out, SDLM_TOUCH_EVENTS) == 0);
+    char line[64];
+    sdl_map_extras_line(quirks, 1u << 4, line, sizeof(line));
+    CHECK(strcmp(line, "extras 167 708\n") == 0);
+}
+
+// Reports captured from the pad (GameSir-Tegenaria Lite, 3537:1093, 2026-12-28), cut to what is read.
+static void a_gamesirs_own_channel_gives_its_paddles(void) {
+    unsigned char report[64] = {0x10, 0x14, 0, 0, 0x06, 0x09};
+    struct input_event out[4];
+    unsigned char held = 0;
+    CHECK(gamesir_paddles(&held, report, sizeof(report), out) == 0);
+    report[14] = 0x04;
+    CHECK(gamesir_paddles(&held, report, sizeof(report), out) == 2);
+    CHECK(out[0].type == EV_KEY && out[0].code == BTN_TRIGGER_HAPPY7 && out[0].value == 1 && out[1].type == EV_SYN);
+    CHECK(gamesir_paddles(&held, report, sizeof(report), out) == 0);  // still held
+    report[14] = 0x08;
+    CHECK(gamesir_paddles(&held, report, sizeof(report), out) == 3);
+    CHECK(out[0].code == BTN_TRIGGER_HAPPY7 && out[0].value == 0 && out[1].code == BTN_TRIGGER_HAPPY5 && out[1].value == 1);
+    report[14] = 0x01;  // its M key, which is the pad's own
+    CHECK(gamesir_paddles(&held, report, sizeof(report), out) == 2 && out[0].value == 0);
+    CHECK(gamesir_paddles(&held, report, sizeof(report), out) == 0);
+    report[0] = 0x81;
+    report[14] = 0x04;
+    CHECK(gamesir_paddles(&held, report, sizeof(report), out) == 0);
+    report[0] = 0x10;
+    CHECK(gamesir_paddles(&held, report, 14, out) == 0);
 }
 
 // The list shows the brand and, in parentheses, the pad it passes as: "GameSir (PS4)" for a pad
@@ -1637,7 +1687,12 @@ static int fake_sdl_scan(int settle_ms, const char *skip, sdl_scan_emit emit, vo
     snprintf(fake_sdl_skip, sizeof(fake_sdl_skip), "%s", skip != NULL ? skip : "");
     return 0;
 }
-static const struct sdl_ops fake_sdl_ops = {fake_sdl_start, fake_sdl_rumble, fake_sdl_stop, fake_sdl_scan};
+static struct battery fake_sdl_battery = {-1, 0};
+static struct battery fake_sdl_read_battery(void) {
+    return fake_sdl_battery;
+}
+static const struct sdl_ops fake_sdl_ops = {fake_sdl_start, fake_sdl_rumble, fake_sdl_stop, fake_sdl_scan,
+                                            fake_sdl_read_battery};
 const struct sdl_ops *sdl = &fake_sdl_ops;
 
 static void sdl_events_reach_the_target(void) {
@@ -2041,6 +2096,131 @@ static void heartbeat_lists_the_open_pad(void) {
     write_heartbeat(&s);
     read_whole(beat, text, sizeof(text));
     CHECK(strstr(text, "\npad\t") == NULL);
+    if (s.heartbeat_fd >= 0) close(s.heartbeat_fd);
+    unlink(beat);
+}
+
+// ---- the pad's battery ------------------------------------------------------------------------
+
+// A power supply as the kernel lays it out, under the class and, with `hid`, under the pad's HID device.
+static void make_supply(const char *root, const char *hid, const char *name, const char *scope, const char *capacity,
+                        const char *status) {
+    char dir[256], rel[300];
+    if (hid != NULL) {
+        snprintf(rel, sizeof(rel), "%s/power_supply", hid);
+        make_dir(root, rel);
+        snprintf(dir, sizeof(dir), "%s/power_supply/%s", hid, name);
+    } else {
+        make_dir(root, "class/power_supply");
+        snprintf(dir, sizeof(dir), "class/power_supply/%s", name);
+    }
+    make_dir(root, dir);
+    if (scope != NULL) {
+        snprintf(rel, sizeof(rel), "%s/scope", dir);
+        put(root, rel, scope);
+    }
+    snprintf(rel, sizeof(rel), "%s/capacity", dir);
+    put(root, rel, capacity);
+    snprintf(rel, sizeof(rel), "%s/status", dir);
+    put(root, rel, status);
+}
+
+static void battery_of_the_pads_own_hid_device(void) {
+    char root[] = "/tmp/batteryXXXXXX";
+    make_hid_sysfs(root);
+    make_supply(root, "devices/hid0", "whatever", "Device\n", "62\n", "Discharging\n");
+    struct battery b = battery_read_sysfs(root, "event9");
+    CHECK(b.percent == 62 && b.charging == 0);
+}
+
+// The 8BitDo has said 116. A full pad on its cable is not running out either.
+static void battery_is_clamped_and_full_counts_as_charging(void) {
+    char root[] = "/tmp/batteryXXXXXX";
+    make_hid_sysfs(root);
+    make_supply(root, "devices/hid0", "b", "Device\n", "116\n", "Full\n");
+    struct battery b = battery_read_sysfs(root, "event9");
+    CHECK(b.percent == 100 && b.charging == 1);
+}
+
+// The firmware's twin has no HID device; what it shares with the real pad is the uniq.
+static void battery_of_a_twin_is_found_by_uniq(void) {
+    char root[] = "/tmp/batteryXXXXXX";
+    make_hid_sysfs(root);
+    put(root, "devices/virtual/input30/uniq", "E4:17:D8:01:02:03\n");
+    make_supply(root, NULL, "battery", NULL, "77\n", "Discharging\n");
+    make_supply(root, NULL, "hid-aa:aa:aa:aa:aa:aa-battery", "Device\n", "11\n", "Discharging\n");
+    CHECK(battery_read_sysfs(root, "event30").percent == -1);
+    make_supply(root, NULL, "sony_controller_battery_e4:17:d8:01:02:03", "Device\n", "45\n", "Charging\n");
+    struct battery b = battery_read_sysfs(root, "event30");
+    CHECK(b.percent == 45 && b.charging == 1);
+}
+
+static void battery_is_never_the_consoles(void) {
+    char root[] = "/tmp/batteryXXXXXX";
+    make_hid_sysfs(root);
+    make_supply(root, NULL, "battery", NULL, "77\n", "Discharging\n");
+    // No uniq, or one so short it could sit in any name: no match by name.
+    CHECK(battery_read_sysfs(root, "event30").percent == -1);
+    put(root, "devices/virtual/input30/uniq", "battery\n");
+    CHECK(battery_read_sysfs(root, "event30").percent == -1);
+    // Nor one that hangs from the pad's device but does not say it powers a peripheral.
+    make_supply(root, "devices/hid0", "bms", "System\n", "77\n", "Discharging\n");
+    CHECK(battery_read_sysfs(root, "event9").percent == -1);
+}
+
+// The kernel says "Unknown" with a capacity of 0 until the pad has reported one.
+static void battery_not_reported_yet_is_unknown(void) {
+    char root[] = "/tmp/batteryXXXXXX";
+    make_hid_sysfs(root);
+    make_supply(root, "devices/hid0", "b", "Device\n", "0\n", "Unknown\n");
+    CHECK(battery_read_sysfs(root, "event9").percent == -1);
+}
+
+static void battery_is_read_again_soon_when_it_matters(void) {
+    struct battery_pace pace;
+    battery_pace_init(&pace);
+    const struct battery none = {-1, 0}, fine = {60, 0}, low = {18, 0}, empty = {5, 0}, plugged = {5, 1};
+    // Nothing said yet: asked again shortly, but not for ever.
+    for (int i = 0; i < 6; i++) CHECK(battery_pace_next(&pace, none) == 5000);
+    CHECK(battery_pace_next(&pace, none) == 60000);
+    CHECK(battery_pace_next(&pace, fine) == 60000);
+    // Each threshold crossed is confirmed once, then back to the slow rate.
+    CHECK(battery_pace_next(&pace, low) == 5000);
+    CHECK(battery_pace_next(&pace, low) == 60000);
+    CHECK(battery_pace_next(&pace, empty) == 5000);
+    CHECK(battery_pace_next(&pace, empty) == 60000);
+    CHECK(battery_pace_next(&pace, plugged) == 60000);
+}
+
+static void heartbeat_carries_the_battery(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    char beat[64], text[1024];
+    temp_path(beat, sizeof(beat), "battery_beat");
+    s.heartbeat_file_path = beat;
+    s.heartbeat_fd = -1;
+    s.sdl_active = 1;
+    snprintf(s.open_pad, sizeof(s.open_pad), "pad\tsdl:x\n");
+    write_heartbeat(&s);
+    read_whole(beat, text, sizeof(text));
+    CHECK(strstr(text, "battery") == NULL);
+    fake_sdl_battery = (struct battery){62, 0};
+    write_heartbeat(&s);
+    read_whole(beat, text, sizeof(text));
+    CHECK(strstr(text, "\nbattery 62\npad\t") != NULL);
+    fake_sdl_battery = (struct battery){100, 1};
+    write_heartbeat(&s);
+    read_whole(beat, text, sizeof(text));
+    CHECK(strstr(text, "\nbattery 100 charging\npad\t") != NULL);
+    fake_sdl_battery = (struct battery){-1, 0};
+
+    // The kernel path has its own reading, and never SDL's.
+    s.sdl_active = 0;
+    battery_publish((struct battery){9, 0});
+    write_heartbeat(&s);
+    read_whole(beat, text, sizeof(text));
+    CHECK(strstr(text, "\nbattery 9\n") != NULL);
+    battery_publish((struct battery){-1, 0});
     if (s.heartbeat_fd >= 0) close(s.heartbeat_fd);
     unlink(beat);
 }
@@ -2836,6 +3016,27 @@ static void a_node_is_recorded_before_it_is_hidden(void) {
     unlink(record_path);
 }
 
+static void a_node_put_back_for_a_pad_that_just_left_does_not_stay(void) {
+    char staged[64];
+    struct hidden_node node;
+    memset(&node, 0, sizeof(node));
+    temp_path(staged, sizeof(staged), "staged");
+    temp_path(node.path, sizeof(node.path), "event");
+    unlink(node.path);
+    FILE *f = fopen(staged, "w");
+    CHECK(f != NULL);
+    if (f != NULL) fclose(f);
+    node.rdev = makedev(1, 3);  // /dev/null: a device that is there
+    put_node_back(staged, &node);
+    CHECK(access(node.path, F_OK) == 0);
+    unlink(node.path);
+    node.rdev = makedev(13, 4000);  // an input device that is gone
+    put_node_back(staged, &node);
+    CHECK(access(node.path, F_OK) != 0);
+    unlink(node.path);
+    unlink(staged);
+}
+
 static void the_heartbeat_tells_opening_from_running(void) {
     struct mirror_state s;
     init_state(&s);
@@ -2854,6 +3055,956 @@ static void the_heartbeat_tells_opening_from_running(void) {
     }
     remove_run_files(&s, NULL);
     CHECK(access(path, F_OK) != 0);
+}
+
+// ---- the touchpad as a mouse ----------------------------------------------------------------------
+
+static int pointer_read_fd = -1;
+static int pointers_made = 0;
+static int fake_pointer(void) {
+    int fds[2];
+    if (pipe(fds) != 0) {
+        perror("pipe");
+        exit(2);
+    }
+    fcntl(fds[0], F_SETFL, O_NONBLOCK);
+    if (pointer_read_fd >= 0) close(pointer_read_fd);
+    pointer_read_fd = fds[0];
+    pointers_made++;
+    return fds[1];
+}
+
+static int read_pointer(struct input_event *out, int max) {
+    ssize_t got = read(pointer_read_fd, out, sizeof(*out) * (size_t)max);
+    return got <= 0 ? 0 : (int)(got / (ssize_t)sizeof(*out));
+}
+
+// A mirror of a pad with a touchpad, with the option as given and a pointer the test can read.
+static void touch_state(struct mirror_state *s, int on) {
+    fresh_state(s);
+    make_pointer = fake_pointer;
+    pointers_made = 0;
+    s->sdl_active = 1;
+    s->has_touchpad = 1;
+    struct config next;
+    running_config(s, &next);
+    next.touchpad_mouse = on;
+    apply_config(s, &next);
+}
+
+static void set_touchpad(struct mirror_state *s, int on) {
+    struct config next;
+    running_config(s, &next);
+    next.touchpad_mouse = on;
+    apply_config(s, &next);
+}
+
+static void send_event(struct mirror_state *s, unsigned short type, unsigned short code, int value) {
+    struct input_event ev = {.type = type, .code = code, .value = value};
+    CHECK(process_event(s, &ev) == 0);
+}
+
+// One report of one finger, as the SDL thread writes it.
+static void touch(struct mirror_state *s, int finger, enum sdl_map_touch_phase phase, float x, float y) {
+    struct input_event out[4];
+    int n = sdl_map_touch(finger, phase, x, y, out, 4);
+    CHECK(n > 0);
+    for (int i = 0; i < n; i++) {
+        CHECK(process_event(s, &out[i]) == 0);
+    }
+    send_event(s, EV_SYN, SYN_REPORT, 0);
+}
+
+static int sum_of(const struct input_event *ev, int count, unsigned short code) {
+    int sum = 0;
+    for (int i = 0; i < count; i++) {
+        if (ev[i].type == EV_REL && ev[i].code == code) sum += ev[i].value;
+    }
+    return sum;
+}
+
+static void a_finger_moves_the_pointer_without_a_jump(void) {
+    struct mirror_state s;
+    touch_state(&s, 1);
+    struct input_event out[32];
+    touch(&s, 0, SDLM_TOUCH_DOWN, 0.5f, 0.5f);
+    CHECK(read_pointer(out, 32) == 0);  // laying it down moves nothing
+    touch(&s, 0, SDLM_TOUCH_MOVE, 0.55f, 0.4f);
+    int n = read_pointer(out, 32);
+    CHECK(sum_of(out, n, REL_X) == 96 && sum_of(out, n, REL_Y) == -108);
+    CHECK(n > 0 && out[n - 1].type == EV_SYN);
+    touch(&s, 0, SDLM_TOUCH_UP, 0.55f, 0.4f);
+    touch(&s, 0, SDLM_TOUCH_DOWN, 0.1f, 0.9f);  // somewhere else: still no jump
+    CHECK(read_pointer(out, 32) == 0);
+    CHECK(!find_event(out, n, EV_KEY, BTN_LEFT, 1));  // and a tap is no click
+}
+
+static void the_rest_of_the_pad_keeps_playing(void) {
+    struct mirror_state s;
+    touch_state(&s, 1);
+    touch(&s, 0, SDLM_TOUCH_DOWN, 0.5f, 0.5f);
+    struct input_event out[16];
+    read_target(out, 16);
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    touch(&s, 0, SDLM_TOUCH_MOVE, 0.6f, 0.5f);
+    int n = read_target(out, 16);
+    CHECK(find_event(out, n, EV_KEY, BTN_SOUTH, 1));
+    for (int i = 0; i < n; i++) {
+        CHECK(out[i].type != EV_ABS);  // no touch ever reaches the game
+    }
+}
+
+static void two_fingers_scroll(void) {
+    struct mirror_state s;
+    touch_state(&s, 1);
+    struct input_event out[64];
+    touch(&s, 0, SDLM_TOUCH_DOWN, 0.4f, 0.2f);
+    touch(&s, 1, SDLM_TOUCH_DOWN, 0.6f, 0.2f);
+    for (int i = 1; i <= 10; i++) {
+        touch(&s, 0, SDLM_TOUCH_MOVE, 0.4f, 0.2f + 0.05f * (float)i);
+        touch(&s, 1, SDLM_TOUCH_MOVE, 0.6f, 0.2f + 0.05f * (float)i);
+    }
+    int n = read_pointer(out, 64);
+    CHECK(sum_of(out, n, REL_WHEEL) == 9);  // half the pad down: the content follows the fingers
+    CHECK(sum_of(out, n, REL_X) == 0 && sum_of(out, n, REL_Y) == 0);
+    // One finger lifts first. The other, still sliding, must not drag the pointer.
+    touch(&s, 1, SDLM_TOUCH_UP, 0.6f, 0.7f);
+    touch(&s, 0, SDLM_TOUCH_MOVE, 0.5f, 0.9f);
+    CHECK(read_pointer(out, 64) == 0);
+    touch(&s, 0, SDLM_TOUCH_UP, 0.5f, 0.9f);
+    touch(&s, 0, SDLM_TOUCH_DOWN, 0.5f, 0.5f);
+    touch(&s, 0, SDLM_TOUCH_MOVE, 0.6f, 0.5f);
+    n = read_pointer(out, 64);
+    CHECK(sum_of(out, n, REL_X) == 192);  // all lifted: one finger points again
+}
+
+static void the_touchpad_press_is_a_left_click(void) {
+    struct mirror_state s;
+    touch_state(&s, 1);
+    struct input_event out[16];
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 1);
+    int n = read_pointer(out, 16);
+    CHECK(find_event(out, n, EV_KEY, BTN_LEFT, 1));
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 0);
+    n = read_pointer(out, 16);
+    CHECK(find_event(out, n, EV_KEY, BTN_LEFT, 0));
+    CHECK(read_target(out, 16) == 0);  // never the game's
+}
+
+static void the_option_off_ignores_the_touchpad(void) {
+    struct mirror_state s;
+    touch_state(&s, 0);
+    CHECK(pointers_made == 0);
+    touch(&s, 0, SDLM_TOUCH_DOWN, 0.5f, 0.5f);
+    touch(&s, 0, SDLM_TOUCH_MOVE, 0.9f, 0.5f);
+    CHECK(s.mouse.uinput_fd == -1);
+    // Turned on with the finger down: what it moved before is not owed.
+    set_touchpad(&s, 1);
+    CHECK(pointers_made == 1);
+    struct input_event out[16];
+    touch(&s, 0, SDLM_TOUCH_MOVE, 0.9f, 0.55f);
+    int n = read_pointer(out, 16);
+    CHECK(sum_of(out, n, REL_X) == 0 && sum_of(out, n, REL_Y) == 54);
+}
+
+static void a_pad_without_a_touchpad_gets_no_pointer(void) {
+    struct mirror_state s;
+    touch_state(&s, 0);
+    s.has_touchpad = 0;
+    set_touchpad(&s, 1);
+    CHECK(pointers_made == 0);
+}
+
+// Adding or removing an input device cuts a vibration in progress, so the pointer is made once.
+static void one_pointer_serves_the_touchpad_and_mouse_mode(void) {
+    struct mirror_state s;
+    touch_state(&s, 1);
+    CHECK(pointers_made == 1);
+    enter_mouse_mode(&s);
+    CHECK(s.mouse.mode == 1 && pointers_made == 1);
+    leave_mouse_mode(&s);
+    CHECK(s.mouse.mode == 0 && s.mouse.uinput_fd >= 0);
+    enter_mouse_mode(&s);
+    CHECK(pointers_made == 1);
+    set_touchpad(&s, 0);  // Mouse mode still needs it
+    CHECK(s.mouse.uinput_fd >= 0);
+    leave_mouse_mode(&s);
+    CHECK(s.mouse.uinput_fd == -1);
+}
+
+static void turning_the_option_off_lets_go_of_the_click(void) {
+    struct mirror_state s;
+    touch_state(&s, 1);
+    struct input_event out[16];
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 1);
+    read_pointer(out, 16);
+    set_touchpad(&s, 0);
+    int n = read_pointer(out, 16);
+    CHECK(find_event(out, n, EV_KEY, BTN_LEFT, 0));
+    CHECK(s.mouse.uinput_fd == -1);
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 0);  // its release means nothing now
+}
+
+static void a_click_held_two_ways_ends_with_the_last(void) {
+    struct mirror_state s;
+    touch_state(&s, 1);
+    struct input_event out[32];
+    enter_mouse_mode(&s);
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 1);
+    read_pointer(out, 32);
+    send_event(&s, EV_KEY, BTN_SOUTH, 0);
+    int n = read_pointer(out, 32);
+    CHECK(!find_event(out, n, EV_KEY, BTN_LEFT, 0));
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    leave_mouse_mode(&s);  // A's share ends here, the touchpad's does not
+    n = read_pointer(out, 32);
+    CHECK(!find_event(out, n, EV_KEY, BTN_LEFT, 0));
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 0);
+    n = read_pointer(out, 32);
+    CHECK(find_event(out, n, EV_KEY, BTN_LEFT, 0));
+}
+
+static void the_end_of_the_run_lets_go_of_the_click(void) {
+    struct mirror_state s;
+    touch_state(&s, 1);
+    struct input_event out[16];
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 1);
+    read_pointer(out, 16);
+    mouse_destroy(&s.mouse);
+    int n = read_pointer(out, 16);
+    CHECK(find_event(out, n, EV_KEY, BTN_LEFT, 0));
+}
+
+static void the_config_carries_the_touchpad_option(void) {
+    struct config current, next;
+    default_config(&current);
+    read_triggers("{\"generation\": 1, \"touchpad_mouse\": true}", &current, &next);
+    CHECK(next.touchpad_mouse == 1);
+    current.touchpad_mouse = 1;
+    read_triggers("{\"generation\": 2}", &current, &next);
+    CHECK(next.touchpad_mouse == 1);
+    read_triggers("{\"generation\": 3, \"touchpad_mouse\": false}", &current, &next);
+    CHECK(next.touchpad_mouse == 0);
+}
+
+// ---- extra buttons --------------------------------------------------------------------------------
+
+static void extra_buttons_have_codes_of_their_own(void) {
+    struct sdl_map_state st;
+    sdl_map_init(&st);
+    struct input_event out[4];
+    CHECK(sdl_map_button(&st, 16, 1, out, 4) == 1 && out[0].code == BTN_TRIGGER_HAPPY5);  // right, upper
+    CHECK(sdl_map_button(&st, 17, 1, out, 4) == 1 && out[0].code == BTN_TRIGGER_HAPPY7);  // left, upper
+    CHECK(sdl_map_button(&st, 18, 1, out, 4) == 1 && out[0].code == BTN_TRIGGER_HAPPY6);  // right, lower
+    CHECK(sdl_map_button(&st, 19, 1, out, 4) == 1 && out[0].code == BTN_TRIGGER_HAPPY8);  // left, lower
+    CHECK(sdl_map_is_extra(KEY_RECORD) && sdl_map_is_extra(BTN_TRIGGER_HAPPY5) && sdl_map_is_extra(SDLM_CODE_TOUCHPAD));
+    CHECK(!sdl_map_is_extra(BTN_SOUTH) && !sdl_map_is_extra(BTN_MODE) && !sdl_map_is_extra(BTN_SELECT));
+}
+
+static void the_heartbeat_line_names_the_pads_extras(void) {
+    char line[64];
+    unsigned standard = 0x7fff;  // every button up to the d-pad
+    sdl_map_extras_line(0, standard, line, sizeof(line));
+    CHECK(strcmp(line, "extras\n") == 0);
+    sdl_map_extras_line(0, standard | 1u << 20, line, sizeof(line));
+    CHECK(strcmp(line, "extras 712\n") == 0);
+    sdl_map_extras_line(0, standard | 0x1fu << 15, line, sizeof(line));
+    CHECK(strcmp(line, "extras 167 708 710 709 711\n") == 0);
+    // The GameSir as a PS4: its touchpad click is Select, and its Capture comes as Share.
+    sdl_map_extras_line(SDLM_QUIRK_TOUCHPAD_IS_SELECT, standard | 1u << 20, line, sizeof(line));
+    CHECK(strcmp(line, "extras 167\n") == 0);
+}
+
+static void heartbeat_carries_the_extras_of_an_sdl_pad(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    char beat[64], text[1024];
+    temp_path(beat, sizeof(beat), "extras_beat");
+    s.heartbeat_file_path = beat;
+    s.heartbeat_fd = -1;
+    s.sdl_active = 1;
+    snprintf(s.extras, sizeof(s.extras), "extras 712\n");
+    snprintf(s.open_pad, sizeof(s.open_pad), "pad\tsdl:x\n");
+    write_heartbeat(&s);
+    read_whole(beat, text, sizeof(text));
+    CHECK(strstr(text, "\nextras 712\npad\t") != NULL);
+    s.sdl_active = 0;
+    write_heartbeat(&s);
+    read_whole(beat, text, sizeof(text));
+    CHECK(strstr(text, "extras") == NULL);
+    if (s.heartbeat_fd >= 0) close(s.heartbeat_fd);
+    unlink(beat);
+}
+
+static void an_unassigned_extra_never_reaches_the_game(void) {
+    struct mirror_state s;
+    touch_state(&s, 0);
+    struct input_event out[16];
+    send_event(&s, EV_KEY, KEY_RECORD, 1);
+    send_event(&s, EV_KEY, KEY_RECORD, 0);
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY5, 1);
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 1);
+    CHECK(read_target(out, 16) == 0);
+    // A pad the kernel reads has codes of its own, and nothing is known about them.
+    s.sdl_active = 0;
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY5, 1);
+    CHECK(read_target(out, 16) == 1);
+}
+
+static void an_extra_shares_its_target_with_the_real_button(void) {
+    struct mirror_state s;
+    touch_state(&s, 0);
+    struct binding paddle_to_a = {BIND_KEY, BTN_TRIGGER_HAPPY5, 0, BIND_KEY, BTN_SOUTH, 0};
+    mapping_load(&s.mapping, &paddle_to_a, 1);
+    struct input_event out[16];
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY5, 1);
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    int n = read_target(out, 16);
+    CHECK(find_event(out, n, EV_KEY, BTN_SOUTH, 1));
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY5, 0);
+    n = read_target(out, 16);
+    CHECK(!find_event(out, n, EV_KEY, BTN_SOUTH, 0));
+    send_event(&s, EV_KEY, BTN_SOUTH, 0);
+    n = read_target(out, 16);
+    CHECK(find_event(out, n, EV_KEY, BTN_SOUTH, 0));
+}
+
+// How the app keeps an unassigned button of a pad the kernel reads from the game.
+static void a_row_to_nowhere_silences_its_button(void) {
+    struct config current, next;
+    default_config(&current);
+    read_triggers("{\"generation\": 1, \"mapping\": {\"bindings\": [[0, 306, 0, 3, 0, 0]]}}", &current, &next);
+    CHECK(next.binding_count == 1);
+    struct mirror_state s;
+    touch_state(&s, 0);
+    s.sdl_active = 0;
+    mapping_load(&s.mapping, next.bindings, next.binding_count);
+    struct input_event out[16];
+    send_event(&s, EV_KEY, BTN_C, 1);
+    send_event(&s, EV_KEY, BTN_C, 0);
+    CHECK(read_target(out, 16) == 0);
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    CHECK(read_target(out, 16) == 1);
+}
+
+static void an_extra_works_in_a_combo(void) {
+    struct mirror_state s;
+    touch_state(&s, 0);
+    s.combo_hold_kill_app = 1;
+    s.kill_app_trigger = pair(BTN_TRIGGER_HAPPY5, SDLM_CODE_TOUCHPAD);
+    commands_run = 0;
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY5, 1);
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 1);
+    s.kill_combo.armed_at_ms -= COMBO_HOLD_KILL_APP_MS + 1;
+    maybe_fire_kill_combo(&s);
+    CHECK(commands_run == 1);
+}
+
+static void a_lost_gamesir_channel_lets_its_paddles_go(void) {
+    struct mirror_state s;
+    struct input_event out[8];
+    touch_state(&s, 0);
+    struct binding row = {BIND_KEY, BTN_TRIGGER_HAPPY7, 0, BIND_KEY, BTN_SOUTH, 0};
+    mapping_load(&s.mapping, &row, 1);
+    int fds[2];
+    CHECK(pipe(fds) == 0);
+    fcntl(fds[0], F_SETFL, O_NONBLOCK);
+    s.paddles_fd = fds[0];
+    unsigned char report[64] = {0x10};
+    report[14] = 0x04;
+    CHECK(write(fds[1], report, sizeof(report)) == sizeof(report));
+    read_paddles(&s);
+    int n = read_target(out, 8);
+    CHECK(find_event(out, n, EV_KEY, BTN_SOUTH, 1));
+    read_paddles(&s);
+    CHECK(s.paddles_fd >= 0);  // nothing to read is not an end
+    close(fds[1]);
+    read_paddles(&s);
+    n = read_target(out, 8);
+    CHECK(find_event(out, n, EV_KEY, BTN_SOUTH, 0));
+    CHECK(s.paddles_fd < 0);
+}
+
+static void put_bytes(const char *root, const char *rel, const void *bytes, size_t size) {
+    char path[512];
+    snprintf(path, sizeof(path), "%s/%s", root, rel);
+    FILE *f = fopen(path, "wb");
+    CHECK(f != NULL && fwrite(bytes, 1, size, f) == size);
+    if (f != NULL) fclose(f);
+}
+
+static void the_gamesir_channel_is_found_beside_its_pad(void) {
+    char root[] = "/tmp/gamesirXXXXXX";
+    CHECK(mkdtemp(root) != NULL);
+    const char *dirs[] = {"dev", "dev/1-1", "dev/1-1/1-1:1.1", "dev/1-1/1-1:1.1/hid1", "dev/1-1/1-1:1.2", "dev/1-1/1-1:1.2/hid2",
+                          "dev/1-12", "dev/1-12/hid3", "class", "class/hidraw", "class/hidraw/hidraw1",
+                          "class/hidraw/hidraw2", "class/hidraw/hidraw3"};
+    for (size_t i = 0; i < sizeof(dirs) / sizeof(dirs[0]); i++) make_dir(root, dirs[i]);
+    const unsigned char keyboard[] = {0x05, 0x01, 0x09, 0x06}, own[] = {0x06, 0xf0, 0xff, 0x09, 0x40, 0xa1, 0x01, 0x85, 0x10, 0xc0};
+    put_bytes(root, "dev/1-1/1-1:1.1/hid1/report_descriptor", keyboard, sizeof(keyboard));
+    put_bytes(root, "dev/1-1/1-1:1.2/hid2/report_descriptor", own, sizeof(own));
+    put_bytes(root, "dev/1-12/hid3/report_descriptor", own, sizeof(own));  // another pad's
+    link_to(root, "class/hidraw/hidraw1/device", "dev/1-1/1-1:1.1/hid1");
+    link_to(root, "class/hidraw/hidraw2/device", "dev/1-1/1-1:1.2/hid2");
+    link_to(root, "class/hidraw/hidraw3/device", "dev/1-12/hid3");
+    char pad[512], out[64];
+    snprintf(pad, sizeof(pad), "%s/dev/1-1", root);
+    CHECK(gamesir_channel(root, pad, out, sizeof(out)) == 0 && strcmp(out, "/dev/hidraw2") == 0);
+    snprintf(pad, sizeof(pad), "%s/dev/1-2", root);
+    CHECK(gamesir_channel(root, pad, out, sizeof(out)) != 0);
+    CHECK(gamesir_channel(root, "", out, sizeof(out)) != 0);
+}
+
+// What a GameSir gives Android, measured on an Odin: one interface, where the channel comes after a
+// keyboard and a mouse. Windows shows the three apart.
+static void the_gamesir_channel_is_found_behind_a_keyboard(void) {
+    static const unsigned char whole[] = {
+        0x05, 0x01, 0x09, 0x06, 0xa1, 0x01, 0x85, 0x03, 0x05, 0x07, 0x19, 0xe0, 0x29, 0xe7, 0x15, 0x00,
+        0x25, 0x01, 0x75, 0x01, 0x95, 0x08, 0x81, 0x02, 0x75, 0x08, 0x95, 0x01, 0x81, 0x01, 0x05, 0x07,
+        0x19, 0x00, 0x2a, 0xff, 0x00, 0x15, 0x00, 0x26, 0xff, 0x00, 0x75, 0x08, 0x95, 0x06, 0x81, 0x00,
+        0x05, 0x08, 0x19, 0x01, 0x29, 0x03, 0x25, 0x01, 0x75, 0x01, 0x95, 0x03, 0x91, 0x02, 0x95, 0x05,
+        0x91, 0x01, 0xc0, 0x05, 0x01, 0x09, 0x02, 0xa1, 0x01, 0x85, 0x09, 0x09, 0x01, 0xa1, 0x00, 0x05,
+        0x09, 0x19, 0x01, 0x29, 0x05, 0x15, 0x00, 0x25, 0x01, 0x95, 0x05, 0x75, 0x01, 0x81, 0x02, 0x95,
+        0x01, 0x75, 0x03, 0x81, 0x01, 0x05, 0x01, 0x09, 0x30, 0x09, 0x31, 0x16, 0x01, 0x80, 0x26, 0xff,
+        0x7f, 0x75, 0x10, 0x95, 0x02, 0x81, 0x06, 0x09, 0x38, 0x15, 0x81, 0x25, 0x7f, 0x75, 0x08, 0x95,
+        0x01, 0x81, 0x06, 0x95, 0x01, 0x81, 0x03, 0xc0, 0xc0, 0x06, 0xf0, 0xff, 0x09, 0x40, 0xa1, 0x01,
+        0x06, 0x00, 0xff, 0x09, 0x00, 0x85, 0x10, 0x15, 0x00, 0x26, 0xff, 0x00, 0x35, 0x00, 0x46, 0xff,
+        0x00, 0x75, 0x08, 0x95, 0x3f, 0x81, 0x02, 0x85, 0x0f, 0x09, 0x22, 0x95, 0x3f, 0x91, 0x02, 0xc0,
+    };
+    CHECK(sizeof(whole) == 176 && gamesir_describes_channel(whole, sizeof(whole)));
+    CHECK(!gamesir_describes_channel(whole, 138));       // the keyboard and the mouse alone
+    CHECK(!gamesir_describes_channel(whole, 150));       // cut before the report's number
+    CHECK(!gamesir_describes_channel(whole, 0));
+    // The same bytes as a value are no page.
+    static const unsigned char value[] = {0x27, 0x06, 0xf0, 0xff, 0x00, 0xa1, 0x01, 0x85, 0x10, 0xc0};
+    CHECK(!gamesir_describes_channel(value, sizeof(value)));
+}
+
+
+// ---- shortcuts and the quick menu -----------------------------------------------------------------
+
+static struct binding row_of(unsigned short code, unsigned short shortcut) {
+    return (struct binding){BIND_KEY, code, 0, BIND_SHORTCUT, shortcut, 0};
+}
+
+static void shortcut_state(struct mirror_state *s, enum shortcut shortcut) {
+    touch_state(s, 0);
+    struct binding row = row_of(BTN_TRIGGER_HAPPY7, (unsigned short)shortcut);
+    mapping_load(&s->mapping, &row, 1);
+    run_command = keep_command;
+    last_command[0] = '\0';
+}
+
+static void the_config_carries_shortcuts(void) {
+    struct config current, next;
+    default_config(&current);
+    read_triggers("{\"generation\": 1, \"bindings\": [[0, 306, 0, 4, 6, 0], [0, 309, 0, 4, 7, 0], [0, 309, 0, 4, 0, 0], [1, 0, 1, 4, 2, 0]]}",
+                  &current, &next);
+    CHECK(next.binding_count == 1);
+    CHECK(next.bindings[0].target_kind == BIND_SHORTCUT && next.bindings[0].target_code == SHORTCUT_CLOSE_APP);
+}
+
+static void a_shortcut_runs_once_and_the_game_sees_nothing(void) {
+    static const struct {
+        enum shortcut id;
+        const char *command;
+    } taps[] = {{SHORTCUT_BACK, "input keyevent 4"}, {SHORTCUT_HOME, "input keyevent 3"}, {SHORTCUT_RECENTS, "input keyevent 187"}};
+    for (size_t i = 0; i < sizeof(taps) / sizeof(taps[0]); i++) {
+        struct mirror_state s;
+        struct input_event out[16];
+        shortcut_state(&s, taps[i].id);
+        send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY7, 1);
+        CHECK(strcmp(last_command, taps[i].command) == 0);
+        last_command[0] = '\0';
+        send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY7, 2);
+        send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY7, 0);
+        CHECK(last_command[0] == '\0');
+        CHECK(read_target(out, 16) == 0);
+    }
+    run_command = record_command;
+}
+
+// The settings can change while it is down: the release belongs to the press, whatever the table says.
+static void a_shortcut_dropped_mid_press_still_swallows_its_release(void) {
+    struct mirror_state s;
+    struct input_event out[16];
+    shortcut_state(&s, SHORTCUT_BACK);
+    s.sdl_active = 0;
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY7, 1);
+    mapping_load(&s.mapping, NULL, 0);
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY7, 0);
+    CHECK(read_target(out, 16) == 0);
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY7, 1);
+    CHECK(read_target(out, 16) == 1);
+    run_command = record_command;
+}
+
+static void close_app_needs_three_seconds(void) {
+    struct mirror_state s;
+    shortcut_state(&s, SHORTCUT_CLOSE_APP);
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY7, 1);
+    maybe_fire_close_shortcut(&s);
+    CHECK(last_command[0] == '\0');
+    CHECK(compute_loop_timeout(&s) <= 50);
+    if (s.close_armed_at_ms != 0) s.close_armed_at_ms -= COMBO_HOLD_KILL_APP_MS + 1;
+    maybe_fire_close_shortcut(&s);
+    CHECK(strstr(last_command, "force-stop") != NULL);
+    last_command[0] = '\0';
+    maybe_fire_close_shortcut(&s);
+    CHECK(last_command[0] == '\0');  // once per hold
+
+    // Let go too soon.
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY7, 0);
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY7, 1);
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY7, 0);
+    if (s.close_armed_at_ms != 0) s.close_armed_at_ms -= COMBO_HOLD_KILL_APP_MS + 1;
+    maybe_fire_close_shortcut(&s);
+    CHECK(last_command[0] == '\0');
+    run_command = record_command;
+}
+
+// With the combo off too: assigning the button is asking for it.
+static void the_mouse_shortcut_turns_the_mode_on_and_off(void) {
+    struct mirror_state s;
+    shortcut_state(&s, SHORTCUT_MOUSE);
+    CHECK(!s.virtual_mouse);
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY7, 1);
+    CHECK(s.mouse.mode);
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY7, 0);
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY7, 1);
+    CHECK(!s.mouse.mode);
+    run_command = record_command;
+}
+
+// Mouse mode has two ways in and two ways out, the combo and a button: whichever is used, the sticks move
+// the pointer and scroll. The pad is the 8BitDo over its dongle, whose right stick is Z and RZ.
+static void toggle_mouse_by(struct mirror_state *s, int button) {
+    if (button) {
+        send_event(s, EV_KEY, BTN_C, 1);
+        send_event(s, EV_KEY, BTN_C, 0);
+        return;
+    }
+    send_event(s, EV_KEY, BTN_SELECT, 1);
+    send_event(s, EV_KEY, BTN_THUMBR, 1);
+    s->mouse_combo.armed_at_ms -= MOUSE_TOGGLE_HOLD_MS + 1;
+    maybe_toggle_mouse_mode(s);
+    send_event(s, EV_KEY, BTN_THUMBR, 0);
+    send_event(s, EV_KEY, BTN_SELECT, 0);
+}
+
+static void both_ways_into_mouse_mode_scroll(void) {
+    for (int way = 0; way < 4; way++) {
+        struct mirror_state s;
+        touch_state(&s, 0);
+        s.sdl_active = 0;
+        s.has_touchpad = 0;
+        s.virtual_mouse = 1;
+        static const unsigned short sticks[] = {ABS_X, ABS_Y, ABS_Z, ABS_RZ};
+        for (int i = 0; i < 4; i++) {
+            s.source_axes[sticks[i]] = (struct axis_range){.present = 1, .minimum = 0, .maximum = 255, .rest = 128};
+        }
+        s.target_axes[ABS_X] = s.target_axes[ABS_Y] = s.target_axes[ABS_Z] = s.target_axes[ABS_RZ] =
+            (struct axis_range){.present = 1, .minimum = -32768, .maximum = 32767, .rest = 0};
+        mouse_bind_axis_ranges(&s.mouse, s.source_axes);
+        struct binding row = row_of(BTN_C, SHORTCUT_MOUSE);
+        mapping_load(&s.mapping, &row, 1);
+        for (int round = 0; round < 3; round++) {
+            toggle_mouse_by(&s, way & 1);
+            CHECK(s.mouse.mode);
+            struct input_event out[64];
+            s.mouse.cursor_nudge_until_ms = 0;
+            read_pointer(out, 64);
+            send_event(&s, EV_ABS, ABS_RZ, 0);
+            CHECK(compute_loop_timeout(&s) == MOUSE_FRAME_INTERVAL_MS);
+            for (int i = 0; i < 10; i++) {
+                s.mouse.last_frame_ms = 0;
+                mouse_emit_frame(&s.mouse);
+            }
+            int n = read_pointer(out, 64);
+            CHECK(sum_of(out, n, REL_WHEEL) >= 2);
+            send_event(&s, EV_ABS, ABS_RZ, 128);
+            toggle_mouse_by(&s, way >> 1);
+            CHECK(!s.mouse.mode && s.mouse.uinput_fd == -1);
+        }
+    }
+}
+
+static void a_capture_forgets_a_shortcut_held_into_it(void) {
+    struct mirror_state s;
+    shortcut_state(&s, SHORTCUT_CLOSE_APP);
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY7, 1);
+    begin_capture(&s, CAPTURE_BUTTON);
+    if (s.close_armed_at_ms != 0) s.close_armed_at_ms -= COMBO_HOLD_KILL_APP_MS + 1;
+    maybe_fire_close_shortcut(&s);
+    CHECK(last_command[0] == '\0');
+    CHECK(!s.shortcut_down[BTN_TRIGGER_HAPPY7]);
+    run_command = record_command;
+}
+
+static char menu_path[] = "/tmp/menu_logXXXXXX";
+static void menu_state(struct mirror_state *s) {
+    static int made = 0;
+    if (!made) {
+        close(mkstemp(menu_path));
+        made = 1;
+    }
+    unlink(menu_path);
+    shortcut_state(s, SHORTCUT_QUICK_MENU);
+    s->menu.log_path = menu_path;
+    for (int i = 0; i < 2; i++) {
+        unsigned short code = i == 0 ? ABS_X : ABS_Y;
+        s->source_axes[code] = s->target_axes[code] = (struct axis_range){.present = 1, .minimum = -32768, .maximum = 32767, .rest = 0};
+        unsigned short hat = i == 0 ? ABS_HAT0X : ABS_HAT0Y;
+        s->source_axes[hat] = s->target_axes[hat] = (struct axis_range){.present = 1, .minimum = -1, .maximum = 1, .rest = 0};
+    }
+}
+
+static int menu_log_is(const char *expected) {
+    char text[512];
+    read_whole(menu_path, text, sizeof(text));
+    // The first line carries when it opened, which is what tells one opening from the next.
+    if (strncmp(text, "open ", 5) != 0) return 0;
+    char *rest = strchr(text, '\n');
+    if (rest == NULL || strcmp(rest + 1, expected) != 0) {
+        fprintf(stderr, "  menu log: %s\n", text);
+        return 0;
+    }
+    return 1;
+}
+
+static void tap_shortcut(struct mirror_state *s) {
+    send_event(s, EV_KEY, BTN_TRIGGER_HAPPY7, 1);
+    send_event(s, EV_KEY, BTN_TRIGGER_HAPPY7, 0);
+}
+
+static void the_open_menu_takes_the_controller(void) {
+    struct mirror_state s;
+    struct input_event out[32];
+    menu_state(&s);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    send_event(&s, EV_ABS, ABS_X, 32767);
+    read_target(out, 32);
+    tap_shortcut(&s);
+    CHECK(s.menu.open);
+    // What the game held is let go.
+    int n = read_target(out, 32);
+    CHECK(find_event(out, n, EV_KEY, BTN_TR, 0));
+    CHECK(find_event(out, n, EV_ABS, ABS_X, 0));
+
+    send_event(&s, EV_KEY, BTN_TR, 0);
+    send_event(&s, EV_ABS, ABS_X, 0);
+    send_event(&s, EV_ABS, ABS_HAT0Y, 1);
+    send_event(&s, EV_ABS, ABS_HAT0Y, 0);
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    send_event(&s, EV_KEY, BTN_SOUTH, 0);
+    send_event(&s, EV_ABS, ABS_Y, -30000);
+    send_event(&s, EV_ABS, ABS_Y, -31000);
+    send_event(&s, EV_ABS, ABS_Y, 0);
+    send_event(&s, EV_KEY, BTN_EAST, 1);
+    CHECK(read_target(out, 32) == 0);
+    CHECK(menu_log_is("down 1\ndown 0\na 1\na 0\nup 1\nup 0\nb 1\n"));
+
+    run_control(&s, parse_control("menu close"), NULL);
+    CHECK(!s.menu.open);
+    send_event(&s, EV_KEY, BTN_EAST, 0);
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    n = read_target(out, 32);
+    CHECK(find_event(out, n, EV_KEY, BTN_SOUTH, 1));
+    run_command = record_command;
+}
+
+static void what_opened_the_menu_closes_it(void) {
+    struct mirror_state s;
+    menu_state(&s);
+    tap_shortcut(&s);
+    tap_shortcut(&s);
+    CHECK(!s.menu.open);
+    CHECK(menu_log_is("close\n"));
+
+    s.quick_menu = 1;
+    s.menu_trigger = TRIGGER_DEFAULT_MENU;
+    for (int i = 0; i < 2; i++) {
+        send_event(&s, EV_KEY, BTN_SELECT, 1);
+        send_event(&s, EV_KEY, BTN_TR, 1);
+        maybe_toggle_menu(&s);
+        CHECK(s.menu.open == i);
+        CHECK(compute_loop_timeout(&s) <= 50);
+        s.menu_combo.armed_at_ms -= MENU_HOLD_MS + 1;
+        maybe_toggle_menu(&s);
+        CHECK(s.menu.open == !i);
+        send_event(&s, EV_KEY, BTN_TR, 0);
+        send_event(&s, EV_KEY, BTN_SELECT, 0);
+    }
+    run_command = record_command;
+}
+
+// R1 alone asks for the notification shade in mouse mode; as half of the menu's combo it must not.
+static void the_menu_combo_leaves_the_shade_alone_in_mouse_mode(void) {
+    struct mirror_state s;
+    menu_state(&s);
+    s.quick_menu = 1;
+    s.menu_trigger = TRIGGER_DEFAULT_MENU;
+    enter_mouse_mode(&s);
+    send_event(&s, EV_KEY, BTN_SELECT, 1);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    CHECK(last_command[0] == '\0');
+    s.menu_combo.armed_at_ms -= MENU_HOLD_MS + 1;
+    maybe_toggle_menu(&s);
+    CHECK(s.menu.open);
+    close_menu(&s, 1);
+    send_event(&s, EV_KEY, BTN_TR, 0);
+    send_event(&s, EV_KEY, BTN_SELECT, 0);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    CHECK(strstr(last_command, "statusbar") != NULL);
+    leave_mouse_mode(&s);
+    run_command = record_command;
+}
+
+// What the game has been told since the last look, as "code value" pairs, reports left out.
+static const char *game_heard(void) {
+    static char text[256];
+    struct input_event out[32];
+    int n = read_target(out, 32);
+    text[0] = '\0';
+    for (int i = 0; i < n; i++) {
+        if (out[i].type != EV_KEY) continue;
+        size_t used = strlen(text);
+        snprintf(text + used, sizeof(text) - used, "%x %d,", out[i].code, out[i].value);
+    }
+    return text;
+}
+
+static void tap_time_passes(struct mirror_state *s) {
+    s->menu_tap.release_at_ms = now_ms() - 1;
+    finish_menu_tap(s);
+}
+
+static void combo_state(struct mirror_state *s) {
+    menu_state(s);
+    s->quick_menu = 1;
+    s->menu_trigger = TRIGGER_DEFAULT_MENU;
+}
+
+// Select + R1 is Save state in many RetroArch setups: opening the menu must not press it.
+static void the_menu_combo_opens_without_the_game_hearing_it(void) {
+    struct mirror_state s;
+    combo_state(&s);
+    send_event(&s, EV_KEY, BTN_SELECT, 1);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    CHECK(strcmp(game_heard(), "13a 1,") == 0);
+    s.menu_combo.armed_at_ms -= MENU_HOLD_MS + 1;
+    maybe_toggle_menu(&s);
+    CHECK(s.menu.open);
+    send_event(&s, EV_KEY, BTN_TR, 0);
+    send_event(&s, EV_KEY, BTN_SELECT, 0);
+    CHECK(strcmp(game_heard(), "13a 0,") == 0);
+    close_menu(&s, 1);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    CHECK(strcmp(game_heard(), "137 1,") == 0);
+    run_command = record_command;
+}
+
+static void a_short_menu_combo_reaches_the_game_as_a_tap(void) {
+    struct mirror_state s;
+    combo_state(&s);
+    send_event(&s, EV_KEY, BTN_SELECT, 1);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    game_heard();
+    send_event(&s, EV_KEY, BTN_TR, 0);
+    CHECK(strcmp(game_heard(), "137 1,") == 0);  // a game that looks once a frame has to find it down
+    CHECK(compute_loop_timeout(&s) <= MENU_TAP_MS);
+    send_event(&s, EV_KEY, BTN_SELECT, 0);  // both let go of at once: Select stays for the whole tap
+    CHECK(strcmp(game_heard(), "") == 0);
+    tap_time_passes(&s);
+    CHECK(strcmp(game_heard(), "137 0,13a 0,") == 0);
+    CHECK(!s.menu.open);
+
+    // Select let go of first, R1 still down.
+    send_event(&s, EV_KEY, BTN_SELECT, 1);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    send_event(&s, EV_KEY, BTN_SELECT, 0);
+    CHECK(strcmp(game_heard(), "13a 1,137 1,") == 0);
+    tap_time_passes(&s);
+    CHECK(strcmp(game_heard(), "13a 0,") == 0);
+    send_event(&s, EV_KEY, BTN_TR, 0);
+    CHECK(strcmp(game_heard(), "137 0,") == 0);
+    run_command = record_command;
+}
+
+static void quick_taps_of_the_menu_combo_all_count(void) {
+    struct mirror_state s;
+    combo_state(&s);
+    send_event(&s, EV_KEY, BTN_SELECT, 1);
+    for (int i = 0; i < 2; i++) {
+        send_event(&s, EV_KEY, BTN_TR, 1);
+        send_event(&s, EV_KEY, BTN_TR, 0);
+    }
+    tap_time_passes(&s);
+    CHECK(strcmp(game_heard(), "13a 1,137 1,137 0,137 1,137 0,") == 0);
+    run_command = record_command;
+}
+
+static void a_button_is_held_back_only_for_the_menu_combo(void) {
+    struct mirror_state s;
+    combo_state(&s);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    CHECK(strcmp(game_heard(), "137 1,") == 0);
+    send_event(&s, EV_KEY, BTN_TR, 0);
+    CHECK(strcmp(game_heard(), "137 0,") == 0);
+    send_event(&s, EV_KEY, BTN_SELECT, 1);
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    CHECK(strcmp(game_heard(), "13a 1,130 1,") == 0);
+    send_event(&s, EV_KEY, BTN_SOUTH, 0);
+    s.quick_menu = 0;
+    game_heard();
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    CHECK(strcmp(game_heard(), "137 1,") == 0);
+
+    // The user's own pair, in either order: what completes it waits.
+    combo_state(&s);
+    s.menu_trigger = pair(BTN_TL, BTN_TR);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    send_event(&s, EV_KEY, BTN_TL, 1);
+    CHECK(strcmp(game_heard(), "137 1,") == 0);
+
+    // The menu switched off meanwhile: nothing is waiting for it any more.
+    struct config next;
+    running_config(&s, &next);
+    next.binding_count = s.mapping.count;
+    memcpy(next.bindings, s.mapping.entries, sizeof(next.bindings[0]) * (size_t)s.mapping.count);
+    next.quick_menu = 0;
+    apply_config(&s, &next);
+    CHECK(strcmp(game_heard(), "136 1,") == 0);
+    send_event(&s, EV_KEY, BTN_TL, 0);
+    CHECK(strcmp(game_heard(), "136 0,") == 0);
+    run_command = record_command;
+}
+
+// A new table of buttons in the middle of the tap: its releases are still owed to the game.
+static void a_table_changed_mid_tap_leaves_nothing_held(void) {
+    struct mirror_state s;
+    combo_state(&s);
+    send_event(&s, EV_KEY, BTN_SELECT, 1);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    send_event(&s, EV_KEY, BTN_TR, 0);
+    send_event(&s, EV_KEY, BTN_SELECT, 0);
+    struct config next;
+    running_config(&s, &next);
+    next.binding_count = 1;
+    next.bindings[0] = row_of(BTN_TL, SHORTCUT_BACK);
+    apply_config(&s, &next);
+    CHECK(!s.key_down[BTN_TR] && !s.key_down[BTN_SELECT]);
+    run_command = record_command;
+}
+
+static void a_short_menu_combo_still_opens_the_shade_in_mouse_mode(void) {
+    struct mirror_state s;
+    combo_state(&s);
+    enter_mouse_mode(&s);
+    send_event(&s, EV_KEY, BTN_SELECT, 1);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    CHECK(last_command[0] == '\0');
+    send_event(&s, EV_KEY, BTN_TR, 0);
+    CHECK(strstr(last_command, "statusbar") != NULL);
+    leave_mouse_mode(&s);
+    run_command = record_command;
+}
+
+static void the_menu_combo_is_off_until_asked_for(void) {
+    struct mirror_state s;
+    menu_state(&s);
+    s.menu_trigger = TRIGGER_DEFAULT_MENU;
+    send_event(&s, EV_KEY, BTN_SELECT, 1);
+    send_event(&s, EV_KEY, BTN_TR, 1);
+    s.menu_combo.armed_at_ms -= MENU_HOLD_MS + 1;
+    maybe_toggle_menu(&s);
+    CHECK(!s.menu.open);
+    struct config current, next;
+    default_config(&current);
+    read_triggers("{\"generation\": 1}", &current, &next);
+    CHECK(!next.quick_menu && trigger_same(&next.menu_trigger, &TRIGGER_DEFAULT_MENU));
+    read_triggers("{\"generation\": 1, \"quick_menu\": true, \"menu\": [310, 311]}", &current, &next);
+    CHECK(next.quick_menu && next.menu_trigger.codes[0] == 310);
+    apply_config(&s, &next);
+    CHECK(s.quick_menu && s.menu_trigger.codes[1] == 311);
+    run_command = record_command;
+}
+
+// The app may be gone, or not allowed to draw: the controller must not stay mute.
+static void a_menu_nobody_shows_gives_the_controller_back(void) {
+    struct mirror_state s;
+    struct input_event out[16];
+    menu_state(&s);
+    tap_shortcut(&s);
+    CHECK(!quick_menu_expired(&s.menu, now_ms()));
+    CHECK(compute_loop_timeout(&s) <= 500);
+    s.menu.alive_ms -= QUICK_MENU_ALIVE_MS + 1;
+    run_control(&s, parse_control("menu keep"), NULL);
+    CHECK(!quick_menu_expired(&s.menu, now_ms()));
+    s.menu.alive_ms -= QUICK_MENU_ALIVE_MS + 1;
+    CHECK(quick_menu_expired(&s.menu, now_ms()));
+    close_menu(&s, 1);
+    CHECK(menu_log_is("close\n"));
+    read_target(out, 16);
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    CHECK(read_target(out, 16) == 1);
+    // A late order of an app that did not notice.
+    run_control(&s, parse_control("menu keep"), NULL);
+    CHECK(!s.menu.open);
+    run_command = record_command;
+}
+
+static void nothing_else_fires_under_the_menu(void) {
+    struct mirror_state s;
+    menu_state(&s);
+    struct binding rows[2] = {row_of(BTN_TRIGGER_HAPPY7, SHORTCUT_QUICK_MENU), row_of(BTN_TRIGGER_HAPPY5, SHORTCUT_HOME)};
+    mapping_load(&s.mapping, rows, 2);
+    s.home_as_back = s.combo_hold_kill_app = s.virtual_mouse = 1;
+    tap_shortcut(&s);
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY5, 1);
+    send_event(&s, EV_KEY, BTN_TRIGGER_HAPPY5, 0);
+    send_event(&s, EV_KEY, BTN_MODE, 1);
+    send_event(&s, EV_KEY, BTN_MODE, 0);
+    send_event(&s, EV_KEY, BTN_SELECT, 1);
+    send_event(&s, EV_KEY, BTN_START, 1);
+    CHECK(!hold_combo_pending(&s.kill_combo));
+    CHECK(last_command[0] == '\0');
+    tap_shortcut(&s);
+    CHECK(!s.menu.open);
+    send_event(&s, EV_KEY, BTN_START, 0);
+    send_event(&s, EV_KEY, BTN_START, 1);
+    CHECK(!hold_combo_pending(&s.kill_combo));  // Select was pressed inside the menu
+    run_command = record_command;
+}
+
+// A swap made from the menu itself would turn the A that made it into the B that closes it.
+static void the_menu_reads_the_buttons_as_they_were_when_it_opened(void) {
+    struct mirror_state s;
+    menu_state(&s);
+    struct binding swapped[3] = {row_of(BTN_TRIGGER_HAPPY7, SHORTCUT_QUICK_MENU),
+                                 {BIND_KEY, BTN_SOUTH, 0, BIND_KEY, BTN_EAST, 0},
+                                 {BIND_KEY, BTN_EAST, 0, BIND_KEY, BTN_SOUTH, 0}};
+    tap_shortcut(&s);
+    mapping_load(&s.mapping, swapped, 3);
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    CHECK(menu_log_is("a 1\n"));
+    tap_shortcut(&s);
+    send_event(&s, EV_KEY, BTN_SOUTH, 0);
+    tap_shortcut(&s);
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    CHECK(menu_log_is("b 1\n"));
+    run_command = record_command;
+}
+
+static void a_capture_closes_the_menu(void) {
+    struct mirror_state s;
+    menu_state(&s);
+    tap_shortcut(&s);
+    begin_capture(&s, CAPTURE_BUTTON);
+    CHECK(!s.menu.open);
+    CHECK(menu_log_is("close\n"));
+    run_command = record_command;
 }
 
 int main(void) {
@@ -2918,7 +4069,7 @@ int main(void) {
         {"sdl map trigger range", test_sdl_map_trigger_range},
         {"sdl map face buttons match the odin", test_sdl_map_face_buttons_match_the_odin},
         {"sdl pump interval backs off when idle", test_sdl_pump_interval_backs_off_when_idle},
-        {"sdl map drops touchpad", test_sdl_map_drops_touchpad},
+        {"sdl map drops what it does not carry", test_sdl_map_drops_what_it_does_not_carry},
         {"sdl map gamesir ps4 swaps select and capture", test_sdl_map_gamesir_ps4_swaps_select_and_capture},
         {"sdl map display name", test_sdl_map_display_name},
         {"sdl axis ranges cover sticks and triggers", test_sdl_axis_ranges_cover_sticks_and_triggers},
@@ -2928,6 +4079,11 @@ int main(void) {
         {"usb numbers roundtrip", test_usb_numbers_roundtrip},
         {"two identical pads resolve by path", two_identical_pads_resolve_by_path},
         {"sdl events reach the target", sdl_events_reach_the_target},
+        {"a gamesirs paddle is no finger", a_gamesirs_paddle_is_no_finger},
+        {"a gamesirs own channel gives its paddles", a_gamesirs_own_channel_gives_its_paddles},
+        {"the gamesir channel is found beside its pad", the_gamesir_channel_is_found_beside_its_pad},
+        {"the gamesir channel is found behind a keyboard", the_gamesir_channel_is_found_behind_a_keyboard},
+        {"a lost gamesir channel lets its paddles go", a_lost_gamesir_channel_lets_its_paddles_go},
         {"sdl removed ends the run", sdl_removed_ends_the_run},
         {"sdl rumble goes to sdl", sdl_rumble_goes_to_sdl},
         {"scan passes the skip path", scan_passes_the_skip_path},
@@ -2983,6 +4139,53 @@ int main(void) {
         {"dropped events are caught up", dropped_events_are_caught_up},
         {"a node is recorded before it is hidden", a_node_is_recorded_before_it_is_hidden},
         {"the heartbeat tells opening from running", the_heartbeat_tells_opening_from_running},
+        {"battery of the pads own hid device", battery_of_the_pads_own_hid_device},
+        {"battery is clamped and full counts as charging", battery_is_clamped_and_full_counts_as_charging},
+        {"battery of a twin is found by uniq", battery_of_a_twin_is_found_by_uniq},
+        {"battery is never the consoles", battery_is_never_the_consoles},
+        {"battery not reported yet is unknown", battery_not_reported_yet_is_unknown},
+        {"battery is read again soon when it matters", battery_is_read_again_soon_when_it_matters},
+        {"heartbeat carries the battery", heartbeat_carries_the_battery},
+        {"a finger moves the pointer without a jump", a_finger_moves_the_pointer_without_a_jump},
+        {"the rest of the pad keeps playing", the_rest_of_the_pad_keeps_playing},
+        {"a node put back for a pad that just left does not stay", a_node_put_back_for_a_pad_that_just_left_does_not_stay},
+        {"two fingers scroll", two_fingers_scroll},
+        {"the touchpad press is a left click", the_touchpad_press_is_a_left_click},
+        {"the option off ignores the touchpad", the_option_off_ignores_the_touchpad},
+        {"a pad without a touchpad gets no pointer", a_pad_without_a_touchpad_gets_no_pointer},
+        {"one pointer serves the touchpad and mouse mode", one_pointer_serves_the_touchpad_and_mouse_mode},
+        {"turning the option off lets go of the click", turning_the_option_off_lets_go_of_the_click},
+        {"a click held two ways ends with the last", a_click_held_two_ways_ends_with_the_last},
+        {"the end of the run lets go of the click", the_end_of_the_run_lets_go_of_the_click},
+        {"the config carries the touchpad option", the_config_carries_the_touchpad_option},
+        {"extra buttons have codes of their own", extra_buttons_have_codes_of_their_own},
+        {"the heartbeat line names the pads extras", the_heartbeat_line_names_the_pads_extras},
+        {"heartbeat carries the extras of an sdl pad", heartbeat_carries_the_extras_of_an_sdl_pad},
+        {"an unassigned extra never reaches the game", an_unassigned_extra_never_reaches_the_game},
+        {"an extra shares its target with the real button", an_extra_shares_its_target_with_the_real_button},
+        {"a row to nowhere silences its button", a_row_to_nowhere_silences_its_button},
+        {"an extra works in a combo", an_extra_works_in_a_combo},
+        {"the config carries shortcuts", the_config_carries_shortcuts},
+        {"a shortcut runs once and the game sees nothing", a_shortcut_runs_once_and_the_game_sees_nothing},
+        {"a shortcut dropped mid press still swallows its release", a_shortcut_dropped_mid_press_still_swallows_its_release},
+        {"close app needs three seconds", close_app_needs_three_seconds},
+        {"the mouse shortcut turns the mode on and off", the_mouse_shortcut_turns_the_mode_on_and_off},
+        {"both ways into mouse mode scroll", both_ways_into_mouse_mode_scroll},
+        {"a capture forgets a shortcut held into it", a_capture_forgets_a_shortcut_held_into_it},
+        {"the open menu takes the controller", the_open_menu_takes_the_controller},
+        {"what opened the menu closes it", what_opened_the_menu_closes_it},
+        {"the menu combo is off until asked for", the_menu_combo_is_off_until_asked_for},
+        {"the menu combo leaves the shade alone in mouse mode", the_menu_combo_leaves_the_shade_alone_in_mouse_mode},
+        {"the menu combo opens without the game hearing it", the_menu_combo_opens_without_the_game_hearing_it},
+        {"a short menu combo reaches the game as a tap", a_short_menu_combo_reaches_the_game_as_a_tap},
+        {"quick taps of the menu combo all count", quick_taps_of_the_menu_combo_all_count},
+        {"a button is held back only for the menu combo", a_button_is_held_back_only_for_the_menu_combo},
+        {"a table changed mid tap leaves nothing held", a_table_changed_mid_tap_leaves_nothing_held},
+        {"a short menu combo still opens the shade in mouse mode", a_short_menu_combo_still_opens_the_shade_in_mouse_mode},
+        {"a menu nobody shows gives the controller back", a_menu_nobody_shows_gives_the_controller_back},
+        {"nothing else fires under the menu", nothing_else_fires_under_the_menu},
+        {"the menu reads the buttons as they were when it opened", the_menu_reads_the_buttons_as_they_were_when_it_opened},
+        {"a capture closes the menu", a_capture_closes_the_menu},
     };
     size_t count = sizeof(tests) / sizeof(tests[0]);
     for (size_t i = 0; i < count; i++) {

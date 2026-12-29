@@ -32,6 +32,20 @@ enum bind_kind {
     BIND_KEY = 0,   // a button; `dir` unused, stored as 0
     BIND_AXIS = 1,  // a whole axis; `dir` is its orientation (+1 as-is, -1 flipped)
     BIND_HALF = 2,  // one half of an axis's travel; `dir` says which half, measured from rest
+    BIND_NONE = 3,  // target only: nowhere, for an extra button with nothing to do
+    BIND_SHORTCUT = 4,  // target only: its code is an enum shortcut, and the game gets nothing
+};
+
+// What a button can do on the console instead of reaching the game.
+enum shortcut {
+    SHORTCUT_NONE = 0,
+    SHORTCUT_QUICK_MENU,
+    SHORTCUT_BACK,
+    SHORTCUT_HOME,
+    SHORTCUT_RECENTS,
+    SHORTCUT_MOUSE,
+    SHORTCUT_CLOSE_APP,  // held, as its combo is
+    SHORTCUT_COUNT,
 };
 
 // One remapped control. A source absent from the table is forwarded untouched, which is what lets
@@ -49,6 +63,8 @@ struct config {
     int home_as_back;
     int combo_hold_kill_app;
     int virtual_mouse;
+    // The pad's touchpad moves the pointer, whatever the mode.
+    int touchpad_mouse;
     // A short rumble on the external pad when the mirror takes it, so the user feels which one it is.
     int activation_buzz;
     // Game vibration goes to the external pad (through the rumble sink) instead of the handheld.
@@ -59,6 +75,9 @@ struct config {
     struct trigger kill_app_trigger;
     struct trigger mouse_trigger;
     struct trigger back_trigger;
+    // The quick menu's own combo. A button given the menu opens it with this off too.
+    int quick_menu;
+    struct trigger menu_trigger;
     long long generation;
 
     struct binding bindings[MAX_BINDINGS];

@@ -10,6 +10,7 @@ internal val ComboAction.prefsKey: String
         ComboAction.KILL_APP -> KEY_TRIGGER_KILL_APP
         ComboAction.MOUSE -> KEY_TRIGGER_MOUSE
         ComboAction.BACK -> KEY_TRIGGER_BACK
+        ComboAction.MENU -> KEY_TRIGGER_MENU
     }
 
 internal fun ComboTrigger.toPrefs(): String = codes.joinToString(",")

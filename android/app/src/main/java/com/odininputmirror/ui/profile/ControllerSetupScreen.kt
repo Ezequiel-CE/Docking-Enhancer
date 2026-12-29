@@ -1,6 +1,9 @@
 package com.odininputmirror.ui.profile
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
@@ -31,9 +34,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -43,17 +54,25 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.odininputmirror.domain.model.ButtonNames
 import com.odininputmirror.domain.model.GamepadRole
 import com.odininputmirror.domain.model.MappingSlot
 import com.odininputmirror.domain.model.PadFamily
 import com.odininputmirror.domain.model.SlotIcon
+import com.odininputmirror.domain.profile.Arrival
+import com.odininputmirror.domain.profile.ExtraUse
 import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.profile.RoleTarget
+import com.odininputmirror.domain.profile.Shortcut
+import com.odininputmirror.domain.profile.SideButton
 import com.odininputmirror.domain.profile.StickPositions
 import com.odininputmirror.domain.profile.WizardStep
+import com.odininputmirror.domain.profile.describeChoice
 import com.odininputmirror.ui.AppButton
 import com.odininputmirror.ui.CardShape
 import com.odininputmirror.ui.ControllerDrawing
+import com.odininputmirror.ui.ExtraLook
+import com.odininputmirror.ui.ExtraSpot
 import com.odininputmirror.ui.FocusBox
 import com.odininputmirror.ui.FocusScreen
 import com.odininputmirror.ui.FootNote
@@ -71,12 +90,22 @@ class ControllerSetupActions(
     val onCancelPick: () -> Unit,
     val onPreset: (Remaps) -> Unit,
     val onResetToDefault: () -> Unit,
+    val onPickExtraRow: (Int) -> Unit,
+    /** Null for nothing. */
+    val onPickExtra: (ExtraUse?) -> Unit,
+    val onCancelExtra: () -> Unit,
+    /** Listen for the button given, or for any when null. */
+    val onFindButton: (Int?) -> Unit,
+    /** Take the one that was listened for off the list. */
+    val onHideButton: () -> Unit,
+    val onCancelFind: () -> Unit,
     val onClose: () -> Unit,
 )
 
 private sealed interface Step {
     data object Buttons : Step
     data object Presets : Step
+    data object Extras : Step
     data object TryIt : Step
     data object ConfirmReset : Step
     data class ConfirmPreset(val preset: Remaps) : Step
@@ -94,6 +123,7 @@ internal fun ControllerSetupScreen(
     sticks: StateFlow<StickPositions?>,
     wizard: WizardUiState,
     remap: RemapUiState,
+    extras: ExtrasUiState,
     /** Something the user should know about this pad's mapping, or null. */
     note: String?,
     /** The user made changes of their own, which a reset would lose. */
@@ -102,6 +132,7 @@ internal fun ControllerSetupScreen(
 ) {
     var step by remember { mutableStateOf<Step>(Step.Buttons) }
     var selected by remember { mutableStateOf(SlotIcon.A) }
+    val bar = remember { ShoulderBar() }
     // Where the presets were left for the question, to come back to if the answer is no.
     var asked by remember { mutableStateOf<Remaps?>(null) }
     val picking = remap.picking
@@ -109,7 +140,35 @@ internal fun ControllerSetupScreen(
     val now = step
     when {
         wizard.open -> MapAllScreen(family, wizard, actions.onCancelMapping)
-        picking != null -> PickScreen(family, picking, test.slots, remap, actions)
+        picking != null -> {
+            val source = test.slots.firstOrNull { it.role == picking }?.icon ?: return
+            PickScreen(
+                family = family,
+                name = padName(source, family),
+                source = source,
+                own = RoleTarget(picking),
+                current = remap.remaps.targetOf(picking),
+                slots = test.slots,
+                choices = remap.choices,
+                onPick = { (it as? RoleTarget)?.let(actions.onPick) },
+                onCancel = actions.onCancelPick,
+            )
+        }
+        extras.finding != null -> FindButtonScreen(family, test.slots, extras, extras.finding, actions)
+        extras.picking != null -> PickScreen(
+            family = family,
+            name = extras.nameOf(extras.picking),
+            source = null,
+            own = null,
+            current = extras.extras.targetOf(extras.picking),
+            slots = test.slots,
+            choices = remap.choices,
+            sides = remap.sides,
+            extras = extras,
+            onPick = actions.onPickExtra,
+            onCancel = actions.onCancelExtra,
+        )
+        now is Step.Extras -> ExtrasScreen(family, test.slots, extras, actions, toButtons)
         now is Step.TryIt -> TryItScreen(family, test, sticks, toButtons)
         now is Step.Presets -> PresetsScreen(
             family = family,
@@ -156,8 +215,10 @@ internal fun ControllerSetupScreen(
             family = family,
             test = test,
             remap = remap,
+            hasExtras = extras.available,
             note = note,
             selected = selected,
+            bar = bar,
             onSelect = { selected = it },
             onOpen = { step = it },
             onReset = { if (customized) step = Step.ConfirmReset else actions.onResetToDefault() },
@@ -194,8 +255,10 @@ private fun ButtonsScreen(
     family: PadFamily,
     test: TestUiState,
     remap: RemapUiState,
+    hasExtras: Boolean,
     note: String?,
     selected: SlotIcon,
+    bar: ShoulderBar,
     onSelect: (SlotIcon) -> Unit,
     onOpen: (Step) -> Unit,
     onReset: () -> Unit,
@@ -211,13 +274,49 @@ private fun ButtonsScreen(
     val anchored = if (selected in rows) selected else rows.firstOrNull()
     val changed = rows.filter { remap.remaps.targetOf(it.role) != RoleTarget(it.role) }.toSet()
 
-    FocusScreen(key = rows.isEmpty(), anchor = { rowFocus.requestFocus() }) {
+    val options = listOfNotNull<Pair<String, () -> Unit>>(
+        "Map all buttons" to actions.onMapAll,
+        "Presets" to { onOpen(Step.Presets) },
+        if (hasExtras) "Extra buttons" to { onOpen(Step.Extras) } else null,
+        "Try it" to { onOpen(Step.TryIt) },
+        "Reset" to onReset,
+    )
+    val optionFocus = remember(options.size) { options.map { FocusRequester() } }
+    // The shoulders walk the bar from anywhere on the screen, and down goes back to the button of the
+    // list it was left on, not to whichever is under the option.
+    val keys = Modifier.onPreviewKeyEvent { event ->
+        val forward = event.key == Key.ButtonR1
+        when {
+            forward || event.key == Key.ButtonL1 -> {
+                if (event.type == KeyEventType.KeyDown) {
+                    runCatching { optionFocus[bar.move(forward, options.size)].requestFocus() }
+                }
+                true
+            }
+            event.key == Key.DirectionDown && !onRow && rows.isNotEmpty() -> {
+                if (event.type == KeyEventType.KeyDown) runCatching { rowFocus.requestFocus() }
+                true
+            }
+            else -> false
+        }
+    }
+
+    FocusScreen(key = rows.isEmpty(), anchor = { rowFocus.requestFocus() }, modifier = keys) {
         ScreenTitle("Mapping") {
-            val above = { onRow = false }
-            AppButton("Map all buttons", actions.onMapAll, onFocus = above)
-            AppButton("Presets", { onOpen(Step.Presets) }, onFocus = above)
-            AppButton("Try it", { onOpen(Step.TryIt) }, onFocus = above)
-            AppButton("Reset", onReset, quiet = true, onFocus = above)
+            ControlGlyph(SlotIcon.LEFT_BUMPER, 36.dp, family)
+            options.forEachIndexed { index, (name, does) ->
+                AppButton(
+                    name,
+                    does,
+                    modifier = Modifier.focusRequester(optionFocus[index]),
+                    quiet = name == "Reset",
+                    onFocus = {
+                        onRow = false
+                        bar.onOption(index)
+                    },
+                )
+            }
+            ControlGlyph(SlotIcon.RIGHT_BUMPER, 36.dp, family)
         }
         Row(
             modifier = Modifier.fillMaxWidth().weight(1f),
@@ -247,6 +346,7 @@ private fun ButtonsScreen(
                                 modifier = if (icon == anchored) Modifier.focusRequester(rowFocus) else Modifier,
                                 onFocus = {
                                     onRow = true
+                                    bar.onList()
                                     onSelect(icon)
                                 },
                                 onClick = { actions.onPickRow(icon.role) },
@@ -314,31 +414,45 @@ private fun ButtonRow(
     }
 }
 
+/** One thing a button can be made to do; [use] is null for nothing. */
+private data class Choice(val use: ExtraUse?, val icon: SlotIcon? = null)
+
 /** What one button should do, drawn as the buttons themselves. */
 @Composable
 private fun PickScreen(
     family: PadFamily,
-    role: GamepadRole,
+    name: String,
+    /** The button on the drawing; null for an extra one. */
+    source: SlotIcon?,
+    /** What it does untouched; null for nothing, which is then one of the choices. */
+    own: RoleTarget?,
+    current: ExtraUse?,
     slots: List<MappingSlot>,
-    remap: RemapUiState,
-    actions: ControllerSetupActions,
+    choices: List<RoleTarget>,
+    onPick: (ExtraUse?) -> Unit,
+    onCancel: () -> Unit,
+    sides: List<SideButton> = emptyList(),
+    /** For an extra button: where it is on the pad. */
+    extras: ExtrasUiState? = null,
 ) {
-    BackHandler(onBack = actions.onCancelPick)
-    val source = slots.firstOrNull { it.role == role }?.icon ?: return
-    val current = remap.remaps.targetOf(role)
-    val choices = remember(slots, remap.choices) {
-        remap.choices
-            .mapNotNull { choice -> slots.iconFor(choice)?.let { it to choice } }
-            .sortedBy { (icon, _) -> CHOICE_ORDER.indexOf(icon) }
+    BackHandler(onBack = onCancel)
+    val cards = remember(slots, choices, own, sides) {
+        val controls = choices
+            .mapNotNull { choice -> slots.iconFor(choice)?.let { Choice(choice, it) } }
+            // The sticks' directions are too many to go with everything an extra button can do.
+            .filter { extras == null || !it.icon!!.isStickDirection || it.use == current }
+            .sortedBy { CHOICE_ORDER.indexOf(it.icon) }
+        (if (own == null) listOf(Choice(null)) else emptyList()) + controls + sides.map { Choice(it) }
     }
-    val anchored = choices.firstOrNull { it.second == current } ?: choices.firstOrNull()
-    var looking by remember { mutableStateOf(anchored?.first ?: source) }
+    val anchored = if (current is Shortcut) Choice(current) else cards.firstOrNull { it.use == current } ?: cards.firstOrNull()
+    var looking by remember { mutableStateOf(anchored) }
     val focus = remember { FocusRequester() }
     val scroll = rememberScrollState()
+    val columns = if (extras == null) 4 else 5
 
-    FocusScreen(key = role, anchor = { focus.requestFocus() }, scroll = { scroll.dispatchRawDelta(it) }) {
-        ScreenTitle("What should ${padName(source, family)} do?") {
-            AppButton("Cancel", actions.onCancelPick, quiet = true)
+    FocusScreen(key = name, anchor = { focus.requestFocus() }, scroll = { scroll.dispatchRawDelta(it) }) {
+        ScreenTitle("What should $name do?") {
+            AppButton("Cancel", onCancel, quiet = true)
         }
         Row(
             modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 24.dp, bottom = 20.dp),
@@ -346,61 +460,377 @@ private fun PickScreen(
             horizontalArrangement = Arrangement.spacedBy(52.dp),
         ) {
             Column(
-                Modifier.width(500.dp),
+                Modifier.width(if (extras == null) 500.dp else 442.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(22.dp),
+                verticalArrangement = Arrangement.spacedBy(if (extras == null) 22.dp else 16.dp),
             ) {
-                ControllerDrawing(family, setOf(source), Modifier.fillMaxWidth())
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("You press", color = Palette.textSecondary, fontSize = 22.sp)
-                    ControlGlyph(source, 44.dp, family)
-                    Text("and games receive", color = Palette.textSecondary, fontSize = 22.sp)
-                    ControlGlyph(looking, 44.dp, family)
+                ControllerDrawing(
+                    family,
+                    setOfNotNull(source ?: looking?.icon.takeIf { extras == null }),
+                    Modifier.fillMaxWidth(),
+                    extras = extras?.drawn(selected = extras.picking),
+                )
+                Outcome(looking, source, family)
+                if (sides.isNotEmpty()) {
+                    Text(
+                        "L4 and R4 only work in apps that know them.",
+                        color = Palette.textSecondary,
+                        fontSize = 18.sp,
+                        textAlign = TextAlign.Center,
+                    )
                 }
             }
             Column(
                 Modifier.weight(1f).fillMaxHeight().verticalScroll(scroll),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(if (extras == null) 12.dp else 10.dp),
             ) {
-                choices.chunked(4).forEach { line ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        line.forEach { (icon, choice) ->
-                            FocusBox(
-                                onClick = { actions.onPick(choice) },
-                                shape = CardShape,
+                cards.chunked(columns).forEach { line ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(if (extras == null) 12.dp else 10.dp)) {
+                        line.forEach { choice ->
+                            ChoiceCard(
+                                choice = choice,
+                                own = own,
+                                family = family,
+                                chosen = choice.use == current && choice.use != own,
+                                small = extras != null,
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(112.dp)
-                                    .then(if (icon == anchored?.first) Modifier.focusRequester(focus) else Modifier),
-                                background = Palette.surface,
-                                edge = if (choice == current && choice != RoleTarget(role)) {
-                                    BorderStroke(3.dp, Palette.custom)
-                                } else {
-                                    BorderStroke(0.dp, Palette.surface)
-                                },
-                                onFocus = { looking = icon },
-                            ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                                ) {
-                                    ControlGlyph(icon, 50.dp, family)
-                                    Text(
-                                        if (choice == RoleTarget(role)) "Normal" else padName(icon, family),
-                                        fontSize = 17.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                    )
-                                }
+                                    .then(if (choice == anchored) Modifier.focusRequester(focus) else Modifier),
+                                onFocus = { looking = choice },
+                                onClick = { onPick(choice.use) },
+                            )
+                        }
+                        repeat(columns - line.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+                if (extras != null) {
+                    Text(
+                        "Shortcuts",
+                        modifier = Modifier.padding(top = 4.dp),
+                        color = Palette.textSecondary,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Shortcut.entries.chunked(3).forEach { line ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            line.forEach { shortcut ->
+                                ShortcutCard(
+                                    shortcut = shortcut,
+                                    chosen = shortcut == current,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .then(if (shortcut == current) Modifier.focusRequester(focus) else Modifier),
+                                    onFocus = { looking = Choice(shortcut) },
+                                    onClick = { onPick(shortcut) },
+                                )
                             }
                         }
-                        repeat(4 - line.size) { Spacer(Modifier.weight(1f)) }
                     }
                 }
             }
         }
         Hints(family, "Choose")
     }
+}
+
+/** What a press will do, in words, under the drawing. */
+@Composable
+private fun Outcome(looking: Choice?, source: SlotIcon?, family: PadFamily) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        val use = looking?.use
+        if (use is Shortcut) {
+            Said("${if (use == Shortcut.CLOSE_APP) "Hold it" else "Press it"}: ${use.title}. Games receive nothing.")
+            return@Row
+        }
+        Said("You press")
+        if (source != null) ControlGlyph(source, 44.dp, family) else Said("it")
+        Said(if (use == null) "and games receive nothing" else "and games receive")
+        when {
+            use is SideButton -> SideGlyph(use, 30.dp)
+            looking?.icon != null -> ControlGlyph(looking.icon, 44.dp, family)
+        }
+    }
+}
+
+@Composable
+private fun Said(text: String) = Text(text, color = Palette.textSecondary, fontSize = 22.sp)
+
+@Composable
+private fun ChoiceCard(
+    choice: Choice,
+    own: RoleTarget?,
+    family: PadFamily,
+    chosen: Boolean,
+    small: Boolean,
+    modifier: Modifier,
+    onFocus: () -> Unit,
+    onClick: () -> Unit,
+) {
+    FocusBox(
+        onClick = onClick,
+        shape = CardShape,
+        modifier = modifier.height(if (small) 84.dp else 112.dp),
+        background = Palette.surface,
+        edge = if (chosen) BorderStroke(3.dp, Palette.custom) else BorderStroke(0.dp, Palette.surface),
+        onFocus = onFocus,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(if (small) 2.dp else 6.dp),
+        ) {
+            when {
+                choice.use is SideButton -> SideGlyph(choice.use, 34.dp)
+                choice.icon != null -> ControlGlyph(choice.icon, if (small) 38.dp else 50.dp, family)
+            }
+            Text(
+                when {
+                    choice.use == null -> "Nothing"
+                    choice.use == own -> "Normal"
+                    choice.use is SideButton -> choice.use.name
+                    else -> padName(choice.icon ?: return@Column, family)
+                },
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+            )
+        }
+    }
+}
+
+@Composable
+private fun ShortcutCard(shortcut: Shortcut, chosen: Boolean, modifier: Modifier, onFocus: () -> Unit, onClick: () -> Unit) {
+    FocusBox(
+        onClick = onClick,
+        shape = CardShape,
+        modifier = modifier.height(50.dp),
+        background = Palette.surface,
+        edge = if (chosen) BorderStroke(3.dp, Palette.custom) else BorderStroke(0.dp, Palette.surface),
+        onFocus = onFocus,
+    ) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(shortcut.title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(shortcut.how, color = Palette.textSecondary, fontSize = 16.sp, maxLines = 1)
+        }
+    }
+}
+
+/** The buttons this pad has and others do not, what each does, and the way to add one that is missing. */
+@Composable
+private fun ExtrasScreen(
+    family: PadFamily,
+    slots: List<MappingSlot>,
+    extras: ExtrasUiState,
+    actions: ControllerSetupActions,
+    onClose: () -> Unit,
+) {
+    BackHandler(onBack = onClose)
+    val focus = remember { FocusRequester() }
+    val scroll = rememberScrollState()
+    if (extras.rows.isEmpty()) {
+        FocusScreen(key = Unit, anchor = { focus.requestFocus() }) {
+            ScreenTitle("Extra buttons")
+            Message(
+                "None known on this controller",
+                listOfNotNull(
+                    "If it has one, find it by pressing it.",
+                    LOST.takeIf { extras.lost },
+                    TOUCHPAD_IS_MOUSE.takeIf { extras.hasTouchpad },
+                ).joinToString("\n"),
+            ) {
+                AppButton("Find a button", { actions.onFindButton(null) }, Modifier.focusRequester(focus))
+            }
+            Hints(family, "Select")
+        }
+        return
+    }
+    // Hiding one leaves the selection on what took its place.
+    var selected by remember { mutableStateOf<Int?>(extras.rows.first()) }
+    LaunchedEffect(extras.rows) { if (selected != null && selected !in extras.rows) selected = extras.rows.first() }
+    FocusScreen(key = extras.rows, anchor = { focus.requestFocus() }, scroll = { scroll.dispatchRawDelta(it) }) {
+        ScreenTitle("Extra buttons") {
+            AppButton("Find a button", { actions.onFindButton(null) }, onFocus = { selected = null })
+        }
+        Row(
+            modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 24.dp, bottom = 20.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(56.dp),
+        ) {
+            ControllerDrawing(family, emptySet(), Modifier.width(551.dp), extras = extras.drawn(selected))
+            Column(
+                Modifier.weight(1f).verticalScroll(scroll),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                extras.rows.forEachIndexed { index, code ->
+                    ExtraRow(
+                        name = extras.nameOf(code),
+                        use = extras.extras.targetOf(code),
+                        confirmed = extras.isConfirmed(code),
+                        slots = slots,
+                        family = family,
+                        modifier = if (index == 0) Modifier.focusRequester(focus) else Modifier,
+                        onFocus = { selected = code },
+                        onClick = {
+                            if (extras.isConfirmed(code)) actions.onPickExtraRow(code) else actions.onFindButton(code)
+                        },
+                    )
+                }
+                val unsure = selected?.takeIf { !extras.isConfirmed(it) }?.let(extras::nameOf)
+                listOfNotNull(
+                    unsure?.let { "Select $it and press it once, to check that this controller has it." },
+                    LOST.takeIf { extras.lost },
+                    TOUCHPAD_IS_MOUSE.takeIf { extras.hasTouchpad },
+                ).forEach { Text(it, color = Palette.textSecondary, fontSize = 18.sp, lineHeight = 25.sp) }
+            }
+        }
+        Hints(family, "Select")
+    }
+}
+
+@Composable
+private fun ExtraRow(
+    name: String,
+    use: ExtraUse?,
+    confirmed: Boolean,
+    slots: List<MappingSlot>,
+    family: PadFamily,
+    modifier: Modifier,
+    onFocus: () -> Unit,
+    onClick: () -> Unit,
+) {
+    FocusBox(
+        onClick = onClick,
+        shape = CardShape,
+        modifier = modifier.fillMaxWidth().height(80.dp),
+        background = Palette.surface,
+        edge = if (use != null) BorderStroke(3.dp, Palette.custom) else BorderStroke(0.dp, Palette.surface),
+        contentAlignment = Alignment.CenterStart,
+        onFocus = onFocus,
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Text(name, Modifier.weight(1f), fontSize = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            if (!confirmed) NotConfirmed()
+            when (use) {
+                null -> if (confirmed) {
+                    Text("Nothing", color = Palette.textSecondary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                }
+                is Shortcut -> Text(use.title, color = Palette.custom, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                else -> {
+                    Text("to", color = Palette.custom, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                    if (use is SideButton) SideGlyph(use, 34.dp)
+                    (use as? RoleTarget)?.let(slots::iconFor)?.let { ControlGlyph(it, 40.dp, family) }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun NotConfirmed() {
+    val edge = Palette.borderStrong
+    Box(
+        Modifier
+            .height(36.dp)
+            .drawBehind {
+                drawRoundRect(
+                    edge,
+                    cornerRadius = CornerRadius(size.height / 2),
+                    style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx()))),
+                )
+            }
+            .padding(horizontal = 16.dp),
+        contentAlignment = Alignment.Center,
+    ) {
+        Text("Not confirmed", color = Palette.textSecondary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+    }
+}
+
+/** The listed buttons the drawing has a place for, with [selected] lit. */
+private fun ExtrasUiState.drawn(selected: Int?): Map<ExtraSpot, ExtraLook> = buildMap {
+    // The selected one last: two codes can go by one name.
+    (rows - setOfNotNull(selected) + listOfNotNull(selected)).forEach { code ->
+        val spot = ExtraSpot.of(nameOf(code)) ?: return@forEach
+        put(
+            spot,
+            when {
+                code == selected -> ExtraLook.SELECTED
+                extras.targetOf(code) != null -> ExtraLook.ASSIGNED
+                else -> ExtraLook.IDLE
+            },
+        )
+    }
+}
+
+/**
+ * Press a button, and read what it is. The controller is being read rather than driving the app, so it
+ * cannot reach Cancel: the search ends by itself, and by the answer it drives the app again.
+ */
+@Composable
+private fun FindButtonScreen(
+    family: PadFamily,
+    slots: List<MappingSlot>,
+    extras: ExtrasUiState,
+    finding: Finding,
+    actions: ControllerSetupActions,
+) {
+    BackHandler(onBack = actions.onCancelFind)
+    val listening = finding is Finding.Listening
+    val focus = remember { FocusRequester() }
+    val asked = extras.checking?.let(extras::nameOf)
+    val (title, detail) = when (finding) {
+        is Finding.Listening ->
+            if (asked != null) {
+                "Press $asked" to "On your controller, once. Stops in ${finding.secondsLeft} s."
+            } else {
+                "Press the button" to "The one missing from the list, once. Stops in ${finding.secondsLeft} s."
+            }
+        is Finding.Arrived -> {
+            val name = finding.what.nameOn(family, slots)
+            "It arrives as $name" to
+                "The controller itself copies $name, so it can't be changed here. " +
+                "Another mode of the controller may send it on its own."
+        }
+        Finding.Nothing ->
+            "Nothing arrived" to "This controller doesn't send that button in this mode, or doesn't have it. " +
+                "Another mode of the controller may send it."
+        Finding.NoMirror -> "The controller can't be read" to "The mirror isn't running. Dock with the controller connected."
+    }
+    FocusScreen(key = listening, anchor = { focus.requestFocus() }) {
+        ScreenTitle(asked ?: "Find a button")
+        Message(
+            title,
+            if (asked == null && extras.touchpadIsMouse) "$detail\n$TOUCHPAD_IS_MOUSE" else detail,
+            progress = (finding as? Finding.Listening)?.let { it.leftMs.toFloat() / it.ofMs },
+        ) {
+            if (listening) {
+                AppButton("Cancel", actions.onCancelFind, Modifier.focusRequester(focus), quiet = true)
+            } else {
+                AppButton("Try again", { actions.onFindButton(extras.checking) }, Modifier.focusRequester(focus))
+                if (asked != null && finding !is Finding.NoMirror) {
+                    AppButton("Hide it", actions.onHideButton, quiet = true)
+                } else {
+                    AppButton("Back", actions.onCancelFind, quiet = true)
+                }
+            }
+        }
+        if (listening) FootNote("Games don't receive anything while this screen listens.") else Hints(family, "Select")
+    }
+}
+
+private const val LOST = "Some of this controller's extra buttons don't reach the console in this mode."
+private const val TOUCHPAD_IS_MOUSE = "When Touchpad as mouse is on, a press clicks and this can't be changed."
+
+private fun Arrival.nameOn(family: PadFamily, slots: List<MappingSlot>): String = when (this) {
+    is Arrival.Copy -> slots.iconFor(of)?.let { padName(it, family) } ?: describeChoice(of)
+    is Arrival.Extra -> ButtonNames.label(code)
+    is Arrival.Other -> name
 }
 
 /** Only the controller, with the buttons each preset changes lit, and the presets' names. */
@@ -483,7 +913,13 @@ private fun ConfirmScreen(
 }
 
 @Composable
-private fun ColumnScope.Message(title: String, detail: String, buttons: @Composable () -> Unit) {
+private fun ColumnScope.Message(
+    title: String,
+    detail: String,
+    /** How much is left, from 1 down to 0; null for no bar. */
+    progress: Float? = null,
+    buttons: @Composable () -> Unit,
+) {
     Column(
         modifier = Modifier.fillMaxWidth().weight(1f),
         verticalArrangement = Arrangement.spacedBy(20.dp, Alignment.CenterVertically),
@@ -498,6 +934,12 @@ private fun ColumnScope.Message(title: String, detail: String, buttons: @Composa
             lineHeight = 31.sp,
             textAlign = TextAlign.Center,
         )
+        if (progress != null) {
+            val shown by animateFloatAsState(progress, tween(120, easing = LinearEasing), label = "time left")
+            Box(Modifier.width(420.dp).height(8.dp).clip(CircleShape).background(Palette.surface)) {
+                Box(Modifier.fillMaxHeight().fillMaxWidth(shown).background(Palette.accent, CircleShape))
+            }
+        }
         Row(Modifier.padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) { buttons() }
     }
 }

@@ -224,6 +224,26 @@ int make_input_node(const char *path, dev_t rdev) {
     return 0;
 }
 
+static int device_present(dev_t rdev) {
+    char syschar[64];
+    snprintf(syschar, sizeof(syschar), "/sys/dev/char/%u:%u", major(rdev), minor(rdev));
+    return access(syschar, F_OK) == 0;
+}
+
+// Give a staged node its name back, unless its device left meanwhile. An unplugged pad's devices go
+// one by one while this runs, and ueventd deletes a node only once: a name linked after that stays, dead,
+// and Android never sees the next pad to get its number. The kernel drops the /sys/dev/char entry
+// before it tells ueventd, so a device still there after the link has its deletion yet to come.
+static void put_node_back(const char *staged, const struct hidden_node *n) {
+    if (link(staged, n->path) != 0) {
+        fprintf(stderr, "restore: link %s failed: %s\n", n->path, strerror(errno));
+        return;
+    }
+    if (!device_present(n->rdev)) {
+        unlink(n->path);
+    }
+}
+
 // Recreate the nodes hidden by hide_node so the framework re-enumerates them when the mirror stops.
 // Only recreate when the underlying device still exists (/sys/dev/char/<maj>:<min>) — if the
 // controller disconnected, its input_dev is gone and the framework already dropped it; a mknod then
@@ -243,10 +263,7 @@ void restore_hidden_nodes(struct hidden_node *nodes, int count) {
         if (!n->active) {
             continue;
         }
-        char syschar[64];
-        snprintf(syschar, sizeof(syschar), "/sys/dev/char/%u:%u",
-                 major(n->rdev), minor(n->rdev));
-        if (access(syschar, F_OK) != 0) {
+        if (!device_present(n->rdev)) {
             n->active = 0;  // device gone; nothing to restore
             continue;
         }
@@ -260,15 +277,13 @@ void restore_hidden_nodes(struct hidden_node *nodes, int count) {
             fprintf(stderr, "restore: could not stage %s\n", n->path);
             continue;
         }
-        if (link(tmp, n->path) != 0) {
-            fprintf(stderr, "restore: link %s failed: %s\n", n->path, strerror(errno));
-        }
+        put_node_back(tmp, n);
         unlink(tmp);
         // Settle this node only once the name is really back — the filesystem, not the return code,
         // is the authority. A link() that failed with EEXIST means it returned on its own (fine);
         // any other failure means it is STILL hidden, and clearing the flag there would drop it from
         // the state file and strand the user's controller with nothing left to heal it.
-        if (access(n->path, F_OK) == 0) {
+        if (access(n->path, F_OK) == 0 || !device_present(n->rdev)) {
             n->active = 0;
         }
     }

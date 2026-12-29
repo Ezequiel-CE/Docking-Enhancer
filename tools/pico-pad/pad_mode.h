@@ -15,13 +15,29 @@ enum {
     XB_LB = 0x0100, XB_RB = 0x0200, XB_GUIDE = 0x0400,
     PAD_EXTRA = 0x0800,  // touchpad click or Capture, where the pad has one
     XB_A = 0x1000, XB_B = 0x2000, XB_X = 0x4000, XB_Y = 0x8000,
+    PAD_L4 = 0x10000, PAD_R4 = 0x20000,    // the extra pair: paddles, or buttons beside the bumpers
+    PAD_FNL = 0x40000, PAD_FNR = 0x80000,  // the two function buttons of a DualSense Edge
+    PAD_BUTTONS = 0xfffff,
 };
+
+#define PAD_TOUCH_WIDTH 1920
+#define PAD_TOUCH_HEIGHT 1080  // PS5's; PS4's touchpad ends at 942
+
+struct pad_finger {
+    uint16_t down;  // 0 or 1; as wide as the others so the state has no padding, which main.c compares
+    uint16_t x, y;
+};
+
+enum { BATTERY_AUTO, BATTERY_USED, BATTERY_CHARGING, BATTERY_FULL };  // AUTO is what the mode says by itself
+
 
 // Sticks are positive to the right and up.
 struct pad_state {
-    uint16_t buttons;
+    uint32_t buttons;
     uint8_t lt, rt;
     int16_t lx, ly, rx, ry;
+    struct pad_finger finger[2];
+    uint8_t battery, level;  // one of BATTERY_*; tenths, 0 to 10
 };
 
 struct pad_bluetooth {
@@ -52,7 +68,8 @@ struct pad_mode {
 };
 
 extern const struct pad_mode mode_xbox360, mode_xboxone, mode_ps3, mode_ps4, mode_ps5, mode_switch,
-    mode_switchpro, mode_generic, mode_xboxonebt, mode_ps4bt, mode_ps5bt, mode_switchprobt;
+    mode_switchpro, mode_generic, mode_xboxonebt, mode_ps4bt, mode_ps5bt, mode_switchprobt,
+    mode_ps5edge, mode_ps5edgebt, mode_8bitdobt, mode_8bitdo;
 
 // NULL past the last one.
 const struct pad_mode *pad_mode_at(size_t i);
@@ -70,11 +87,11 @@ void pad_on_rumble(uint8_t strong, uint8_t weak);
 void put16(uint8_t *p, uint16_t v);
 uint8_t axis8(int16_t v);       // 0..255, 0x80 centred
 uint8_t axis8_down(int16_t v);  // the same, growing downwards
-uint8_t hat8(uint16_t buttons); // 0 is up, clockwise; 8 centred
+uint8_t hat8(uint32_t buttons); // 0 is up, clockwise; 8 centred
 // Bit i of the result is the button in from[i]; 0 leaves the bit clear.
-uint16_t pick_buttons(uint16_t buttons, const uint16_t *from, size_t n);
+uint16_t pick_buttons(uint32_t buttons, const uint32_t *from, size_t n);
 #define PICK(buttons, ...) \
-    pick_buttons(buttons, (const uint16_t[]){__VA_ARGS__}, sizeof((const uint16_t[]){__VA_ARGS__}) / 2)
+    pick_buttons(buttons, (const uint32_t[]){__VA_ARGS__}, sizeof((const uint32_t[]){__VA_ARGS__}) / 4)
 
 #define USB_DEVICE_DESC(cls, sub, proto, vid, pid, version, serial) \
     {18, 0x01, 0x00, 0x02, cls, sub, proto, 64, (vid) & 0xff, (vid) >> 8, (pid) & 0xff, (pid) >> 8, \

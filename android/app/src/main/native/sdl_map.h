@@ -32,8 +32,15 @@ enum sdl_map_button_id {
     SDLM_BUTTON_DPAD_LEFT = 13,
     SDLM_BUTTON_DPAD_RIGHT = 14,
     SDLM_BUTTON_MISC1 = 15,
+    SDLM_BUTTON_RIGHT_PADDLE1 = 16,
+    SDLM_BUTTON_LEFT_PADDLE1 = 17,
+    SDLM_BUTTON_RIGHT_PADDLE2 = 18,
+    SDLM_BUTTON_LEFT_PADDLE2 = 19,
     SDLM_BUTTON_TOUCHPAD = 20,
 };
+
+// The touchpad's click. No pad has this code of its own: it is only ever ours.
+#define SDLM_CODE_TOUCHPAD BTN_TRIGGER_HAPPY9
 
 enum sdl_map_axis_id {
     SDLM_AXIS_LEFTX = 0,
@@ -49,10 +56,17 @@ enum sdl_map_axis_id {
 struct sdl_map_state {
     unsigned char dpad[4];  // up, down, left, right
     int quirks;
+    int touch_is_down;  // the touch standing for a button
 };
 
 /** The pad's button in Select's place sends the touchpad click, and its Capture sends Share. */
 #define SDLM_QUIRK_TOUCHPAD_IS_SELECT 1
+
+/**
+ * It has no touchpad, and its right paddle sends a touch at one fixed point. Seen with a macro saved on
+ * the other paddle: whether it leaves the factory like this, or was assigned on the pad, is unknown.
+ */
+#define SDLM_QUIRK_TOUCH_IS_R4 2
 
 void sdl_map_init(struct sdl_map_state *st);
 
@@ -83,6 +97,33 @@ void sdl_map_display_name(const char *guid, unsigned vendor, const char *type, c
 
 /** One button change. Returns the events written (0 for a button the mirror does not carry). */
 int sdl_map_button(struct sdl_map_state *st, int sdl_button, int down, struct input_event *out, int max);
+
+enum sdl_map_touch_phase { SDLM_TOUCH_DOWN, SDLM_TOUCH_MOVE, SDLM_TOUCH_UP };
+
+/** The most events one touch becomes. */
+#define SDLM_TOUCH_EVENTS 4
+
+/**
+ * One finger on the touchpad, `x` and `y` in 0..1 as SDL gives them, as the kernel's multitouch events
+ * on a surface of 1920 by 1080. All of them or, short of room, none.
+ */
+int sdl_map_touch(int finger, enum sdl_map_touch_phase phase, float x, float y, struct input_event *out, int max);
+
+/** The same, for a pad whose touches may stand for something else. */
+int sdl_map_pad_touch(struct sdl_map_state *st, int finger, enum sdl_map_touch_phase phase, float x, float y,
+                      struct input_event *out, int max);
+
+/**
+ * Whether `code` is one of the buttons no standard gamepad has: Share/Capture, the paddles, the
+ * touchpad's click. They do nothing until the user says what.
+ */
+int sdl_map_is_extra(unsigned short code);
+
+/**
+ * The heartbeat's line on the extras of a pad: "extras" and the codes they arrive as. `buttons` has bit
+ * n set for each SDL button the pad has.
+ */
+void sdl_map_extras_line(int quirks, unsigned buttons, char *out, size_t size);
 
 /** One axis change, SDL's value passed through (its Y grows downward, as evdev's does). */
 int sdl_map_axis(int sdl_axis, int value, struct input_event *out, int max);

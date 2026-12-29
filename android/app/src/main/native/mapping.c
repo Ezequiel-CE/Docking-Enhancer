@@ -106,7 +106,8 @@ static int combined_axis_value(const struct mapping_table *table,
 
     for (int i = 0; i < table->count; i++) {
         const struct binding *b = &table->entries[i];
-        if (b->target_kind == BIND_KEY || b->target_code != code) {
+        if (b->target_kind == BIND_KEY || b->target_kind == BIND_NONE || b->target_kind == BIND_SHORTCUT ||
+            b->target_code != code) {
             continue;
         }
         if (b->source_kind == BIND_AXIS && b->target_kind == BIND_AXIS) {
@@ -257,6 +258,10 @@ static int apply_binding(struct mapping_table *table,
                          const struct input_event *in,
                          struct input_event *out) {
     const struct binding *b = &table->entries[index];
+
+    if (b->target_kind == BIND_NONE || b->target_kind == BIND_SHORTCUT) {
+        return 0;
+    }
 
     // Button straight onto button: the value passes through untouched, which matters because the
     // kernel's autorepeat (value 2) is neither a press nor a release and thresholding would lose it.

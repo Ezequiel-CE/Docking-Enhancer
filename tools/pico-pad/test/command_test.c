@@ -19,6 +19,21 @@ int main(void) {
     CHECK(c.state.lt == 1 && c.state.rt == 255);
     CHECK(c.state.lx == -32768 && c.state.ly == 32767 && c.state.rx == 0 && c.state.ry == -2);
 
+    CHECK(!c.state.finger[0].down && !c.state.finger[1].down);
+
+    CHECK(pad_command_parse("7 state f0800 0 0 0 0 0 0 1919 1079 -1 -1", &c));
+    CHECK(c.state.buttons == (PAD_EXTRA | PAD_L4 | PAD_R4 | PAD_FNL | PAD_FNR));
+    CHECK(c.state.finger[0].down && c.state.finger[0].x == 1919 && c.state.finger[0].y == 1079);
+    CHECK(!c.state.finger[1].down);
+    CHECK(pad_command_parse("7 state 0 0 0 0 0 0 0 0 0 5 6", &c));
+    CHECK(c.state.finger[0].down && c.state.finger[1].down && c.state.finger[1].x == 5 && c.state.finger[1].y == 6);
+
+    CHECK(pad_command_parse("8 battery 1 used", &c) && c.order == ORDER_BATTERY);
+    CHECK(c.state.battery == BATTERY_USED && c.state.level == 1);
+    CHECK(pad_command_parse("8 battery 0 charging", &c) && c.state.battery == BATTERY_CHARGING && c.state.level == 0);
+    CHECK(pad_command_parse("8 battery 10 full", &c) && c.state.battery == BATTERY_FULL);
+    CHECK(pad_command_parse("8 battery auto", &c) && c.order == ORDER_BATTERY && c.state.battery == BATTERY_AUTO);
+
     CHECK(pad_command_parse("4294967295 unplug", &c) && c.seq == 4294967295u && c.order == ORDER_UNPLUG);
     CHECK(pad_command_parse("1 plug\n", &c) && c.order == ORDER_PLUG);
     CHECK(pad_command_parse("1 status", &c) && c.order == ORDER_STATUS);
@@ -35,9 +50,14 @@ int main(void) {
         "4294967296 status",
         "1 mode", "1 mode ps6", "1 mode ps", "1 mode ps44", "1 mode ps4 ps5", "1 bootsel now",
         "1 state", "1 state 0 0 0 0 0 0", "1 state 0 0 0 0 0 0 0 0",
-        "1 state 10000 0 0 0 0 0 0", "1 state -1 0 0 0 0 0 0", "1 state 0 256 0 0 0 0 0",
+        "1 state 100000 0 0 0 0 0 0", "1 state -1 0 0 0 0 0 0", "1 state 0 256 0 0 0 0 0",
         "1 state 0 0 -1 0 0 0 0", "1 state 0 0 0 32768 0 0 0", "1 state 0 0 0 0 0 0 -32769",
         "1 state 0 0 0 0 0 0 99999999999999999999",
+        "1 state 0 0 0 0 0 0 0 5 5", "1 state 0 0 0 0 0 0 0 5 5 5", "1 state 0 0 0 0 0 0 0 5 5 5 5 5",
+        "1 state 0 0 0 0 0 0 0 1920 0 -1 -1", "1 state 0 0 0 0 0 0 0 0 1080 -1 -1",
+        "1 state 0 0 0 0 0 0 0 5 -1 -1 -1", "1 state 0 0 0 0 0 0 0 -1 5 -1 -1",
+        "1 battery", "1 battery 5", "1 battery 11 used", "1 battery -1 used", "1 battery used", "1 battery 5 empty",
+        "1 battery auto 5",
     };
     for (size_t i = 0; i < sizeof bad / sizeof *bad; i++) {
         if (pad_command_parse(bad[i], &c)) {

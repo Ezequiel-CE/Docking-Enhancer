@@ -11,17 +11,22 @@ import com.odininputmirror.InputMirrorSupervisorService
 import com.odininputmirror.MirrorStateStore
 import com.odininputmirror.data.AppLog
 import com.odininputmirror.data.InputMirrorGraph
+import com.odininputmirror.domain.model.ButtonNames
 import com.odininputmirror.domain.model.ComboTriggers
 import com.odininputmirror.domain.model.ConsoleOptions
 import com.odininputmirror.domain.model.ControllerDevice
 import com.odininputmirror.domain.model.MappingKey
+import com.odininputmirror.domain.profile.Extras
+import com.odininputmirror.domain.profile.PadButtons
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.domain.profile.isCustomized
 import com.odininputmirror.ui.profile.ControllerSetup
 import com.odininputmirror.ui.profile.ControllerTestController
+import com.odininputmirror.ui.profile.ExtraButtonsController
 import com.odininputmirror.ui.profile.MappingWizardController
 import com.odininputmirror.ui.profile.RemapController
 import com.odininputmirror.domain.model.MirrorStatus
+import com.odininputmirror.domain.model.PadBattery
 import com.odininputmirror.domain.model.RumbleHints
 import com.odininputmirror.domain.model.RumbleState
 import com.odininputmirror.domain.model.findSavedControllerDevice
@@ -65,10 +70,13 @@ data class MirrorUiState(
     // telling that owner their device "doesn't have it" would be flatly wrong.
     val serviceUnresponsive: Boolean = false,
     val virtualMouse: Boolean = false,
+    val quickMenu: Boolean = false,
     val rumble: Boolean = true,
     val comboTriggers: ComboTriggers = ComboTriggers.DEFAULT,
     // What the running mirror reports about rumble; null while it is not running.
     val rumbleState: RumbleState? = null,
+    // The mirrored pad's battery; null while nothing is mirrored or when it does not say.
+    val battery: PadBattery? = null,
     // Every connected pad the user changed, for the list to say so.
     val customizedKeys: Set<MappingKey> = emptySet(),
     val console: ConsoleOptions = ConsoleOptions(),
@@ -123,6 +131,14 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
         onSaved = ::onMappingChanged,
     )
 
+    val extraButtons = ExtraButtonsController(
+        profiles = graph.profileRepository,
+        settings = graph.settingsRepository,
+        process = graph.processRepository,
+        scope = viewModelScope,
+        onSaved = ::onMappingChanged,
+    )
+
     val controllerTest = ControllerTestController(
         devices = graph.inputDeviceRepository,
         process = graph.processRepository,
@@ -136,13 +152,21 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
     fun openControllerSetup() {
         val device = _state.value.externalDevice ?: return
         val key = device.mappingKey ?: return
-        controllerSetup.open(device.name, key)
+        controllerSetup.open(device.name, key, device.extrasKey)
+        viewModelScope.launch {
+            // Only a push says what the buttons are, and an app opened to a running mirror made none.
+            withContext(Dispatchers.IO) {
+                if (graph.padButtons(key) == null) graph.bindingsFor(key, device.path, device.extrasKey)
+            }
+            extraButtons.onReported(padButtons())
+        }
     }
 
     val controllerSetup = ControllerSetup(
         wizard = mappingWizard,
         remaps = remapEditor,
         test = controllerTest,
+        extras = extraButtons,
         profiles = graph.profileRepository,
         settings = graph.settingsRepository,
         // Only the supervisor's pushes record what is in force; right after the app starts there may
@@ -288,9 +312,11 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 homeAsBack = status.homeAsBack,
                 comboHoldKillApp = status.comboHoldKillApp,
                 virtualMouse = status.virtualMouse,
+                quickMenu = status.quickMenu,
                 rumble = status.rumble,
                 comboTriggers = status.comboTriggers,
                 rumbleState = status.rumbleState,
+                battery = status.battery,
                 autoMirrorEnabled = status.autoMirrorEnabled,
                 docked = status.docked,
                 manualInternalGuid = status.manualInternalGuid,
@@ -302,19 +328,39 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 // Database profiles deliberately do not count: the green border and CUSTOM MAPPING
                 // badge mean "the user made this", and a pad that merely matched its profile would
                 // otherwise wear them out of the box.
-                hasCustomizations = externalDevice?.mappingKey?.let(::hasCustomizationsFor) ?: false,
+                hasCustomizations = externalDevice?.let(::hasCustomizationsFor) ?: false,
                 profileSource = externalDevice?.mappingKey?.let(graph::profileSource),
                 migrationLost = externalDevice?.mappingKey?.let(graph.profileRepository::migrationLost) ?: 0,
-                customizedKeys = available.mapNotNull { device -> device.mappingKey }.filter(::hasCustomizationsFor).toSet(),
+                customizedKeys = available.filter(::hasCustomizationsFor).mapNotNull { device -> device.mappingKey }.toSet(),
                 console = status.console,
                 error = null,
             )
         }
-        controllerSetup.onPadInUse(externalDevice?.mappingKey)
+        controllerSetup.onPadInUse(externalDevice?.mappingKey, externalDevice?.extrasKey)
+        padExtras = status.padExtras
+        extraButtons.onReported(padButtons())
     }
 
-    private fun hasCustomizationsFor(key: MappingKey): Boolean =
-        isCustomized(graph.profileSource(key), graph.profileRepository.remaps(key))
+    private var padExtras: Set<Int>? = null
+
+    // Of a pad SDL reads the daemon lists the extra buttons; of one the kernel reads, the database.
+    private fun padButtons(): PadButtons? {
+        val device = _state.value.externalDevice?.takeIf { _state.value.enabled && it.extrasKey != null } ?: return null
+        val pad = device.mappingKey?.let(graph::padButtons) ?: return null
+        val listed = padExtras
+        return when {
+            device.path.startsWith("sdl:") -> listed?.let { pad.copy(extras = it.associateWith(ButtonNames::label)) }
+            // SDL took a pad listed by its kernel node: these codes are not the ones it sends.
+            listed != null -> null
+            else -> pad
+        }
+    }
+
+    private fun hasCustomizationsFor(device: ControllerDevice): Boolean {
+        val key = device.mappingKey ?: return false
+        val profiles = graph.profileRepository
+        return isCustomized(graph.profileSource(key), profiles.remaps(key), device.extrasKey?.let(profiles::extras) ?: Extras())
+    }
 
     /**
      * Recompute just the badge fields after the editor writes.
@@ -327,9 +373,10 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
      */
     fun refreshMappingBadges() {
         viewModelScope.launch {
-            val key = _state.value.externalDevice?.mappingKey ?: return@launch
+            val device = _state.value.externalDevice ?: return@launch
+            val key = device.mappingKey ?: return@launch
             val (custom, source, lost) = withContext(Dispatchers.IO) {
-                Triple(hasCustomizationsFor(key), graph.profileSource(key), graph.profileRepository.migrationLost(key))
+                Triple(hasCustomizationsFor(device), graph.profileSource(key), graph.profileRepository.migrationLost(key))
             }
             _state.update { it.copy(hasCustomizations = custom, profileSource = source, migrationLost = lost) }
         }
@@ -520,6 +567,23 @@ class MirrorViewModel(private val appContext: Context) : ViewModel() {
                 MirrorStateStore.wake()
             } catch (error: Exception) {
                 _state.update { it.copy(virtualMouse = !nextValue, error = error.message ?: error.toString()) }
+            }
+        }
+    }
+
+    fun toggleQuickMenu(nextValue: Boolean) {
+        val current = _state.value
+        if (current.busy) return
+        _state.update { it.copy(quickMenu = nextValue) }
+        viewModelScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    AppLog.i(TAG, "User: quick menu $nextValue")
+                    graph.settingsRepository.setQuickMenuEnabled(nextValue)
+                }
+                MirrorStateStore.wake()
+            } catch (error: Exception) {
+                _state.update { it.copy(quickMenu = !nextValue, error = error.message ?: error.toString()) }
             }
         }
     }

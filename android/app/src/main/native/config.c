@@ -200,8 +200,10 @@ static void parse_mapping(const char *json, struct config *out) {
         int source_code = row[1];
         int target_kind = row[3];
         int target_code = row[4];
+        int is_shortcut = source_kind == BIND_KEY && target_kind == BIND_SHORTCUT && target_code > SHORTCUT_NONE &&
+                          target_code < SHORTCUT_COUNT;
         if (!kind_holds_code(source_kind, source_code) ||
-            !kind_holds_code(target_kind, target_code)) {
+            !(target_kind == BIND_NONE || is_shortcut || kind_holds_code(target_kind, target_code))) {
             continue;
         }
 
@@ -247,6 +249,7 @@ int parse_config(const char *path, const struct config *current, struct config *
     out->home_as_back = json_bool(buffer, "home_as_back", current->home_as_back);
     out->combo_hold_kill_app = json_bool(buffer, "combo_hold_kill_app", current->combo_hold_kill_app);
     out->virtual_mouse = json_bool(buffer, "virtual_mouse", current->virtual_mouse);
+    out->touchpad_mouse = json_bool(buffer, "touchpad_mouse", current->touchpad_mouse);
     out->activation_buzz = json_bool(buffer, "activation_buzz", current->activation_buzz);
     out->rumble = json_bool(buffer, "rumble", current->rumble);
     long long strength = json_number(buffer, "rumble_strength", current->rumble_strength);
@@ -254,6 +257,8 @@ int parse_config(const char *path, const struct config *current, struct config *
     parse_trigger(buffer, "kill_app", 2, &current->kill_app_trigger, &TRIGGER_DEFAULT_KILL_APP, &out->kill_app_trigger);
     parse_trigger(buffer, "mouse", 2, &current->mouse_trigger, &TRIGGER_DEFAULT_MOUSE, &out->mouse_trigger);
     parse_trigger(buffer, "back", 1, &current->back_trigger, &TRIGGER_DEFAULT_BACK, &out->back_trigger);
+    out->quick_menu = json_bool(buffer, "quick_menu", current->quick_menu);
+    parse_trigger(buffer, "menu", 2, &current->menu_trigger, &TRIGGER_DEFAULT_MENU, &out->menu_trigger);
     parse_mapping(buffer, out);
     return 0;
 }

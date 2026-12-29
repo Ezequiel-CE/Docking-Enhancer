@@ -39,6 +39,10 @@ data class SettingsUiState(
     val rumbleStrength: Int = 100,
     // Why the last press of Test could not be felt, or null when it could.
     val rumbleTestProblem: String? = null,
+    // The controller's touchpad moves the pointer.
+    val touchpadMouse: Boolean = false,
+    // The app says on screen what happens to the mirror and the pad.
+    val popupMessages: Boolean = true,
 )
 
 /**
@@ -68,8 +72,14 @@ class SettingsViewModel(private val appContext: Context) : ViewModel() {
 
     init {
         viewModelScope.launch {
-            val saved = withContext(Dispatchers.IO) { graph.settingsRepository.getSettings().rumbleStrength }
-            _state.update { it.copy(rumbleStrength = saved) }
+            val saved = withContext(Dispatchers.IO) { graph.settingsRepository.getSettings() }
+            _state.update {
+                it.copy(
+                    rumbleStrength = saved.rumbleStrength,
+                    touchpadMouse = saved.touchpadMouse,
+                    popupMessages = saved.popupMessages,
+                )
+            }
         }
     }
 
@@ -88,6 +98,25 @@ class SettingsViewModel(private val appContext: Context) : ViewModel() {
                 graph.setRumbleStrength(percent)
             }
             MirrorStateStore.wake()
+        }
+    }
+
+    fun setTouchpadMouse(enabled: Boolean) {
+        _state.update { it.copy(touchpadMouse = enabled) }
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) {
+                AppLog.i(TAG, "User: touchpad as mouse $enabled")
+                graph.setTouchpadMouseEnabled(enabled)
+            }
+            MirrorStateStore.wake()
+        }
+    }
+
+    fun setPopupMessages(enabled: Boolean) {
+        _state.update { it.copy(popupMessages = enabled) }
+        viewModelScope.launch(Dispatchers.IO) {
+            AppLog.i(TAG, "User: pop-up messages $enabled")
+            graph.settingsRepository.setPopupMessagesEnabled(enabled)
         }
     }
 

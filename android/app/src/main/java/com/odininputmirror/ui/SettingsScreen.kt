@@ -78,7 +78,7 @@ import com.odininputmirror.ui.theme.Palette
 import kotlin.math.roundToInt
 
 // The order they are shown in on the main screen.
-private val COMBOS = listOf(ComboAction.BACK, ComboAction.KILL_APP, ComboAction.MOUSE)
+private val COMBOS = listOf(ComboAction.BACK, ComboAction.KILL_APP, ComboAction.MOUSE, ComboAction.MENU)
 
 /** What is set once and left alone: the shortcuts' buttons, how hard rumble is, notifications, reports. */
 @Composable
@@ -136,9 +136,14 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, family: PadFamily, onC
                     onChange = viewModel::setRumbleStrength,
                     onTest = viewModel::testRumble,
                 )
+                SwitchRow(
+                    "Touchpad as mouse",
+                    "PlayStation pads: one finger points, two scroll",
+                    state.touchpadMouse,
+                ) { viewModel.setTouchpadMouse(!state.touchpadMouse) }
             }
             Column(Modifier.weight(1f).focusGroup(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                Notifications()
+                Notifications(state.popupMessages) { viewModel.setPopupMessages(!state.popupMessages) }
                 Report(viewModel, state)
                 Text(
                     "Docking Enhancer ${BuildConfig.VERSION_NAME}",
@@ -153,7 +158,7 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, family: PadFamily, onC
 }
 
 @Composable
-private fun Notifications() {
+private fun Notifications(popups: Boolean, onTogglePopups: () -> Unit) {
     val context = LocalContext.current
     // Re-read on every resume: it changes behind our back whenever the user comes back from Android's
     // own notification settings, which is where most of them will have just been.
@@ -191,6 +196,9 @@ private fun Notifications() {
                     openNotificationSettings(context)
                 }
             })
+        }
+        SettingLine("Pop-up messages", "Mirror on or off, disconnected, low battery") {
+            SwitchButton("Pop-up messages", popups, onTogglePopups)
         }
     }
 }
@@ -313,29 +321,37 @@ private fun StrengthSlider(percent: Int, onChange: (percent: Int, done: Boolean)
             .focusable()
             .padding(horizontal = 12.dp, vertical = 10.dp),
     ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(32.dp)
-                .pointerInput(Unit) {
-                    detectTapGestures { change(percentAt(it.x, size.width, 16.dp.toPx()), true) }
+        StrengthBar(percent, onChange)
+    }
+}
+
+/** The bar itself, for a finger. The second argument is false while the finger is still moving it. */
+@Composable
+internal fun StrengthBar(percent: Int, onChange: (percent: Int, done: Boolean) -> Unit) {
+    val current by rememberUpdatedState(percent)
+    val change by rememberUpdatedState(onChange)
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(32.dp)
+            .pointerInput(Unit) {
+                detectTapGestures { change(percentAt(it.x, size.width, 16.dp.toPx()), true) }
+            }
+            .pointerInput(Unit) {
+                detectHorizontalDragGestures(
+                    onDragEnd = { change(current, true) },
+                    onDragCancel = { change(current, true) },
+                ) { pointer, _ ->
+                    pointer.consume()
+                    change(percentAt(pointer.position.x, size.width, 16.dp.toPx()), false)
                 }
-                .pointerInput(Unit) {
-                    detectHorizontalDragGestures(
-                        onDragEnd = { change(current, true) },
-                        onDragCancel = { change(current, true) },
-                    ) { pointer, _ ->
-                        pointer.consume()
-                        change(percentAt(pointer.position.x, size.width, 16.dp.toPx()), false)
-                    }
-                },
-            contentAlignment = Alignment.CenterStart,
-        ) {
-            val at = (maxWidth - 32.dp) * (percent / 100f)
-            Box(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape).background(Palette.screen))
-            Box(Modifier.size(width = at + 16.dp, height = 10.dp).clip(CircleShape).background(Palette.switchOn))
-            Box(Modifier.offset(x = at).size(32.dp).clip(CircleShape).background(Palette.textPrimary))
-        }
+            },
+        contentAlignment = Alignment.CenterStart,
+    ) {
+        val at = (maxWidth - 32.dp) * (percent / 100f)
+        Box(Modifier.fillMaxWidth().height(10.dp).clip(CircleShape).background(Palette.screen))
+        Box(Modifier.size(width = at + 16.dp, height = 10.dp).clip(CircleShape).background(Palette.switchOn))
+        Box(Modifier.offset(x = at).size(32.dp).clip(CircleShape).background(Palette.textPrimary))
     }
 }
 

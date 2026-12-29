@@ -11,15 +11,18 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include "battery.h"
 #include "capture.h"
 #include "combos.h"
 #include "config.h"
 #include "evdev.h"
 #include "hide_nodes.h"
 #include "mapping.h"
+#include "gamesir.h"
 #include "motor_out.h"
 #include "mouse.h"
 #include "pad_out.h"
+#include "quick_menu.h"
 #include "rumble_sink.h"
 #include "sdl_map.h"
 #include "sdl_resolve.h"
@@ -47,6 +50,12 @@ static const int HEARTBEAT_MISSING_LIMIT = 5;
 // pointer itself lives in mouse.c; what stays here is the combo that summons it and the shell
 // command it occasionally asks for.
 static const long long MOUSE_TOGGLE_HOLD_MS = 500;
+
+// The quick menu's combo is held as long.
+static const long long MENU_HOLD_MS = 500;
+// How long a button held back for the menu's combo then stays down in the game, when the combo was let
+// go of too soon. A game that reads the pad once a frame misses a press shorter than one.
+static const long long MENU_TAP_MS = 50;
 
 // Home-as-Back sends Back only for a press shorter than this. Holding Home is how many pads power
 // off (8BitDo ~3 s), and that hold ends in a release, either the user letting go or the one the
@@ -332,6 +341,17 @@ struct key_hold {
     int origin;  // the binding's row, or MAX_BINDINGS + the source's code for a button none claims
 };
 
+// The press that completes the menu's combo waits until it is known what it was: held, it opened the
+// menu and the game never hears of it; let go of sooner, the game gets it as a tap.
+struct menu_tap {
+    int withheld;
+    struct input_event press;
+    // The tap being delivered: the releases of the combo's buttons, kept until it has lasted.
+    struct input_event owed[TRIGGER_MAX_KEYS];
+    int owed_count;
+    long long release_at_ms;
+};
+
 struct mirror_state {
     int source_fd;
     int target_fd;
@@ -348,6 +368,7 @@ struct mirror_state {
     int home_as_back;
     int combo_hold_kill_app;
     int virtual_mouse;
+    int touchpad_mouse;
     int activation_buzz;
     int swap_nintendo_layout;
 
@@ -358,6 +379,17 @@ struct mirror_state {
     struct hold_combo kill_combo;
     struct hold_combo mouse_combo;
     struct tap_combo back_combo;
+    int quick_menu;
+    struct trigger menu_trigger;
+    struct hold_combo menu_combo;
+    struct menu_tap menu_tap;
+    struct quick_menu menu;
+
+    // Buttons whose press ran a shortcut: the rest of that press is swallowed, whatever the table has
+    // become. Close app is the one that is held, by this button since then (0: no hold to time).
+    unsigned char shortcut_down[KEY_CNT];
+    unsigned short close_code;
+    long long close_armed_at_ms;
 
     long long last_heartbeat_ms;
 
@@ -420,7 +452,11 @@ struct mirror_state {
     int sdl_active;
     int sdl_usb;
     int sdl_can_rumble;
+    int has_touchpad;  // SDL reports its touches; no other source does
     int grab_fd;
+    int paddles_fd;  // a GameSir's own channel, -1 without one
+    int paddles_heard;  // it has sent a report: what a log is asked first when the paddles do nothing
+    unsigned char paddles_held;
     // An sdl: source's other evdev nodes (a DualShock's touchpad and motion sensors): grabbed too, so
     // Android reads none of the pad's nodes while SDL drives it, never polled.
     int sibling_fds[MAX_SIBLINGS];
@@ -429,6 +465,7 @@ struct mirror_state {
     char held_paths[MAX_SIBLINGS + 1][64];
     int held_count;
     char input_driver[48];
+    char extras[64];     // the heartbeat's line on its extra buttons
     char open_pad[768];  // the pad SDL holds, as a --scan line: a scan cannot open it while we do
 };
 
@@ -439,6 +476,7 @@ static void init_state(struct mirror_state *s) {
     s->source_fd = -1;
     s->target_fd = -1;
     s->grab_fd = -1;
+    s->paddles_fd = -1;
     s->sibling_count = 0;
     s->held_count = 0;
     snprintf(s->input_driver, sizeof(s->input_driver), "kernel");
@@ -450,6 +488,7 @@ static void init_state(struct mirror_state *s) {
     s->kill_app_trigger = TRIGGER_DEFAULT_KILL_APP;
     s->mouse_trigger = TRIGGER_DEFAULT_MOUSE;
     s->back_trigger = TRIGGER_DEFAULT_BACK;
+    s->menu_trigger = TRIGGER_DEFAULT_MENU;
     s->pad.fd = -1;
     s->pad.buzz_id = -1;
     s->sink.fd = -1;
@@ -461,12 +500,15 @@ static void running_config(const struct mirror_state *s, struct config *out) {
     out->home_as_back = s->home_as_back;
     out->combo_hold_kill_app = s->combo_hold_kill_app;
     out->virtual_mouse = s->virtual_mouse;
+    out->touchpad_mouse = s->touchpad_mouse;
     out->activation_buzz = s->activation_buzz;
     out->rumble = s->rumble;
     out->rumble_strength = s->rumble_strength;
     out->kill_app_trigger = s->kill_app_trigger;
     out->mouse_trigger = s->mouse_trigger;
     out->back_trigger = s->back_trigger;
+    out->quick_menu = s->quick_menu;
+    out->menu_trigger = s->menu_trigger;
     out->generation = s->config_generation;
 }
 
@@ -520,11 +562,13 @@ static void write_heartbeat(struct mirror_state *s) {
     // non-emptiness, and nothing appended below may disturb that. Line 2 carries the generation of
     // the config actually in force, which is how a reload is acknowledged.
     // `state` tells a daemon still opening its pad (which may yet fail) from a mirror that works.
-    char stamp[1152];
-    int length = snprintf(stamp, sizeof(stamp), "%lld\nstate %s\ngeneration %lld\nrumble %s\ninput %s\n%s", now_ms(),
+    char battery[32];
+    battery_line(s->sdl_active ? sdl->battery() : battery_latest(), battery, sizeof(battery));
+    char stamp[1248];
+    int length = snprintf(stamp, sizeof(stamp), "%lld\nstate %s\ngeneration %lld\nrumble %s\ninput %s\n%s%s%s", now_ms(),
                           s->running ? "running" : "opening", s->config_generation, rumble_state_name(s->rumble_state),
                           s->input_driver[0] != '\0' ? s->input_driver : "kernel",
-                          s->sdl_active ? s->open_pad : "");
+                          battery, s->sdl_active ? s->extras : "", s->sdl_active ? s->open_pad : "");
     if (length <= 0 || (size_t)length >= sizeof(stamp)) {
         return;
     }
@@ -602,6 +646,7 @@ static void forget_holds(struct mirror_state *s) {
  * is up, and the game underneath would sit there holding a direction nobody is pressing.
  */
 static void release_target_holds(struct mirror_state *s) {
+    memset(&s->menu_tap, 0, sizeof(s->menu_tap));
     for (int code = 0; code < KEY_CNT; code++) {
         if (s->key_down[code]) {
             emit_event(s->target_fd, EV_KEY, (unsigned short)code, 0);
@@ -667,13 +712,25 @@ static int compute_loop_timeout(const struct mirror_state *s) {
     int timeout_ms = 1000;
     // Frame cadence only while the pointer has somewhere to go. A pointer at rest used to wake the
     // loop 83 times a second for frames that emitted nothing.
-    if (s->mouse.mode && mouse_wants_frames(&s->mouse, now_ms())) {
+    if (s->mouse.mode && !s->menu.open && mouse_wants_frames(&s->mouse, now_ms())) {
         timeout_ms = (int)MOUSE_FRAME_INTERVAL_MS;
     } else if (s->combo_hold_kill_app && hold_combo_pending(&s->kill_combo)) {
         timeout_ms = 50;
     }
     if (s->virtual_mouse && hold_combo_pending(&s->mouse_combo) && timeout_ms > 50) {
         timeout_ms = 50;
+    }
+    if (((s->quick_menu && hold_combo_pending(&s->menu_combo)) || s->close_armed_at_ms != 0) && timeout_ms > 50) {
+        timeout_ms = 50;
+    }
+    if (s->menu.open && timeout_ms > 500) {
+        timeout_ms = 500;
+    }
+    if (s->menu_tap.owed_count > 0) {
+        long long left = s->menu_tap.release_at_ms - now_ms();
+        if (left < timeout_ms) {
+            timeout_ms = left > 0 ? (int)left : 0;
+        }
     }
     // A rumble on a usbfs pad has no kernel timer to end it: wake up when its stop is due.
     long long due = motor_out_due(&s->pad);
@@ -806,6 +863,9 @@ static void rumble_sync(struct mirror_state *s) {
     s->rumble_state = RUMBLE_OK;
 }
 
+static int deliver_withheld_press(struct mirror_state *s);
+static int deliver_owed_releases(struct mirror_state *s);
+
 /*
  * Adopt a freshly parsed config.
  *
@@ -817,6 +877,11 @@ static void rumble_sync(struct mirror_state *s) {
  * Turning a flag ON needs no such care — every feature here starts from an idle state.
  */
 static void apply_config(struct mirror_state *s, const struct config *next) {
+    // A press waiting for a menu that is now off, or on other buttons, is an ordinary one.
+    if (s->quick_menu != next->quick_menu || !trigger_same(&s->menu_trigger, &next->menu_trigger)) {
+        deliver_withheld_press(s);
+    }
+    deliver_owed_releases(s);  // while the table they were pressed under is still the one in force
     if (s->virtual_mouse && !next->virtual_mouse) {
         if (s->mouse.mode) {
             leave_mouse_mode(s);
@@ -837,6 +902,12 @@ static void apply_config(struct mirror_state *s, const struct config *next) {
     if (!trigger_same(&s->mouse_trigger, &next->mouse_trigger)) {
         hold_combo_reset(&s->mouse_combo);
     }
+    if (s->quick_menu != next->quick_menu) {
+        hold_combo_disarm(&s->menu_combo);
+    }
+    if (!trigger_same(&s->menu_trigger, &next->menu_trigger)) {
+        hold_combo_reset(&s->menu_combo);
+    }
     if (!trigger_same(&s->back_trigger, &next->back_trigger)) {
         // Only the modifier: a press already swallowed still owes its release (see tap_combo).
         s->back_combo.first_held = 0;
@@ -844,10 +915,14 @@ static void apply_config(struct mirror_state *s, const struct config *next) {
     s->kill_app_trigger = next->kill_app_trigger;
     s->mouse_trigger = next->mouse_trigger;
     s->back_trigger = next->back_trigger;
+    s->quick_menu = next->quick_menu;
+    s->menu_trigger = next->menu_trigger;
 
     s->home_as_back = next->home_as_back;
     s->combo_hold_kill_app = next->combo_hold_kill_app;
     s->virtual_mouse = next->virtual_mouse;
+    s->touchpad_mouse = next->touchpad_mouse;
+    mouse_set_touchpad(&s->mouse, s->touchpad_mouse && s->has_touchpad);
     s->activation_buzz = next->activation_buzz;
     s->config_generation = next->generation;
     if (s->rumble != next->rumble) {
@@ -888,6 +963,8 @@ enum control_command {
     CONTROL_MONITOR_ON,
     CONTROL_MONITOR_OFF,
     CONTROL_RUMBLE_TEST,
+    CONTROL_MENU_KEEP,
+    CONTROL_MENU_CLOSE,
 };
 
 static enum control_command parse_control(const char *line) {
@@ -903,6 +980,8 @@ static enum control_command parse_control(const char *line) {
         {"monitor on", CONTROL_MONITOR_ON},
         {"monitor off", CONTROL_MONITOR_OFF},
         {"rumble test", CONTROL_RUMBLE_TEST},
+        {"menu keep", CONTROL_MENU_KEEP},
+        {"menu close", CONTROL_MENU_CLOSE},
     };
     for (size_t i = 0; i < sizeof(words) / sizeof(words[0]); i++) {
         if (strcmp(line, words[i].word) == 0) {
@@ -982,14 +1061,25 @@ static void drain_control(int fd, struct control_queue *queue) {
 
 // Flip mouse mode if its combo has been held past the threshold. Checked every loop because the hold
 // may complete on a poll timeout with no new event.
-static void maybe_toggle_mouse_mode(struct mirror_state *s) {
-    if (!s->virtual_mouse || !hold_combo_due(&s->mouse_combo, MOUSE_TOGGLE_HOLD_MS, now_ms())) {
-        return;
-    }
+static void toggle_mouse_mode(struct mirror_state *s) {
     if (!s->mouse.mode) {
         enter_mouse_mode(s);
     } else {
         leave_mouse_mode(s);
+    }
+}
+
+static void maybe_toggle_mouse_mode(struct mirror_state *s) {
+    if (s->virtual_mouse && hold_combo_due(&s->mouse_combo, MOUSE_TOGGLE_HOLD_MS, now_ms())) {
+        toggle_mouse_mode(s);
+    }
+}
+
+// The same hold, on a button of its own.
+static void maybe_fire_close_shortcut(struct mirror_state *s) {
+    if (s->close_armed_at_ms != 0 && now_ms() - s->close_armed_at_ms >= COMBO_HOLD_KILL_APP_MS) {
+        s->close_armed_at_ms = 0;
+        force_stop_foreground_app();
     }
 }
 
@@ -1004,6 +1094,10 @@ static void maybe_fire_kill_combo(struct mirror_state *s) {
 
 static void feed_hold_combos(struct mirror_state *s, const struct input_event *ev) {
     long long now = now_ms();
+    hold_combo_feed(&s->menu_combo, &s->menu_trigger, ev, now);
+    if (s->menu.open) {
+        return;
+    }
     hold_combo_feed(&s->kill_combo, &s->kill_app_trigger, ev, now);
     hold_combo_feed(&s->mouse_combo, &s->mouse_trigger, ev, now);
 }
@@ -1016,6 +1110,94 @@ static void reset_combos(struct mirror_state *s) {
     hold_combo_reset(&s->kill_combo);
     hold_combo_reset(&s->mouse_combo);
     tap_combo_reset(&s->back_combo);
+    hold_combo_reset(&s->menu_combo);
+    memset(s->shortcut_down, 0, sizeof(s->shortcut_down));
+    s->close_armed_at_ms = 0;
+}
+
+// Give the controller to the menu. Only what was held for the other actions is forgotten: their
+// releases happen in there, and the button that opened the menu is still down.
+static void open_menu(struct mirror_state *s) {
+    release_target_holds(s);
+    hold_combo_reset(&s->kill_combo);
+    hold_combo_reset(&s->mouse_combo);
+    tap_combo_reset(&s->back_combo);
+    s->close_armed_at_ms = 0;
+    quick_menu_open(&s->menu, &s->mapping, now_ms());
+}
+
+// Back to the game. `tell`: the app does not know yet.
+static void close_menu(struct mirror_state *s, int tell) {
+    quick_menu_close(&s->menu, tell);
+}
+
+static void toggle_menu(struct mirror_state *s) {
+    if (s->menu.open) {
+        close_menu(s, 1);
+    } else {
+        open_menu(s);
+    }
+}
+
+static void maybe_toggle_menu(struct mirror_state *s) {
+    if (s->quick_menu && hold_combo_due(&s->menu_combo, MENU_HOLD_MS, now_ms())) {
+        toggle_menu(s);
+    }
+}
+
+static void run_shortcut(struct mirror_state *s, enum shortcut shortcut, unsigned short code) {
+    if (shortcut == SHORTCUT_QUICK_MENU) {
+        toggle_menu(s);
+        return;
+    }
+    if (s->menu.open) {
+        return;
+    }
+    switch (shortcut) {
+        case SHORTCUT_BACK:
+            run_command("input keyevent 4");
+            break;
+        case SHORTCUT_HOME:
+            run_command("input keyevent 3");
+            break;
+        case SHORTCUT_RECENTS:
+            run_command("input keyevent 187");
+            break;
+        case SHORTCUT_MOUSE:
+            toggle_mouse_mode(s);
+            break;
+        case SHORTCUT_CLOSE_APP:
+            s->close_code = code;
+            s->close_armed_at_ms = now_ms();
+            break;
+        default:
+            break;
+    }
+}
+
+// A button given a shortcut. Returns 1 if the event was its own and must not be forwarded.
+static int handle_shortcut(struct mirror_state *s, const struct input_event *ev) {
+    if (ev->type != EV_KEY || ev->code >= KEY_CNT) {
+        return 0;
+    }
+    if (s->shortcut_down[ev->code]) {
+        if (ev->value == 0) {
+            s->shortcut_down[ev->code] = 0;
+            if (s->close_code == ev->code) {
+                s->close_armed_at_ms = 0;
+            }
+        }
+        return 1;
+    }
+    for (int i = 0; ev->value == 1 && i < s->mapping.count; i++) {
+        const struct binding *b = &s->mapping.entries[i];
+        if (b->target_kind == BIND_SHORTCUT && b->source_code == ev->code) {
+            s->shortcut_down[ev->code] = 1;
+            run_shortcut(s, (enum shortcut)b->target_code, ev->code);
+            return 1;
+        }
+    }
+    return 0;
 }
 
 // Send Back on a tap of its trigger. Returns 1 if the event was consumed (must not be forwarded).
@@ -1028,29 +1210,41 @@ static int handle_back(struct mirror_state *s, const struct input_event *ev) {
     return result != TAP_PASS;
 }
 
-// Forward one event to the target: apply the Nintendo face-button swap, record what the target now
-// believes held/deflected (for mouse-mode entry), and write it tolerantly. Returns 0, or -1 if the
-// target write kept failing.
-static int forward_event(struct mirror_state *s, const struct input_event *ev) {
-    // One event in, several possibly out: a mapping may change an event's very type, and more than
-    // one binding may name the same source.
-    struct input_event mapped[MAX_MAPPED_EVENTS];
-    int rows[MAX_MAPPED_EVENTS];
+// One source event as the target is to get it, through `table` and the Nintendo face-button swap. One
+// event in, several possibly out: a mapping may change an event's very type, and more than one binding
+// may name the same source. Returns how many.
+static int translate_event(const struct mirror_state *s, struct mapping_table *table, const struct input_event *ev,
+                           struct input_event *mapped, int *rows) {
     int bound = 0;
-    int count = mapping_apply(&s->mapping, s->source_axes, s->target_axes, ev,
-                              mapped, MAX_MAPPED_EVENTS, &bound, rows);
+    int count = mapping_apply(table, s->source_axes, s->target_axes, ev, mapped, MAX_MAPPED_EVENTS, &bound, rows);
+
+    // An extra button does what the user chose for it, and nothing until then.
+    if (!bound && s->sdl_active && ev->type == EV_KEY && sdl_map_is_extra(ev->code)) {
+        return 0;
+    }
 
     // The face-button swap corrects a pad whose layout we had to GUESS at. A binding is the user
     // telling us, so it wins: swapping on top of one would invert exactly what they just set, which
     // is maddening precisely because the editor shows the binding they wanted, working, and the pad
     // does the opposite.
     int swap = s->swap_nintendo_layout && !bound;
+    for (int i = 0; swap && i < count; i++) {
+        if (mapped[i].type == EV_KEY) {
+            mapped[i].code = swap_nintendo_face_button(mapped[i].code);
+        }
+    }
+    return count;
+}
+
+// Forward one event to the target, recording what it now believes held/deflected (for mouse-mode
+// entry), and write it tolerantly. Returns 0, or -1 if the target write kept failing.
+static int forward_event(struct mirror_state *s, const struct input_event *ev) {
+    struct input_event mapped[MAX_MAPPED_EVENTS];
+    int rows[MAX_MAPPED_EVENTS];
+    int count = translate_event(s, &s->mapping, ev, mapped, rows);
 
     for (int i = 0; i < count; i++) {
         struct input_event *out = &mapped[i];
-        if (swap && out->type == EV_KEY) {
-            out->code = swap_nintendo_face_button(out->code);
-        }
         if (out->type == EV_KEY && out->value != 2 &&
             !note_key_hold(s, out->code, rows[i] >= 0 ? rows[i] : MAX_BINDINGS + ev->code, out->value != 0)) {
             continue;
@@ -1069,10 +1263,96 @@ static int forward_event(struct mirror_state *s, const struct input_event *ev) {
     return 0;
 }
 
+// Hand an event to whoever has the controller: the pointer, or the game.
+static int deliver_event(struct mirror_state *s, const struct input_event *event) {
+    if (s->mouse.mode) {
+        // The pointer reports back what it cannot do itself. R1 asks for the notification
+        // shade because a mouse has no way to drag it down; the commands are idempotent
+        // enough that a stale view of it just costs the user one extra press.
+        if (mouse_handle_event(&s->mouse, event) == MOUSE_ACTION_TOGGLE_SHADE) {
+            run_command(s->shade_open ? "cmd statusbar collapse"
+                                      : "cmd statusbar expand-notifications");
+            s->shade_open = !s->shade_open;
+        }
+        return 0;
+    }
+    return forward_event(s, event);
+}
+
+static int deliver_owed_releases(struct mirror_state *s) {
+    struct menu_tap *tap = &s->menu_tap;
+    int count = tap->owed_count;
+    tap->owed_count = 0;
+    for (int i = 0; i < count; i++) {
+        if (deliver_event(s, &tap->owed[i]) != 0) {
+            return -1;
+        }
+        emit_event(s->target_fd, EV_SYN, SYN_REPORT, 0);
+    }
+    return 0;
+}
+
+// Checked every loop: once the tap has lasted, its releases follow.
+static int finish_menu_tap(struct mirror_state *s) {
+    return s->menu_tap.owed_count > 0 && now_ms() >= s->menu_tap.release_at_ms ? deliver_owed_releases(s) : 0;
+}
+
+static int deliver_withheld_press(struct mirror_state *s) {
+    if (!s->menu_tap.withheld) {
+        return 0;
+    }
+    s->menu_tap.withheld = 0;
+    int result = deliver_event(s, &s->menu_tap.press);
+    emit_event(s->target_fd, EV_SYN, SYN_REPORT, 0);
+    return result;
+}
+
+// Keep the press that completes the menu's combo from the game (see struct menu_tap). Returns 1 if the
+// event was taken, 0 if it goes on as usual, -1 when the target can no longer be written.
+static int hold_back_for_menu(struct mirror_state *s, const struct input_event *ev) {
+    struct menu_tap *tap = &s->menu_tap;
+    if (ev->type != EV_KEY || (!trigger_key_matches(s->menu_trigger.codes[0], ev->code) &&
+                               !trigger_key_matches(s->menu_trigger.codes[1], ev->code))) {
+        return 0;
+    }
+    if (tap->withheld) {
+        if (ev->value != 0) {
+            return 1;
+        }
+        if (deliver_withheld_press(s) != 0) {
+            return -1;
+        }
+        tap->release_at_ms = now_ms() + MENU_TAP_MS;
+        tap->owed[tap->owed_count++] = *ev;
+        return 1;
+    }
+    if (tap->owed_count > 0) {
+        if (ev->value == 0 && tap->owed_count < TRIGGER_MAX_KEYS) {
+            tap->owed[tap->owed_count++] = *ev;
+            return 1;
+        }
+        if (deliver_owed_releases(s) != 0) {
+            return -1;
+        }
+    }
+    if (ev->value == 1 && s->quick_menu && hold_combo_pending(&s->menu_combo)) {
+        tap->withheld = 1;
+        tap->press = *ev;
+        return 1;
+    }
+    return 0;
+}
+
 // Everything one source event does: the capture step, the combos, Back, the pointer, and forwarding.
 // Shared by the evdev and usbfs sources. Returns -1 when the target can no longer be written, which
 // ends the run.
 static int process_event(struct mirror_state *s, struct input_event *event) {
+    // The touchpad first: with the option on it is a mouse of its own, while everything else plays on.
+    // Its touches are never anyone else's; its click is, with the option off.
+    if (mouse_touch_event(&s->mouse, event, SDLM_CODE_TOUCHPAD)) {
+        return 0;
+    }
+
     if (event->type == EV_KEY && event->code < KEY_CNT) {
         s->source_down[event->code] = event->value != 0;
     }
@@ -1094,26 +1374,33 @@ static int process_event(struct mirror_state *s, struct input_event *event) {
         feed_hold_combos(s, event);
     }
 
-    if (handle_back(s, event)) {
+    if (handle_shortcut(s, event)) {
         return 0;
     }
 
-    if (s->mouse.mode) {
-        // The pointer reports back what it cannot do itself. R1 asks for the notification
-        // shade because a mouse has no way to drag it down; the commands are idempotent
-        // enough that a stale view of it just costs the user one extra press.
-        if (mouse_handle_event(&s->mouse, event) == MOUSE_ACTION_TOGGLE_SHADE) {
-            run_command(s->shade_open ? "cmd statusbar collapse"
-                                      : "cmd statusbar expand-notifications");
-            s->shade_open = !s->shade_open;
+    if (s->menu.open) {
+        struct input_event mapped[MAX_MAPPED_EVENTS];
+        int rows[MAX_MAPPED_EVENTS];
+        int count = translate_event(s, &s->menu.mapping, event, mapped, rows);
+        for (int i = 0; i < count; i++) {
+            quick_menu_feed(&s->menu, &mapped[i], s->target_axes);
+        }
+        // A click held on the way in is let go in here.
+        if (s->mouse.mode && event->type == EV_KEY && event->value == 0) {
+            mouse_handle_event(&s->mouse, event);
         }
         return 0;
     }
 
-    if (forward_event(s, event) != 0) {
-        return -1;
+    if (handle_back(s, event)) {
+        return 0;
     }
-    return 0;
+
+    int held_back = hold_back_for_menu(s, event);
+    if (held_back != 0) {
+        return held_back < 0 ? -1 : 0;
+    }
+    return deliver_event(s, event);
 }
 
 // The source's buttons and axes as they are now. A pointer only so the host tests can stand in.
@@ -1282,6 +1569,35 @@ static int source_read(struct mirror_state *s) {
     return 0;
 }
 
+// The paddles a GameSir reports beside its gamepad. Losing that channel is not losing the pad.
+static void read_paddles(struct mirror_state *s) {
+    unsigned char report[64];
+    struct input_event events[GAMESIR_EVENTS];
+    ssize_t size;
+    while ((size = read(s->paddles_fd, report, sizeof(report))) > 0) {
+        if (!s->paddles_heard && report[0] == GAMESIR_REPORT) {
+            s->paddles_heard = 1;
+            fprintf(stderr, "gamesir: its own channel is reporting\n");
+        }
+        int count = gamesir_paddles(&s->paddles_held, report, (size_t)size, events);
+        if (count > 0 && process_events(s, events, (size_t)count) != 0) {
+            return;  // the target is failing: the pad's own events find out and end the run
+        }
+    }
+    if (size < 0 && (errno == EAGAIN || errno == EINTR)) {
+        return;
+    }
+    fprintf(stderr, "gamesir: its own channel closed; the paddles are gone\n");
+    memset(report, 0, sizeof(report));
+    report[0] = 0x10;
+    int count = gamesir_paddles(&s->paddles_held, report, sizeof(report), events);
+    if (count > 0) {
+        process_events(s, events, (size_t)count);
+    }
+    close(s->paddles_fd);
+    s->paddles_fd = -1;
+}
+
 enum input_driver { INPUT_DRIVER_AUTO, INPUT_DRIVER_SDL, INPUT_DRIVER_KERNEL };
 
 // How long SDL may take to open a pad (its driver's handshake included) before the kernel takes it.
@@ -1329,6 +1645,10 @@ static void close_source(struct mirror_state *s) {
     if (s->grab_fd >= 0) {
         close(s->grab_fd);
         s->grab_fd = -1;
+    }
+    if (s->paddles_fd >= 0) {
+        close(s->paddles_fd);
+        s->paddles_fd = -1;
     }
     for (int i = 0; i < s->sibling_count; i++) {
         close(s->sibling_fds[i]);
@@ -1442,11 +1762,21 @@ static int choose_sdl(struct mirror_state *s, const char *source_path, const cha
     s->sdl_active = 1;
     s->sdl_usb = usb;
     s->sdl_can_rumble = info.can_rumble;
+    s->has_touchpad = info.has_touchpad && !(sdl_map_quirks_for_guid(info.guid) & SDLM_QUIRK_TOUCH_IS_R4);
     snprintf(s->input_driver, sizeof(s->input_driver), "sdl %s", info.driver);
     char syspath[256] = "";
     if (sdl_syspath(sysfs_root, path, syspath, sizeof(syspath)) != 0) {
         syspath[0] = '\0';
     }
+    char channel[64];
+    if (info.vendor == GAMESIR_VENDOR && gamesir_channel(sysfs_root, syspath, channel, sizeof(channel)) == 0) {
+        s->paddles_fd = open(channel, O_RDONLY | O_CLOEXEC | O_NONBLOCK);
+        if (s->paddles_fd >= 0) {
+            info.buttons |= 1u << SDLM_BUTTON_LEFT_PADDLE1 | 1u << SDLM_BUTTON_RIGHT_PADDLE1;
+        }
+        fprintf(stderr, "gamesir: paddles on %s%s\n", channel, s->paddles_fd >= 0 ? "" : " cannot be read");
+    }
+    sdl_map_extras_line(sdl_map_quirks_for_guid(info.guid), info.buttons, s->extras, sizeof(s->extras));
     if (sdl_scan_format(&info, path, info.n, syspath, s->open_pad, sizeof(s->open_pad)) < 0) {
         s->open_pad[0] = '\0';
     }
@@ -1520,7 +1850,7 @@ static int open_source(struct mirror_state *s, const char *source_path, const ch
     return 0;
 }
 
-#define POLL_SLOTS 4
+#define POLL_SLOTS 5
 
 // Where each watched fd sits in the poll set; -1 when it is not watched.
 struct poll_index {
@@ -1528,13 +1858,14 @@ struct poll_index {
     int grab;
     int control;
     int sink;
+    int paddles;
 };
 
 // The fds the loop waits on: the source (and, under SDL, the evdev node it keeps grabbed), the
 // control fifo, and the rumble sink. Rebuilt every pass, so a reload never drops the source.
 static int build_poll_set(const struct mirror_state *s, struct pollfd *fds, struct poll_index *at) {
     memset(fds, 0, sizeof(*fds) * POLL_SLOTS);
-    at->grab = at->control = at->sink = -1;
+    at->grab = at->control = at->sink = at->paddles = -1;
     int count = 0;
     fds[count].fd = s->source_fd;
     fds[count].events = POLLIN;
@@ -1553,6 +1884,11 @@ static int build_poll_set(const struct mirror_state *s, struct pollfd *fds, stru
         fds[count].fd = s->sink.fd;
         fds[count].events = POLLIN;
         at->sink = count++;
+    }
+    if (s->paddles_fd >= 0) {
+        fds[count].fd = s->paddles_fd;
+        fds[count].events = POLLIN;
+        at->paddles = count++;
     }
     return count;
 }
@@ -1594,6 +1930,7 @@ static int run_scan(int argc, char **argv) {
 
 static void begin_capture(struct mirror_state *s, enum capture_want want) {
     // The step swallows every release, so whatever is held now would stay held in the game behind it.
+    close_menu(s, 1);
     release_target_holds(s);
     capture_begin(&s->capture, want, now_ms());
     reset_combos(s);
@@ -1623,6 +1960,12 @@ static void run_control(struct mirror_state *s, enum control_command command, co
             break;
         case CONTROL_RUMBLE_TEST:
             pad_out_rumble(&s->pad, 0xffff, 0xffff, 500);
+            break;
+        case CONTROL_MENU_KEEP:
+            quick_menu_keep(&s->menu, now_ms());
+            break;
+        case CONTROL_MENU_CLOSE:
+            close_menu(s, 0);
             break;
         case CONTROL_RELOAD: {
             struct config running;
@@ -1690,7 +2033,7 @@ int main(int argc, char **argv) {
     }
 
     if (argc < 3) {
-        fprintf(stderr, "Usage: %s /dev/input/eventSOURCE /dev/input/eventTARGET [--home-as-back] [--combo-hold-kill-app] [--virtual-mouse] [--nintendo-layout] [--hide-node PATH]... [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH] [--input-driver auto|sdl|kernel] [--config-file PATH] [--control-fifo PATH] [--capture-file PATH] [--pid-file PATH] [--heartbeat-file PATH]\n       %s --heal [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH]\n       %s --scan [--skip PATH]\n", argv[0], argv[0], argv[0]);
+        fprintf(stderr, "Usage: %s /dev/input/eventSOURCE /dev/input/eventTARGET [--home-as-back] [--combo-hold-kill-app] [--virtual-mouse] [--nintendo-layout] [--hide-node PATH]... [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH] [--input-driver auto|sdl|kernel] [--config-file PATH] [--control-fifo PATH] [--capture-file PATH] [--menu-file PATH] [--pid-file PATH] [--heartbeat-file PATH]\n       %s --heal [--hidden-state-file PATH] [--rumble-state-file PATH] [--usb-state-file PATH]\n       %s --scan [--skip PATH]\n", argv[0], argv[0], argv[0]);
         return EXIT_FAILURE;
     }
 
@@ -1704,6 +2047,7 @@ int main(int argc, char **argv) {
     const char *config_path = NULL;
     const char *control_fifo_path = NULL;
     const char *capture_file_path = NULL;
+    const char *menu_file_path = NULL;
     int home_as_back = 0;
     int combo_hold_kill_app = 0;
     int virtual_mouse = 0;
@@ -1780,6 +2124,11 @@ int main(int argc, char **argv) {
             continue;
         }
 
+        if (strcmp(argv[index], "--menu-file") == 0 && index + 1 < argc) {
+            menu_file_path = argv[++index];
+            continue;
+        }
+
         if (strcmp(argv[index], "--pid-file") == 0 && index + 1 < argc) {
             pid_file_path = argv[++index];
             continue;
@@ -1811,6 +2160,7 @@ int main(int argc, char **argv) {
     s.swap_nintendo_layout = nintendo_layout;
     s.capture.first_axis = -1;
     s.capture.log_path = capture_file_path;
+    s.menu.log_path = menu_file_path;
 
     // Announced before the source opens: SDL's handshake can take seconds, and an app that sees no
     // pid file and no heartbeat by then takes the start for failed and launches another daemon.
@@ -1912,6 +2262,9 @@ int main(int argc, char **argv) {
     }
 
     s.running = 1;
+    if (!s.sdl_active) {
+        battery_start(source_path);
+    }
     write_heartbeat(&s);
 
     // Heal anything a previous crashed session left hidden before we hide this session's set —
@@ -1985,7 +2338,7 @@ int main(int argc, char **argv) {
             s.last_heartbeat_ms = heartbeat_now_ms;
         }
 
-        if (s.mouse.mode) {
+        if (s.mouse.mode && !s.menu.open) {
             mouse_emit_frame(&s.mouse);
         }
 
@@ -2021,6 +2374,13 @@ int main(int argc, char **argv) {
         // Both holds may complete with or without a new event, so check them on every loop.
         maybe_toggle_mouse_mode(&s);
         maybe_fire_kill_combo(&s);
+        maybe_fire_close_shortcut(&s);
+        maybe_toggle_menu(&s);
+        finish_menu_tap(&s);
+        if (quick_menu_expired(&s.menu, now_ms())) {
+            fprintf(stderr, "menu: nobody is showing it; resuming forwarding\n");
+            close_menu(&s, 1);
+        }
 
         // Settings first: applying them before this batch of events means the events are handled
         // under the config the user has already asked for, never under the one they just replaced.
@@ -2045,6 +2405,9 @@ int main(int argc, char **argv) {
             for (int i = 0; i < queue.count; i++) {
                 run_control(&s, queue.items[i], config_path);
             }
+        }
+        if (at.paddles >= 0 && fds[at.paddles].revents != 0) {
+            read_paddles(&s);
         }
         // The controller went away: unplugged, powered off, or dropped its Bluetooth link.
         //
@@ -2083,6 +2446,9 @@ int main(int argc, char **argv) {
             break;
         }
     }
+
+    // A panel with no controller behind it would only be in the way.
+    close_menu(&s, 1);
 
     // Restore the hidden nodes FIRST — highest-priority cleanup, so a KILL escalation racing this
     // shutdown is least likely to leave them orphaned. Then drop the state file: a clean exit has

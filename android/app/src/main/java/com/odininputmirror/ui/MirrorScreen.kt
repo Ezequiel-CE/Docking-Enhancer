@@ -50,6 +50,7 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.odininputmirror.MainActivity
 import com.odininputmirror.domain.model.ButtonNames
 import com.odininputmirror.domain.model.ComboTrigger
+import com.odininputmirror.domain.model.PadBattery
 import com.odininputmirror.domain.model.PadFamily
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.ui.profile.ControllerSetupActions
@@ -77,6 +78,7 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
     val wizardState by viewModel.mappingWizard.state.collectAsStateWithLifecycle()
     val testState by viewModel.controllerTest.state.collectAsStateWithLifecycle()
     val remapState by viewModel.remapEditor.state.collectAsStateWithLifecycle()
+    val extrasState by viewModel.extraButtons.state.collectAsStateWithLifecycle()
     var page by rememberSaveable { mutableStateOf(Page.MAIN) }
     var door by remember { mutableStateOf<Door?>(null) }
 
@@ -118,6 +120,7 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
                     sticks = viewModel.controllerTest.sticks,
                     wizard = wizardState,
                     remap = remapState,
+                    extras = extrasState,
                     note = mappingNote(state.profileSource, state.migrationLost),
                     customized = state.hasCustomizations,
                     actions = remember(viewModel) {
@@ -129,6 +132,12 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
                             onCancelPick = { viewModel.remapEditor.cancelPicking() },
                             onPreset = { viewModel.remapEditor.applyPreset(it) },
                             onResetToDefault = { viewModel.controllerSetup.resetToDefault() },
+                            onPickExtraRow = { viewModel.extraButtons.startPicking(it) },
+                            onPickExtra = { viewModel.extraButtons.pick(it) },
+                            onCancelExtra = { viewModel.extraButtons.cancelPicking() },
+                            onFindButton = { viewModel.controllerSetup.findButton(it) },
+                            onHideButton = { viewModel.extraButtons.hideChecked() },
+                            onCancelFind = { viewModel.controllerSetup.cancelFind() },
                             onClose = { viewModel.controllerSetup.close() },
                         )
                     },
@@ -312,6 +321,10 @@ private fun HomeScreen(
     }
 }
 
+/** How the pad is connected and, when it says, how much battery it has left. */
+internal fun padDetail(connection: String, battery: PadBattery?): String =
+    if (battery == null) connection else "$connection · ${battery.percent}%"
+
 /** Only what calls for the user to do something; a mapping that simply works says nothing. */
 private fun mappingNote(source: ProfileSource?, migrationLost: Int): String? = when {
     migrationLost > 0 -> "Part of your old mapping couldn't be kept. Map all buttons to fix it."
@@ -407,7 +420,7 @@ private fun PadSide(
                     when {
                         device == null -> "Bluetooth or USB"
                         !state.padConnected -> "Not connected"
-                        else -> device.connectionName
+                        else -> padDetail(device.connectionName, state.battery)
                     },
                 )
                 if (device != null && state.hasCustomizations) CustomMappingTag()
@@ -510,19 +523,22 @@ private fun Options(
                 Tile("Mouse mode", "Hold for half a second", state.virtualMouse, dim, tile, state.comboTriggers.mouse, onFocus) {
                     viewModel.toggleVirtualMouse(!state.virtualMouse)
                 }
-                Tile("Rumble", "Games shake this controller", state.rumble, dim, tile, null, onFocus) {
-                    viewModel.toggleRumble(!state.rumble)
+                Tile("Quick menu", "Hold for half a second", state.quickMenu, dim, tile, state.comboTriggers.menu, onFocus) {
+                    viewModel.toggleQuickMenu(!state.quickMenu)
                 }
+            }
+            SwitchLine("Rumble", "Games shake this controller", state.rumble, dim = !state.enabled, onFocus) {
+                viewModel.toggleRumble(!state.rumble)
             }
         }
         if (!state.console.isEmpty) {
             Group("When docked", Modifier.width(300.dp)) {
                 state.console.screenOff?.let { on ->
                     val name = console.inSentence.removePrefix("the ").replaceFirstChar(Char::uppercase)
-                    DockRow("Screen off", "$name screen goes dark", on, onFocus) { viewModel.toggleScreenOff(!on) }
+                    SwitchRow("Screen off", "$name screen goes dark", on, onFocus) { viewModel.toggleScreenOff(!on) }
                 }
                 state.console.chargingSeparation?.let { on ->
-                    DockRow("Charging separation", "Skips the battery", on, onFocus) {
+                    SwitchRow("Charging separation", "Skips the battery", on, onFocus) {
                         viewModel.toggleChargingSeparation(!on)
                     }
                 }
@@ -555,14 +571,14 @@ private fun Tile(
     FocusBox(
         onClick = onToggle,
         shape = CardShape,
-        modifier = modifier.height(164.dp).switchState(on),
+        modifier = modifier.height(140.dp).switchState(on),
         background = if (dim) Color.Transparent else Palette.surface,
         edge = BorderStroke(if (dim) 4.dp else 0.dp, Palette.surface),
         role = Role.Switch,
         onFocus = onFocus,
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 16.dp),
+            modifier = Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -573,27 +589,6 @@ private fun Tile(
             Box(Modifier.height(36.dp)) {
                 if (trigger != null) KeyCaps(trigger.codes.map(ButtonNames::label), dim)
             }
-        }
-    }
-}
-
-/** One of the console's own options: they work with or without a mirror, so they are never dimmed. */
-@Composable
-private fun DockRow(name: String, does: String, on: Boolean, onFocus: () -> Unit, onToggle: () -> Unit) {
-    FocusBox(
-        onClick = onToggle,
-        shape = CardShape,
-        modifier = Modifier.fillMaxWidth().height(76.dp).switchState(on),
-        background = Palette.surface,
-        role = Role.Switch,
-        onFocus = onFocus,
-    ) {
-        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(name, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-                Text(does, color = Palette.textSecondary, fontSize = 17.sp, maxLines = 1)
-            }
-            SwitchMark(on)
         }
     }
 }

@@ -9,12 +9,14 @@ import com.odininputmirror.domain.model.MappingKey
 import com.odininputmirror.domain.model.TargetTraits
 import com.odininputmirror.domain.model.odinFallbackTraits
 import com.odininputmirror.domain.profile.ControllerIdentity
+import com.odininputmirror.domain.profile.Extras
 import com.odininputmirror.domain.profile.Layout
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.domain.profile.Remaps
 import com.odininputmirror.domain.profile.RoleTarget
 import com.odininputmirror.domain.profile.SDL_LAYOUT
 import com.odininputmirror.domain.profile.SdlMapping
+import com.odininputmirror.domain.profile.Shortcut
 import com.odininputmirror.domain.profile.UserProfile
 import com.odininputmirror.domain.repository.InputDeviceRepository
 import com.odininputmirror.domain.repository.MappingRepository
@@ -58,6 +60,9 @@ class ControllerProfilesTest {
         override fun clearUsers(key: MappingKey) { users.remove(key) }
         override fun remaps(key: MappingKey) = remaps[key] ?: Remaps()
         override fun saveRemaps(key: MappingKey, remaps: Remaps) { this.remaps[key] = remaps }
+        val extras = mutableMapOf<MappingKey, Extras>()
+        override fun extras(key: MappingKey) = extras[key] ?: Extras()
+        override fun saveExtras(key: MappingKey, extras: Extras) { this.extras[key] = extras }
         override fun isMigrated(key: MappingKey) = key in migrated
         override fun markMigrated(key: MappingKey, lost: Int) { migrated += key; this.lost[key] = lost }
         override fun migrationLost(key: MappingKey) = lost[key] ?: 0
@@ -218,6 +223,96 @@ class ControllerProfilesTest {
         assertEquals(ProfileSource.User, subject.lastSource(sdlKey))
         assertTrue(Binding(ControlRef.button(0x131), ControlRef.button(0x130)) in bindings)
         assertTrue(Binding(ControlRef.button(0x130), ControlRef.button(0x131)) in bindings)
+    }
+
+    @Test
+    fun anAssignedExtraReachesTheTableOfItsOwnPadOnly() {
+        val store = FakeProfiles()
+        val gameSir = MappingKey("sdl:03008fe54c050000cc09000079016800")
+        val dualShock = MappingKey("sdl:03008fe54c050000cc09000000016800")
+        store.extras[gameSir] = Extras(mapOf(0xa7 to RoleTarget(GamepadRole.A)))
+        val subject = profiles(FakeDevices(target, read = null, real = real, identity = identity), store)
+        val path = "sdl:/dev/hidraw0#0"
+        assertTrue(Binding(ControlRef.button(0xa7), ControlRef.button(0x130)) in subject.bindingsFor(sdlKey, path, gameSir).bindings)
+        assertTrue(subject.bindingsFor(sdlKey, path, dualShock).isEmpty)
+        assertTrue(subject.bindingsFor(sdlKey, path).isEmpty)
+    }
+
+    // --- The 8BitDo Ultimate 2C, which the kernel reads, with its own lines of the bundled database.
+
+    private val cable2c = "03000000c82d00001d30000011010000,8BitDo Ultimate 2C,a:b0,b:b1,back:b10,dpdown:h0.4,dpleft:h0.8," +
+        "dpright:h0.2,dpup:h0.1,guide:b12,leftshoulder:b6,leftstick:b13,lefttrigger:a5,leftx:a0,lefty:a1,paddle1:b5," +
+        "paddle2:b2,rightshoulder:b7,rightstick:b14,righttrigger:a4,rightx:a2,righty:a3,start:b11,x:b3,y:b4,platform:Linux,"
+    private val bluetooth2c = "05000000c82d00001b30000001000000," + cable2c.substringAfter(',')
+    private val real2c = Layout((0x130..0x13f).toSet(), setOf(0x00, 0x01, 0x02, 0x05, 0x09, 0x0a, 0x10, 0x11))
+    private val key2c = MappingKey("2dc8:301b")
+    private val extras2c = MappingKey("kernel:2dc8:301b:0001")
+    private val names2c = mapOf(0x135 to "R4", 0x132 to "L4")
+
+    private fun on2c(
+        read: Layout,
+        store: FakeProfiles = FakeProfiles(),
+        identity: ControllerIdentity = ControllerIdentity(5, 0x2dc8, 0x301b, 0x0001, "8BitDo Ultimate 2C Wireless"),
+    ) = profiles(FakeDevices(target, read, real2c, identity), store, lines = listOf(cable2c, bluetooth2c))
+
+    @Test
+    fun theDatabaseNamesTheExtrasOfAKernelPad() {
+        val subject = on2c(targetLayout)
+        val mapping = subject.bindingsFor(key2c, "/dev/input/event9", extras2c)
+        assertEquals(names2c, subject.lastButtons(key2c)?.extras)
+        // Nothing to do yet: kept from the game, and nothing else touched.
+        assertEquals(setOf(0x132, 0x135), mapping.silent)
+        assertTrue(mapping.bindings.isEmpty())
+
+        val byCable = on2c(targetLayout, identity = ControllerIdentity(3, 0x2dc8, 0x301d, 0x0111, "8BitDo Ultimate 2C"))
+        byCable.bindingsFor(key2c, "/dev/input/event9", extras2c)
+        assertEquals(names2c, byCable.lastButtons(key2c)?.extras)
+    }
+
+    @Test
+    fun anAssignedPaddleOfAKernelPadReachesTheTable() {
+        val store = FakeProfiles()
+        store.extras[extras2c] = Extras(mapOf(0x135 to RoleTarget(GamepadRole.A), 0x2c0 to null))
+        val mapping = on2c(targetLayout, store).bindingsFor(key2c, "/dev/input/event9", extras2c)
+        assertEquals(listOf(Binding(ControlRef.button(0x135), ControlRef.button(0x130))), mapping.bindings)
+        assertEquals(setOf(0x132, 0x2c0), mapping.silent)
+    }
+
+    @Test
+    fun aShortcutOfAKernelPadIsNotSilencedAndAHiddenOneIs() {
+        val store = FakeProfiles()
+        store.extras[extras2c] = Extras().with(0x135, Shortcut.RECENTS).hide(0x132)
+        val mapping = on2c(targetLayout, store).bindingsFor(key2c, "/dev/input/event9", extras2c)
+        assertEquals(mapOf(0x135 to Shortcut.RECENTS), mapping.shortcuts)
+        assertEquals(setOf(0x132), mapping.silent)
+    }
+
+    // b2 counts over the buttons of the real pad. The twin has others, and would shift it.
+    @Test
+    fun thePaddlesAreCountedOnTheRealPadNotOnItsTwin() {
+        val subject = on2c(Layout(targetLayout.keys + 0x120 + 0x121, targetLayout.axes))
+        subject.bindingsFor(key2c, "/dev/input/event9", extras2c)
+        assertEquals(names2c, subject.lastButtons(key2c)?.extras)
+    }
+
+    @Test
+    fun paddlesTheTwinDoesNotCarryAreSaidToBeLost() {
+        val subject = on2c(Layout(targetLayout.keys - 0x132 - 0x135, targetLayout.axes))
+        val mapping = subject.bindingsFor(key2c, "/dev/input/event9", extras2c)
+        assertEquals(emptyMap<Int, String>(), subject.lastButtons(key2c)?.extras)
+        assertEquals(true, subject.lastButtons(key2c)?.lost)
+        assertTrue(mapping.silent.isEmpty())
+    }
+
+    // A line written for another layout of the same ids must not silence a button games use.
+    @Test
+    fun aButtonTheProfileUsesIsNeverAnExtra() {
+        val line = "05000000c82d00001b30000001000000,X,a:b0,paddle1:b1,platform:Linux,"
+        val subject = profiles(
+            FakeDevices(target, targetLayout, real2c, ControllerIdentity(5, 0x2dc8, 0x301b, 1, "X")), lines = listOf(line),
+        )
+        assertTrue(subject.bindingsFor(key2c, "/dev/input/event9", extras2c).isEmpty)
+        assertEquals(emptyMap<Int, String>(), subject.lastButtons(key2c)?.extras)
     }
 
     @Test

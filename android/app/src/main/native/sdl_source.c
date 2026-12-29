@@ -15,6 +15,7 @@
 #include <poll.h>
 #include <pthread.h>
 #include <signal.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <string.h>
 #include <time.h>
@@ -31,6 +32,11 @@ _Static_assert((int)SDLM_BUTTON_RIGHT_SHOULDER == (int)SDL_GAMEPAD_BUTTON_RIGHT_
 _Static_assert((int)SDLM_BUTTON_DPAD_UP == (int)SDL_GAMEPAD_BUTTON_DPAD_UP, "sdl_map button values");
 _Static_assert((int)SDLM_BUTTON_DPAD_RIGHT == (int)SDL_GAMEPAD_BUTTON_DPAD_RIGHT, "sdl_map button values");
 _Static_assert((int)SDLM_BUTTON_MISC1 == (int)SDL_GAMEPAD_BUTTON_MISC1, "sdl_map button values");
+_Static_assert((int)SDLM_BUTTON_RIGHT_PADDLE1 == (int)SDL_GAMEPAD_BUTTON_RIGHT_PADDLE1, "sdl_map button values");
+_Static_assert((int)SDLM_BUTTON_LEFT_PADDLE1 == (int)SDL_GAMEPAD_BUTTON_LEFT_PADDLE1, "sdl_map button values");
+_Static_assert((int)SDLM_BUTTON_RIGHT_PADDLE2 == (int)SDL_GAMEPAD_BUTTON_RIGHT_PADDLE2, "sdl_map button values");
+_Static_assert((int)SDLM_BUTTON_LEFT_PADDLE2 == (int)SDL_GAMEPAD_BUTTON_LEFT_PADDLE2, "sdl_map button values");
+_Static_assert((int)SDLM_BUTTON_TOUCHPAD == (int)SDL_GAMEPAD_BUTTON_TOUCHPAD, "sdl_map button values");
 _Static_assert((int)SDLM_AXIS_LEFTX == (int)SDL_GAMEPAD_AXIS_LEFTX, "sdl_map axis values");
 _Static_assert((int)SDLM_AXIS_RIGHTY == (int)SDL_GAMEPAD_AXIS_RIGHTY, "sdl_map axis values");
 _Static_assert((int)SDLM_AXIS_LEFT_TRIGGER == (int)SDL_GAMEPAD_AXIS_LEFT_TRIGGER, "sdl_map axis values");
@@ -59,8 +65,9 @@ static struct {
     int ready_w;              // thread -> start(): one byte, 1 = opened, 0 = failed
     int events_w;             // thread -> loop: input_event batches; closed when the pad goes
     int cmd_r, cmd_w;         // stop()/rumble() -> thread
+    atomic_int battery;       // thread -> battery(): battery_pack()ed
     struct sdl_info info;
-} st = {.ready_w = -1, .events_w = -1, .cmd_r = -1, .cmd_w = -1};
+} st = {.ready_w = -1, .events_w = -1, .cmd_r = -1, .cmd_w = -1, .battery = -1};
 
 static void close_fd(int *fd) {
     if (*fd >= 0) {
@@ -144,6 +151,12 @@ static void fill_info(SDL_Gamepad *pad, struct sdl_info *info) {
     info->product = SDL_GetGamepadProduct(pad);
     info->can_rumble = SDL_GetBooleanProperty(SDL_GetGamepadProperties(pad),
                                               SDL_PROP_GAMEPAD_CAP_RUMBLE_BOOLEAN, false);
+    info->has_touchpad = SDL_GetNumGamepadTouchpads(pad) > 0;
+    for (int button = 0; button <= SDL_GAMEPAD_BUTTON_TOUCHPAD; button++) {
+        if (SDL_GamepadHasButton(pad, (SDL_GamepadButton)button)) {
+            info->buttons |= 1u << button;
+        }
+    }
 }
 
 static void signal_ready(char ok) {
@@ -192,6 +205,16 @@ static void end_rumble(SDL_Gamepad *pad) {
         SDL_UpdateGamepads();
         SDL_Delay(5);
     }
+}
+
+static struct battery read_battery(SDL_Gamepad *pad) {
+    int percent = -1;
+    SDL_PowerState state = SDL_GetGamepadPowerInfo(pad, &percent);
+    int charging = state == SDL_POWERSTATE_CHARGING || state == SDL_POWERSTATE_CHARGED;
+    if ((!charging && state != SDL_POWERSTATE_ON_BATTERY) || percent < 0) {
+        return (struct battery){-1, 0};
+    }
+    return (struct battery){percent > 100 ? 100 : percent, charging};
 }
 
 static void set_hints(void) {
@@ -259,7 +282,15 @@ static void *thread_main(void *unused) {
     int count = 0;
     int rumbled = 0;
     long long last_input = now_ms();
+    struct battery_pace pace;
+    battery_pace_init(&pace);
+    long long battery_due = 0;
     while (!st.quit) {
+        if (pad != NULL && now_ms() >= battery_due) {
+            struct battery level = read_battery(pad);
+            atomic_store(&st.battery, battery_pack(level));
+            battery_due = now_ms() + battery_pace_next(&pace, level);
+        }
         // SDL's own wait polls every millisecond while a pad is open, whatever the pad does. Pumped
         // here instead, on a cadence that slows down once the pad goes quiet; a rumble request
         // still wakes the thread at once.
@@ -284,6 +315,18 @@ static void *thread_main(void *unused) {
                     count += sdl_map_axis(e.gaxis.axis, e.gaxis.value, slot, room);
                 }
                 break;
+            case SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN:
+            case SDL_EVENT_GAMEPAD_TOUCHPAD_MOTION:
+            case SDL_EVENT_GAMEPAD_TOUCHPAD_UP:
+                if (e.gtouchpad.which == id && e.gtouchpad.touchpad == 0) {
+                    last_input = now_ms();
+                    count += sdl_map_pad_touch(&map, e.gtouchpad.finger,
+                                           e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_DOWN ? SDLM_TOUCH_DOWN
+                                           : e.type == SDL_EVENT_GAMEPAD_TOUCHPAD_UP ? SDLM_TOUCH_UP
+                                                                                     : SDLM_TOUCH_MOVE,
+                                           e.gtouchpad.x, e.gtouchpad.y, slot, room);
+                }
+                break;
             case SDL_EVENT_GAMEPAD_REMOVED:
                 if (e.gdevice.which == id && pad != NULL) {
                     // EOF on the pipe: the loop ends the run the way a dead evdev node does.
@@ -296,7 +339,8 @@ static void *thread_main(void *unused) {
             default:
                 break;
             }
-            if (count >= BATCH_MAX) {
+            // Room for the largest thing one event becomes, so a touch is never cut in half.
+            if (count > BATCH_MAX - SDLM_TOUCH_EVENTS) {
                 flush(batch, &count);
             }
             have = SDL_PollEvent(&e);
@@ -349,6 +393,7 @@ static int sdl_start(const char *path, int index, int timeout_ms, struct sdl_inf
     copy_str(st.path, sizeof(st.path), path);
     st.index = index;
     st.quit = 0;
+    atomic_store(&st.battery, -1);
     st.ready_w = ready[1];
     st.events_w = events[1];
     st.cmd_r = cmd[0];
@@ -406,6 +451,10 @@ static int sdl_rumble(unsigned short strong, unsigned short weak, unsigned short
     }
     struct rumble_cmd cmd = {strong, weak, duration_ms};
     return write(st.cmd_w, &cmd, sizeof(cmd)) == (ssize_t)sizeof(cmd) ? 0 : -1;
+}
+
+static struct battery sdl_battery(void) {
+    return battery_unpack(atomic_load(&st.battery));
 }
 
 #define SCAN_MAX 16
@@ -497,5 +546,5 @@ static int sdl_scan(int settle_ms, const char *skip, sdl_scan_emit emit, void *c
     return 0;
 }
 
-static const struct sdl_ops real_ops = {sdl_start, sdl_rumble, sdl_stop, sdl_scan};
+static const struct sdl_ops real_ops = {sdl_start, sdl_rumble, sdl_stop, sdl_scan, sdl_battery};
 const struct sdl_ops *sdl = &real_ops;

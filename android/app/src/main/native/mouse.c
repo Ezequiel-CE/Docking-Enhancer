@@ -109,6 +109,35 @@ static int create_uinput_mouse(void) {
     return fd;
 }
 
+// A pointer only so the host tests can stand in.
+static int (*make_pointer)(void) = create_uinput_mouse;
+
+static void destroy_pointer(struct mouse_state *m) {
+    if (m->uinput_fd >= 0) {
+        ioctl(m->uinput_fd, UI_DEV_DESTROY);
+        close(m->uinput_fd);
+        m->uinput_fd = -1;
+    }
+}
+
+// `who` presses or lets go of the left button; Android hears only the first press and the last release.
+static void left_click(struct mouse_state *m, int who, int down) {
+    int before = m->left_click_down;
+    m->left_click_down = down ? before | who : before & ~who;
+    if (m->uinput_fd >= 0 && (before != 0) != (m->left_click_down != 0)) {
+        emit_event(m->uinput_fd, EV_KEY, BTN_LEFT, m->left_click_down != 0);
+        emit_event(m->uinput_fd, EV_SYN, SYN_REPORT, 0);
+    }
+}
+
+static void right_click(struct mouse_state *m, int down) {
+    if (m->uinput_fd >= 0 && m->right_click_down != down) {
+        emit_event(m->uinput_fd, EV_KEY, BTN_RIGHT, down);
+        emit_event(m->uinput_fd, EV_SYN, SYN_REPORT, 0);
+    }
+    m->right_click_down = down;
+}
+
 /*
  * A uinput touchscreen we keep alongside the mouse while in mouse mode, used to hide the cursor
  * instantly on the way out.
@@ -251,14 +280,15 @@ int mouse_create_touch_device(struct mouse_state *m) {
 }
 
 int mouse_enter(struct mouse_state *m) {
-    m->uinput_fd = create_uinput_mouse();
+    if (m->uinput_fd < 0) {
+        m->uinput_fd = make_pointer();
+    }
     if (m->uinput_fd < 0) {
         fprintf(stderr, "Virtual mouse: could not create uinput device; staying in gamepad mode\n");
         return -1;
     }
     m->mode = 1;
     m->residual_x = m->residual_y = m->wheel_accum = 0.0;
-    m->left_click_down = m->right_click_down = 0;
     m->last_frame_ms = now_ms();
     m->cursor_nudge_until_ms = m->last_frame_ms + CURSOR_SHOW_NUDGE_MS;
     return 0;
@@ -266,16 +296,48 @@ int mouse_enter(struct mouse_state *m) {
 
 void mouse_leave(struct mouse_state *m) {
     m->mode = 0;
-    if (m->uinput_fd >= 0) {
-        if (m->left_click_down) emit_event(m->uinput_fd, EV_KEY, BTN_LEFT, 0);
-        if (m->right_click_down) emit_event(m->uinput_fd, EV_KEY, BTN_RIGHT, 0);
-        emit_event(m->uinput_fd, EV_SYN, SYN_REPORT, 0);
-        ioctl(m->uinput_fd, UI_DEV_DESTROY);
-        close(m->uinput_fd);
-        m->uinput_fd = -1;
+    left_click(m, CLICK_BUTTON, 0);
+    right_click(m, 0);
+    if (!m->touch_on) {
+        destroy_pointer(m);
     }
-    m->left_click_down = m->right_click_down = 0;
     flush_touch_cancel(m->touch_fd);
+}
+
+void mouse_set_touchpad(struct mouse_state *m, int on) {
+    if (m->touch_on == on) {
+        return;
+    }
+    m->touch_on = on;
+    if (on) {
+        if (m->uinput_fd < 0) {
+            m->uinput_fd = make_pointer();
+        }
+        return;
+    }
+    left_click(m, CLICK_TOUCHPAD, 0);
+    if (!m->mode) {
+        destroy_pointer(m);
+    }
+}
+
+int mouse_touch_event(struct mouse_state *m, const struct input_event *ev, unsigned short click_code) {
+    if (touchpad_event(ev)) {
+        touchpad_feed(&m->touchpad, ev);  // also while off: the option may come on with a finger down
+        return 1;
+    }
+    if (ev->type == EV_KEY && ev->code == click_code && m->touch_on) {
+        left_click(m, CLICK_TOUCHPAD, ev->value != 0);
+        return 1;
+    }
+    int dx, dy, wheel;
+    if (ev->type == EV_SYN && touchpad_take(&m->touchpad, &dx, &dy, &wheel) && m->touch_on && m->uinput_fd >= 0) {
+        if (dx != 0) emit_event(m->uinput_fd, EV_REL, REL_X, dx);
+        if (dy != 0) emit_event(m->uinput_fd, EV_REL, REL_Y, dy);
+        if (wheel != 0) emit_event(m->uinput_fd, EV_REL, REL_WHEEL, wheel);
+        emit_event(m->uinput_fd, EV_SYN, SYN_REPORT, 0);
+    }
+    return 0;
 }
 
 // Emit accumulated cursor/scroll motion on the frame cadence. A moving stick streams ABS events so
@@ -340,13 +402,9 @@ enum mouse_action mouse_handle_event(struct mouse_state *m, const struct input_e
     if (ev->type == EV_ABS) {
         mouse_observe(m, ev);
     } else if (ev->type == EV_KEY && ev->code == BTN_SOUTH) {
-        m->left_click_down = ev->value ? 1 : 0;
-        emit_event(m->uinput_fd, EV_KEY, BTN_LEFT, m->left_click_down);
-        emit_event(m->uinput_fd, EV_SYN, SYN_REPORT, 0);
+        left_click(m, CLICK_BUTTON, ev->value != 0);
     } else if (ev->type == EV_KEY && ev->code == BTN_EAST) {
-        m->right_click_down = ev->value ? 1 : 0;
-        emit_event(m->uinput_fd, EV_KEY, BTN_RIGHT, m->right_click_down);
-        emit_event(m->uinput_fd, EV_SYN, SYN_REPORT, 0);
+        right_click(m, ev->value != 0);
     } else if (ev->type == EV_KEY && ev->code == BTN_TR && ev->value == 1) {
         // A mouse cannot drag the shade down, so R1 asks for it. The command itself is the caller's
         // to run.
@@ -356,11 +414,9 @@ enum mouse_action mouse_handle_event(struct mouse_state *m, const struct input_e
 }
 
 void mouse_destroy(struct mouse_state *m) {
-    if (m->uinput_fd >= 0) {
-        ioctl(m->uinput_fd, UI_DEV_DESTROY);
-        close(m->uinput_fd);
-        m->uinput_fd = -1;
-    }
+    left_click(m, CLICK_BUTTON | CLICK_TOUCHPAD, 0);
+    right_click(m, 0);
+    destroy_pointer(m);
     if (m->touch_fd >= 0) {
         ioctl(m->touch_fd, UI_DEV_DESTROY);
         close(m->touch_fd);

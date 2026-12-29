@@ -3,6 +3,7 @@ package com.odininputmirror.data
 import android.content.Context
 import com.odininputmirror.domain.model.ControllerMapping
 import com.odininputmirror.domain.model.MappingKey
+import com.odininputmirror.domain.profile.PadButtons
 import com.odininputmirror.domain.profile.ProfileSource
 import com.odininputmirror.domain.profile.ResolvedProfile
 import com.odininputmirror.domain.repository.ConsoleOptionsRepository
@@ -24,6 +25,7 @@ import com.odininputmirror.domain.usecase.SetManualExternalControllerUseCase
 import com.odininputmirror.domain.usecase.SetManualInternalControllerUseCase
 import com.odininputmirror.domain.usecase.SetRumbleEnabledUseCase
 import com.odininputmirror.domain.usecase.SetRumbleStrengthUseCase
+import com.odininputmirror.domain.usecase.SetTouchpadMouseEnabledUseCase
 import com.odininputmirror.domain.usecase.SetVirtualMouseEnabledUseCase
 import com.odininputmirror.domain.usecase.StartMirrorUseCase
 import com.odininputmirror.domain.usecase.StopMirrorUseCase
@@ -59,6 +61,9 @@ class InputMirrorGraph private constructor(context: Context, forceDockMode: Bool
         files = files,
         shell = shell,
     )
+    /** Created by whoever draws the menu: it only sees what happens from then on. */
+    fun quickMenuChannel() = QuickMenuChannel(files, shell, appContext.packageName)
+
     // Read only to migrate what the old editor saved; ControllerProfiles clears it once carried over.
     val mappingRepository: MappingRepository = AndroidMappingRepository(appContext)
     val profileRepository: ProfileRepository = AndroidProfileRepository(appContext)
@@ -110,11 +115,14 @@ class InputMirrorGraph private constructor(context: Context, forceDockMode: Bool
      * The binding table for the controller behind [key], read through [sourcePath]. BLOCKS on /proc
      * reads. Never throws: a failure forwards the pad untouched rather than refusing to mirror it.
      */
-    fun bindingsFor(key: MappingKey, sourcePath: String): ControllerMapping =
-        runCatching { controllerProfiles.bindingsFor(key, sourcePath) }.getOrElse { failure ->
+    fun bindingsFor(key: MappingKey, sourcePath: String, extrasKey: MappingKey? = null): ControllerMapping =
+        runCatching { controllerProfiles.bindingsFor(key, sourcePath, extrasKey) }.getOrElse { failure ->
             AppLog.w("ControllerProfiles", "Could not resolve a profile for ${key.value}", failure)
             ControllerMapping()
         }
+
+    /** What the last push knew of the buttons of the pad behind [key]; null before any push. */
+    fun padButtons(key: MappingKey): PadButtons? = controllerProfiles.lastButtons(key)
 
     /** Where the profile the last push used for [key] came from; null before any push. */
     fun profileSource(key: MappingKey): ProfileSource? = controllerProfiles.lastSource(key)
@@ -146,6 +154,7 @@ class InputMirrorGraph private constructor(context: Context, forceDockMode: Bool
     val setHomeAsBackEnabled = SetHomeAsBackEnabledUseCase(settingsRepository)
     val setComboHoldKillAppEnabled = SetComboHoldKillAppEnabledUseCase(settingsRepository)
     val setVirtualMouseEnabled = SetVirtualMouseEnabledUseCase(settingsRepository)
+    val setTouchpadMouseEnabled = SetTouchpadMouseEnabledUseCase(settingsRepository)
     val setRumbleEnabled = SetRumbleEnabledUseCase(settingsRepository)
     val setRumbleStrength = SetRumbleStrengthUseCase(settingsRepository)
     val setAutoMirrorEnabled = SetAutoMirrorEnabledUseCase(settingsRepository)

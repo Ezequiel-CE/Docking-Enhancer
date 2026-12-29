@@ -8,6 +8,10 @@ data class MirrorSettings(
     val homeAsBack: Boolean = false,
     val comboHoldKillApp: Boolean = false,
     val virtualMouse: Boolean = false,
+    // The pad's own touchpad moves the pointer while the rest of it keeps playing.
+    val touchpadMouse: Boolean = false,
+    // The quick menu's combo is on. A button given the menu opens it either way.
+    val quickMenu: Boolean = false,
     // Game vibration goes to the external controller instead of the handheld.
     val rumble: Boolean = true,
     // How hard it plays there, 0 to 100 percent of what the game asked for.
@@ -15,6 +19,8 @@ data class MirrorSettings(
     // Which buttons fire each shortcut.
     val comboTriggers: ComboTriggers = ComboTriggers.DEFAULT,
     val autoMirrorEnabled: Boolean = true,
+    // Short messages on screen: mirror on or off, controller gone, battery low.
+    val popupMessages: Boolean = true,
     val expectedRunning: Boolean = false,
     val startedAt: Long = 0L,
     val manualInternalGuid: String? = null,

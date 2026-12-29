@@ -12,6 +12,7 @@ class ComboTriggerPrefsTest {
         val saved = ComboTriggers.DEFAULT
             .with(ComboAction.BACK, ComboTrigger(listOf(314, 304)))
             .with(ComboAction.MOUSE, ComboTrigger(listOf(310, 311)))
+            .with(ComboAction.MENU, ComboTrigger(listOf(314, 710)))
         val prefs = ComboAction.entries.associate { it.prefsKey to saved.of(it).toPrefs() }
         assertEquals(saved, comboTriggersFromPrefs(prefs::get))
     }

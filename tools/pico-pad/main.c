@@ -24,6 +24,7 @@ static bool host_spoke;
 static bool unplugged;
 static uint64_t reconnect_at, bootsel_at;  // 0 when not pending
 static struct pad_state ordered, sent;
+static uint8_t battery, battery_level;  // apart from `ordered`: they outlive a new connection
 static uint32_t last_seq;
 static bool any_order;
 static struct { uint8_t strong, weak; unsigned long orders; } rumble;
@@ -62,6 +63,10 @@ static void obey(const struct pad_command *c) {
     switch (c->order) {
         case ORDER_STATE:
             ordered = c->state;
+            break;
+        case ORDER_BATTERY:
+            battery = c->state.battery;
+            battery_level = c->state.level;
             break;
         case ORDER_UNPLUG:
             unplugged = true;
@@ -135,6 +140,8 @@ static void talk(bool button, uint64_t now) {
         want = ordered;
         if (button) want.buttons |= XB_A;
     }
+    want.battery = battery;
+    want.level = battery_level;
     bool due = mode->period_ms != 0 && now - last_report >= mode->period_ms * 1000u;
     if (!due && !owes_rest && !host_spoke && memcmp(&want, &sent, sizeof want) == 0) return;
     // Before next(): the packets it queues must find this cleared.

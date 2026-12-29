@@ -15,6 +15,9 @@ interface MirrorSettingsRepository {
     fun setHomeAsBackEnabled(enabled: Boolean)
     fun setComboHoldKillAppEnabled(enabled: Boolean)
     fun setVirtualMouseEnabled(enabled: Boolean)
+
+    fun setTouchpadMouseEnabled(enabled: Boolean)
+    fun setQuickMenuEnabled(enabled: Boolean)
     fun setRumbleEnabled(enabled: Boolean)
     /** [percent] of the vibration a game asks for, 0 to 100. */
     fun setRumbleStrength(percent: Int)
@@ -24,6 +27,9 @@ interface MirrorSettingsRepository {
     /** Put every shortcut back on its factory buttons. */
     fun resetComboTriggers()
     fun setAutoMirrorEnabled(enabled: Boolean)
+
+    /** Whether the app says on screen what happens to the mirror and the pad. */
+    fun setPopupMessagesEnabled(enabled: Boolean)
     fun setManualInternalController(guid: String?)
     /**
      * Saves the picked external controller, or clears the pick when [guid] is null or blank. [id] is

@@ -10,6 +10,7 @@ import androidx.compose.foundation.interaction.collectIsFocusedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.defaultMinSize
@@ -132,6 +133,44 @@ internal fun SwitchMark(on: Boolean, dim: Boolean = false) {
 }
 
 internal fun Modifier.switchState(on: Boolean): Modifier = semantics { stateDescription = if (on) "On" else "Off" }
+
+/** A switch on its own, for a line that has other things on it. */
+@Composable
+internal fun SwitchButton(name: String, on: Boolean, onToggle: () -> Unit) {
+    FocusBox(
+        onClick = onToggle,
+        shape = CircleShape,
+        modifier = Modifier.size(width = 76.dp, height = 50.dp).switchState(on).semantics { contentDescription = name },
+        role = Role.Switch,
+    ) { SwitchMark(on) }
+}
+
+/** An option that works with or without a mirror, so it is never dimmed. */
+@Composable
+internal fun SwitchRow(
+    name: String,
+    does: String,
+    on: Boolean,
+    onFocus: () -> Unit = {},
+    onToggle: () -> Unit,
+) {
+    FocusBox(
+        onClick = onToggle,
+        shape = CardShape,
+        modifier = Modifier.fillMaxWidth().height(76.dp).switchState(on),
+        background = Palette.surface,
+        role = Role.Switch,
+        onFocus = onFocus,
+    ) {
+        Row(Modifier.padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(name, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text(does, color = Palette.textSecondary, fontSize = 17.sp, maxLines = 1)
+            }
+            SwitchMark(on)
+        }
+    }
+}
 
 /** A button of the controller, as a keycap. */
 @Composable
@@ -277,4 +316,28 @@ internal fun FavoriteStar(on: Boolean, onClick: () -> Unit, modifier: Modifier =
             .semantics { contentDescription = if (on) "Remove favorite" else "Make favorite" },
         onFocus = onFocus,
     ) { Icon24(STAR, if (on) Palette.favorite else Palette.textPrimary, 28.dp, outline = !on) }
+}
+
+/** A switch and what it does on one line. [dim] while it does nothing: it can still be set, for when it does. */
+@Composable
+internal fun SwitchLine(name: String, does: String, on: Boolean, dim: Boolean, onFocus: () -> Unit, onToggle: () -> Unit) {
+    FocusBox(
+        onClick = onToggle,
+        shape = CardShape,
+        modifier = Modifier.fillMaxWidth().height(52.dp).switchState(on),
+        background = if (dim) Color.Transparent else Palette.surface,
+        edge = BorderStroke(if (dim) 4.dp else 0.dp, Palette.surface),
+        role = Role.Switch,
+        onFocus = onFocus,
+    ) {
+        Row(
+            Modifier.padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Text(name, color = if (dim) Palette.textDim else Palette.textPrimary, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            Text(does, Modifier.weight(1f), color = if (dim) Palette.textDim else Palette.textSecondary, fontSize = 18.sp, maxLines = 1)
+            SwitchMark(on, dim)
+        }
+    }
 }

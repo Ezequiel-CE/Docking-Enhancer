@@ -23,13 +23,32 @@ sealed interface SdlSource {
     data class Axis(val index: Int, val half: Int = 0, val inverted: Boolean = false) : SdlSource
 }
 
+/** The buttons past a standard pad's that a database line can name. */
+enum class ExtraRole(val sdlName: String, val label: String) {
+    MISC1("misc1", "Share/Capture"),
+    PADDLE1("paddle1", "R4"),
+    PADDLE2("paddle2", "L4"),
+    PADDLE3("paddle3", "R5"),
+    PADDLE4("paddle4", "L5"),
+    TOUCHPAD("touchpad", "Touchpad press"),
+    ;
+
+    companion object {
+        fun fromSdl(name: String): ExtraRole? = entries.firstOrNull { it.sdlName == name }
+    }
+}
+
 /**
  * A pad described in GameControllerDB terms: which of its controls plays each standard role.
  *
  * Holds only the roles this app has slots for; everything else a database line carries (`guide`,
  * `platform`, `crc`, `hint`, output modifiers) is dropped on parsing, because nothing could use it.
  */
-data class SdlMapping(val entries: Map<GamepadRole, SdlSource>) {
+data class SdlMapping(
+    val entries: Map<GamepadRole, SdlSource>,
+    /** The pad's extra buttons. The database's to say: a profile of the user's never has them. */
+    val extras: Map<ExtraRole, SdlSource.Button> = emptyMap(),
+) {
 
     /** The mapping fields alone, in role order: `a:b0,b:b1,…`. */
     fun format(): String = GamepadRole.entries
@@ -69,14 +88,16 @@ data class SdlMapping(val entries: Map<GamepadRole, SdlSource>) {
         /** Parse the fields of a mapping (no GUID or name). Unknown or malformed fields are skipped. */
         fun parseFields(fields: List<String>): SdlMapping {
             val entries = mutableMapOf<GamepadRole, SdlSource>()
+            val extras = mutableMapOf<ExtraRole, SdlSource.Button>()
             for (field in fields) {
                 val at = field.indexOf(':')
                 if (at <= 0) continue
-                val role = GamepadRole.fromSdl(field.take(at).trim()) ?: continue
+                val name = field.take(at).trim()
                 val source = parseSource(field.substring(at + 1).trim()) ?: continue
-                entries[role] = source
+                GamepadRole.fromSdl(name)?.let { entries[it] = source }
+                if (source is SdlSource.Button) ExtraRole.fromSdl(name)?.let { extras[it] = source }
             }
-            return SdlMapping(entries)
+            return SdlMapping(entries, extras)
         }
 
         private fun parseSource(spec: String): SdlSource? {
