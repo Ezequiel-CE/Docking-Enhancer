@@ -132,7 +132,7 @@ lists such pads from `/sys/bus/usb/devices`. Options:
 | `--home-as-back`, `--combo-hold-kill-app`, `--virtual-mouse` | Starting values of the live options. Used until a config is adopted, and as the fallback when it is unusable. |
 | `--nintendo-layout` | The built-in pad is in a Nintendo-layout mode: swap A/B and X/Y on unmapped buttons. Fixed for the daemon's lifetime. |
 | `--hide-node PATH` (repeatable) | A node to unlink while running and recreate on exit. |
-| `--hidden-state-file PATH` | Where the daemon records what it hid (`input_mirror.hidden`), so a crash can be healed. |
+| `--hidden-state-file PATH` | Where the daemon records what it hid (`input_mirror.hidden`), and the pad it writes to, so a crash can be healed: the nodes come back and nothing stays held. |
 | `--rumble-state-file PATH` | Where the daemon records `vibrate_input_devices` before setting it to 1 (`input_mirror.rumble`). Without it the daemon never touches the setting, so it never creates the rumble sink. |
 | `--usb-state-file PATH` | Where the daemon records a claimed USB pad as `bus dev iface` (`input_mirror.usb`), so a crash can hand it back to its kernel driver. SDL's libusb hold on a pad is recorded the same way. |
 | `--input-driver auto\|sdl\|kernel` | Who reads the pad. `auto` (the default): SDL when the source is a pad SDL has a HIDAPI driver for (its hidraw node, or its USB interface through libusb), the kernel otherwise, at once when no SDL driver takes the pad, or when SDL does not open it within 3 s. `sdl`: the same for now (it still falls back). `kernel`: never SDL. |
