@@ -99,8 +99,10 @@ unplug() {
 
 # mark: remembers where the app's log ends, so the next checks read only what happened after.
 # Starts are counted from the supervisor's decisions: the daemon's own log is trimmed as it grows.
-mark() { APP_MARK=$(root "wc -l < $APPLOG"); }
-app_since() { root "tail -n +$((APP_MARK + 1)) $APPLOG"; }
+# By time, not by line: the log may move on to a new file at any moment.
+app_log() { root "cat $APPLOG.1 $APPLOG 2>/dev/null"; }
+mark() { APP_MARK=$(app_log | grep '^20' | tail -n 1 | cut -c1-23); }
+app_since() { app_log | awk -v m="$APP_MARK" '/^20/ { on = substr($0, 1, 23) > m } on'; }
 starts_since() { app_since | grep -cE "Decision: (Start|Restart)\\("; }
 
 mirror_alive() { [ -n "$(pidof input_mirror)" ]; }
