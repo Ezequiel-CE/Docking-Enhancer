@@ -670,6 +670,23 @@ static void a_long_home_hold_sends_nothing(void) {
     CHECK(commands_run == 1);
 }
 
+static void tell(struct mirror_state *s, unsigned short code, int value) {
+    struct input_event ev = {.type = EV_KEY, .code = code, .value = value};
+    CHECK(process_event(s, &ev) == 0);
+}
+
+// Some pads have two buttons Android takes for Home.
+static void a_second_home_button_keeps_its_own_release(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    tell(&s, BTN_MODE, 1);  // before the setting: the target has it
+    s.home_as_back = 1;
+    tell(&s, KEY_HOMEPAGE, 1);
+    tell(&s, BTN_MODE, 0);
+    tell(&s, KEY_HOMEPAGE, 0);
+    CHECK(s.key_down[BTN_MODE] == 0);
+}
+
 static void home_passes_through_when_the_setting_is_off(void) {
     struct mirror_state s;
     fresh_state(&s);
@@ -4153,6 +4170,23 @@ static void lost_events_leave_no_click_down(void) {
     run_command = record_command;
 }
 
+// Nor is a stick believed to be where it last was.
+static void lost_events_forget_where_the_sticks_were(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    const struct axis_range stick = {.present = 1, .minimum = -100, .maximum = 100, .rest = 0};
+    s.source_axes[ABS_X] = s.target_axes[ABS_X] = stick;
+    send_event(&s, EV_ABS, ABS_X, 100);
+    int (*previous)(int, const struct axis_range *, unsigned char *, int *) = read_source_state;
+    read_source_state = fake_source_state;
+    fake_state_result = -1;
+    struct input_event lost[2] = {{.type = EV_SYN, .code = SYN_DROPPED}, {.type = EV_SYN, .code = SYN_REPORT}};
+    process_events(&s, lost, 2);
+    read_source_state = previous;
+    send_axis_positions(&s);
+    CHECK(s.abs_last[ABS_X] == 0);
+}
+
 // An app that is there says so at once. One that is not must not keep the pad mute for long.
 static void a_menu_no_app_answers_is_over_sooner(void) {
     struct mirror_state s;
@@ -4248,6 +4282,7 @@ int main(void) {
         {"late hide picks its slot", late_hide_picks_its_slot},
         {"a short home press sends back", a_short_home_press_sends_back},
         {"a long home hold sends nothing", a_long_home_hold_sends_nothing},
+        {"a second home button keeps its own release", a_second_home_button_keeps_its_own_release},
         {"home passes through when the setting is off", home_passes_through_when_the_setting_is_off},
         {"a home press the target saw is released there", a_home_press_the_target_saw_is_released_there},
         {"pick ff node: source has ff", test_pick_ff_node_source_has_ff},
@@ -4394,6 +4429,7 @@ int main(void) {
         {"a click held across the menu is let go", a_click_held_across_the_menu_is_let_go},
         {"a capture lets go of the pointers clicks", a_capture_lets_go_of_the_pointers_clicks},
         {"lost events leave no click down", lost_events_leave_no_click_down},
+        {"lost events forget where the sticks were", lost_events_forget_where_the_sticks_were},
         {"a menu no app answers is over sooner", a_menu_no_app_answers_is_over_sooner},
         {"the menu combo is off until asked for", the_menu_combo_is_off_until_asked_for},
         {"the menu combo leaves the shade alone in mouse mode", the_menu_combo_leaves_the_shade_alone_in_mouse_mode},

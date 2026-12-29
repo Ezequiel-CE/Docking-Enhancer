@@ -1497,6 +1497,7 @@ static int resync_source(struct mirror_state *s) {
         release_target_holds(s);
         mouse_release_clicks(&s->mouse);
         memset(s->source_down, 0, sizeof(s->source_down));
+        memset(s->source_moved, 0, sizeof(s->source_moved));
         return 0;
     }
     struct input_event event;
