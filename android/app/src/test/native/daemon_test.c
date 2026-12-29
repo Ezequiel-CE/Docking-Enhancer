@@ -3080,6 +3080,22 @@ static void a_node_is_recorded_before_it_is_hidden(void) {
     unlink(record_path);
 }
 
+// Storage full: a node hidden with nothing written down would never come back after a kill.
+static void a_node_that_cannot_be_recorded_is_not_hidden(void) {
+    char node[64];
+    temp_path(node, sizeof(node), "node");
+    CHECK(symlink("/dev/null", node) == 0);
+    struct stat st;
+    CHECK(stat(node, &st) == 0);
+    struct hidden_node nodes[MAX_HIDE_NODES];
+    memset(nodes, 0, sizeof(nodes));
+    struct hidden_record record = {"/nonexistent/hidden", nodes, 1};
+    hide_node(node, &nodes[0], 0x2020, st.st_rdev, 0, &record);
+    CHECK(!nodes[0].active);
+    CHECK(access(node, F_OK) == 0);
+    unlink(node);
+}
+
 static void a_node_put_back_for_a_pad_that_just_left_does_not_stay(void) {
     char staged[64];
     struct hidden_node node;
@@ -4415,6 +4431,7 @@ int main(void) {
         {"a capture lets go of what the target holds", a_capture_lets_go_of_what_the_target_holds},
         {"dropped events are caught up", dropped_events_are_caught_up},
         {"a node is recorded before it is hidden", a_node_is_recorded_before_it_is_hidden},
+        {"a node that cannot be recorded is not hidden", a_node_that_cannot_be_recorded_is_not_hidden},
         {"the heartbeat tells opening from running", the_heartbeat_tells_opening_from_running},
         {"battery of the pads own hid device", battery_of_the_pads_own_hid_device},
         {"battery is clamped and full counts as charging", battery_is_clamped_and_full_counts_as_charging},

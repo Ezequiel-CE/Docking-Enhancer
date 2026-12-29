@@ -61,7 +61,7 @@ int make_input_node(const char *path, dev_t rdev);
 void restore_hidden_nodes(struct hidden_node *nodes, int count);
 
 // Persist which nodes are hidden (path + device number) so a crashed session can be healed later.
-void write_hidden_state(const char *path, const struct hidden_node *nodes, int count);
+int write_hidden_state(const char *path, const struct hidden_node *nodes, int count);
 
 // Restore nodes recorded by a previous session that never got to clean up, then drop the record.
 void restore_from_state_file(const char *path);

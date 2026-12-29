@@ -103,7 +103,11 @@ void hide_node(const char *path, struct hidden_node *slot, unsigned short expect
     // Recorded first: dying in between leaves a record of a node still there, which a heal finds back
     // in its place, instead of a hidden one that nothing would ever restore.
     slot->active = 1;
-    write_hidden_state(record->path, record->nodes, record->count);
+    if (write_hidden_state(record->path, record->nodes, record->count) != 0) {
+        fprintf(stderr, "hide: %s stays, as nothing would remember to restore it\n", path);
+        slot->active = 0;
+        return;
+    }
     if (remove_node(path) != 0) {
         fprintf(stderr, "hide: unlink %s failed: %s\n", path, strerror(errno));
         slot->active = 0;
@@ -291,21 +295,21 @@ void restore_hidden_nodes(struct hidden_node *nodes, int count) {
 
 // Persist which nodes we have hidden (path, device number and twin vendor, one per line) so a crashed or KILL'd
 // session — which never runs restore_hidden_nodes — can be healed later. Rewritten each time the
-// hidden set changes; cleared on clean exit.
-void write_hidden_state(const char *path, const struct hidden_node *nodes, int count) {
+// hidden set changes; cleared on clean exit. 0 when it is written, or nobody asked for a record.
+int write_hidden_state(const char *path, const struct hidden_node *nodes, int count) {
     if (path == NULL) {
-        return;
+        return 0;
     }
     // Written whole and renamed into place: a KILL mid-write must not cost the record already there.
     char tmp[512];
     int length = snprintf(tmp, sizeof(tmp), "%s.tmp", path);
     if (length < 0 || (size_t)length >= sizeof(tmp)) {
-        return;
+        return -1;
     }
     FILE *f = fopen(tmp, "w");
     if (f == NULL) {
         fprintf(stderr, "hide: cannot write %s: %s\n", tmp, strerror(errno));
-        return;
+        return -1;
     }
     for (int i = 0; i < count; i++) {
         if (nodes[i].active) {
@@ -317,7 +321,9 @@ void write_hidden_state(const char *path, const struct hidden_node *nodes, int c
     if (fclose(f) != 0 || rename(tmp, path) != 0) {
         fprintf(stderr, "hide: cannot write %s: %s\n", path, strerror(errno));
         unlink(tmp);
+        return -1;
     }
+    return 0;
 }
 
 // Only an evdev node is ever hidden, so only one may be recreated. The state file sits in the app's
