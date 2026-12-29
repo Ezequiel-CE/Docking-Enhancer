@@ -47,6 +47,7 @@ internal class SdlScanner(
           [ -z "¤skip" ] && skip=¤(cat /proc/¤P/cmdline 2>/dev/null | tr '\0' '\n' | sed -n 2p | sed -n 's/^sdl:\(.*\)#[0-9]*¤/\1/p')
         fi
         # The held pad, not the mirror's pid: a restart on the same pad changes nothing a scan answers.
+        # printf, not echo, which here would read the backslashes a pad's name may hold.
         sig="¤(ls -l /sys/class/hidraw 2>/dev/null | tr '\n' ' ')|¤(ls /sys/bus/usb/devices 2>/dev/null | tr '\n' ' ')|¤(cat /sys/bus/usb/devices/*/devnum 2>/dev/null | tr '\n' ' ')|¤skip|¤(ls -l "¤B" 2>/dev/null)"
         old="¤(cat "¤C.sig" 2>/dev/null)"
         if [ "¤sig" != "¤old" ]; then
@@ -55,8 +56,8 @@ internal class SdlScanner(
           held=
           [ -n "¤skip" ] && held=¤( (grep -F "	sdl:¤skip#" "¤C"; grep '^pad' "¤HB") 2>/dev/null | head -1)
           if "¤B" --scan ¤{skip:+--skip "¤skip"} > "¤C.tmp" 2>/dev/null; then
-            [ -n "¤held" ] && echo "¤held" >> "¤C.tmp"
-            mv "¤C.tmp" "¤C"; echo "¤sig" > "¤C.sig"
+            [ -n "¤held" ] && printf '%s\n' "¤held" >> "¤C.tmp"
+            mv "¤C.tmp" "¤C"; printf '%s\n' "¤sig" > "¤C.sig"
           else
             rm -f "¤C.tmp"
           fi

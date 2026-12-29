@@ -2,6 +2,7 @@
 #include <fcntl.h>
 #include <linux/input.h>
 #include <signal.h>
+#include <paths.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -134,9 +135,11 @@ static void run_detached(const char *command) {
         return;
     }
     if (pid == 0) {
-        // Restore default SIGCHLD so system()'s internal waitpid works in the child.
+        // Straight into the shell: a copy of the daemon waiting for it would keep the grabbed pad for as
+        // long as the command hangs, even with the daemon gone. The shell needs SIGCHLD back to wait.
         signal(SIGCHLD, SIG_DFL);
-        _exit(system(command) == -1 ? EXIT_FAILURE : EXIT_SUCCESS);
+        execl(_PATH_BSHELL, "sh", "-c", command, (char *)NULL);
+        _exit(127);
     }
     // Parent: with SIGCHLD ignored (set in main) the child is auto-reaped; never wait on it.
 }
@@ -158,7 +161,7 @@ static void force_stop_foreground_app(void) {
         "[ -z \"$task\" ] && task=$(printf '%s\\n' \"$win\" | sed -n 's/.*mFocusedApp=ActivityRecord{.* t\\([0-9][0-9]*\\)}.*/\\1/p' | head -n 1); "
         "home=$(cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME 2>/dev/null | tail -n 1); "
         "home=${home%%/*}; "
-        "case \"$pkg\" in ''|\"$home\"|com.odininputmirror|com.android.systemui|com.android.launcher*|*launcher*) ;; *) [ -n \"$task\" ] && cmd activity stack remove \"$task\" 2>/dev/null; am force-stop \"$pkg\" ;; esac"
+        "case \"$pkg\" in ''|android|\"$home\"|com.odininputmirror|com.android.systemui|com.android.launcher*|*launcher*) ;; *) [ -n \"$task\" ] && cmd activity stack remove \"$task\" 2>/dev/null; am force-stop \"$pkg\" ;; esac"
     );
 }
 
@@ -279,7 +282,7 @@ static void settle_target_rest(struct axis_range *axes) {
         // last value someone wrote, not a rest: believed, a run would put it back there on exit.
         int trigger = (code == ABS_GAS || code == ABS_BRAKE) && a->minimum >= 0;
         if (at_end || trigger || a->minimum < 0) {
-            a->rest = a->minimum < 0 ? (a->minimum + a->maximum) / 2 : a->minimum;
+            a->rest = a->minimum < 0 ? (int)(((long long)a->minimum + a->maximum) / 2) : a->minimum;
         }
     }
 }
@@ -754,9 +757,9 @@ static int compute_loop_timeout(const struct mirror_state *s) {
 }
 
 // Release what is held on the target through the mapping in force: every button, since a button's
-// release will go wherever the new table sends it, and the axes its one-way rows push off rest.
-// Called before that mapping is replaced.
-static void release_mapping_holds(struct mirror_state *s) {
+// release will go wherever the new table sends it, and every axis off its rest, since its next move will
+// too. Called before that mapping is replaced; the caller closes the report. Returns whether it wrote.
+static int release_mapping_holds(struct mirror_state *s) {
     int wrote = 0;
     for (int code = 0; code < KEY_CNT; code++) {
         if (s->key_down[code]) {
@@ -765,25 +768,16 @@ static void release_mapping_holds(struct mirror_state *s) {
             wrote = 1;
         }
     }
-    for (int i = 0; i < s->mapping.count; i++) {
-        const struct binding *b = &s->mapping.entries[i];
-        if (b->target_kind == BIND_KEY) {
-            continue;
-        }
-        if (b->target_code >= ABS_CNT || s->mapping.drive[i] <= 0.0f) {
-            continue;
-        }
-        const struct axis_range *axis = &s->target_axes[b->target_code];
-        if (axis->present && s->abs_last[b->target_code] != axis->rest) {
-            emit_event(s->target_fd, EV_ABS, b->target_code, axis->rest);
-            s->abs_last[b->target_code] = axis->rest;
+    for (int code = 0; code < ABS_CNT; code++) {
+        const struct axis_range *axis = &s->target_axes[code];
+        if (axis->present && s->abs_last[code] != axis->rest) {
+            emit_event(s->target_fd, EV_ABS, (unsigned short)code, axis->rest);
+            s->abs_last[code] = axis->rest;
             wrote = 1;
         }
     }
-    if (wrote) {
-        emit_event(s->target_fd, EV_SYN, SYN_REPORT, 0);
-    }
     forget_holds(s);
+    return wrote;
 }
 
 // Take the sink down and give the user's setting back.
@@ -872,6 +866,7 @@ static void rumble_sync(struct mirror_state *s) {
 
 static int deliver_withheld_press(struct mirror_state *s);
 static int deliver_owed_releases(struct mirror_state *s);
+static void send_axis_positions(struct mirror_state *s);
 
 /*
  * Adopt a freshly parsed config.
@@ -963,8 +958,14 @@ static void apply_config(struct mirror_state *s, const struct config *next) {
     }
     // A different table: let go of everything the old one is holding first. Its rows mean nothing
     // to the new one, so nothing else would ever release them.
-    release_mapping_holds(s);
+    int wrote = release_mapping_holds(s);
     mapping_load(&s->mapping, next->bindings, next->binding_count);
+    if (!s->mouse.mode && !s->menu.open && s->capture.want == CAPTURE_OFF) {
+        // In the same report, so a stick the new table leaves alone does not blink.
+        send_axis_positions(s);
+    } else if (wrote) {
+        emit_event(s->target_fd, EV_SYN, SYN_REPORT, 0);
+    }
 }
 
 // Read whatever the app queued on the control fifo and report whether a reload was asked for.
@@ -1396,15 +1397,16 @@ static int hold_back_for_menu(struct mirror_state *s, const struct input_event *
 // Shared by the evdev and usbfs sources. Returns -1 when the target can no longer be written, which
 // ends the run.
 static int process_event(struct mirror_state *s, struct input_event *event) {
+    if (event->type == EV_KEY && event->code < KEY_CNT) {
+        s->source_down[event->code] = event->value != 0;
+    }
+
     // The touchpad first: with the option on it is a mouse of its own, while everything else plays on.
     // Its touches are never anyone else's; its click is, with the option off.
     if (mouse_touch_event(&s->mouse, event, SDLM_CODE_TOUCHPAD)) {
         return 0;
     }
 
-    if (event->type == EV_KEY && event->code < KEY_CNT) {
-        s->source_down[event->code] = event->value != 0;
-    }
     if (event->type == EV_ABS && event->code < ABS_CNT) {
         s->source_values[event->code] = event->value;
         s->source_moved[event->code] = 1;
@@ -1496,7 +1498,9 @@ static int resync_source(struct mirror_state *s) {
     fprintf(stderr, "source: events dropped; reading the pad's state again\n");
     if (read_source_state(s->source_fd, s->source_axes, down, values) != 0) {
         release_target_holds(s);
+        mouse_release_clicks(&s->mouse);
         memset(s->source_down, 0, sizeof(s->source_down));
+        memset(s->source_moved, 0, sizeof(s->source_moved));
         return 0;
     }
     struct input_event event;
@@ -1993,6 +1997,7 @@ static void begin_capture(struct mirror_state *s, enum capture_want want) {
     // The step swallows every release, so whatever is held now would stay held in the game behind it.
     quick_menu_close(&s->menu, 1);
     release_target_holds(s);
+    mouse_release_clicks(&s->mouse);
     capture_begin(&s->capture, want, now_ms());
     reset_combos(s);
 }
@@ -2046,10 +2051,33 @@ static void run_control(struct mirror_state *s, enum control_command command, co
     }
 }
 
+// Let go of what a killed mirror was holding on the handheld's own pad: the kernel keeps the last value
+// written to it, so without this a game goes on seeing the button down until the next mirror starts.
+static void release_recorded_target(const char *state_path) {
+    struct recorded_target was;
+    if (read_recorded_target(state_path, &was) != 0) {
+        return;
+    }
+    static struct mirror_state s;
+    init_state(&s);
+    s.target_fd = open(was.path, O_RDWR | O_CLOEXEC);
+    struct input_id id;
+    // Numbers move after a reboot: only the same pad.
+    if (s.target_fd >= 0 && ioctl(s.target_fd, EVIOCGID, &id) == 0 && id.vendor == was.vendor && id.product == was.product) {
+        query_axis_ranges(s.target_fd, s.target_axes);
+        settle_target_rest(s.target_axes);
+        reset_target(&s);
+    }
+    if (s.target_fd >= 0) {
+        close(s.target_fd);
+    }
+}
+
 // Put back what a crashed session left behind: hidden nodes first (a pad missing from every game is
 // the worse loss), then a USB pad it took from its kernel driver, then the vibration setting. Any of
 // the files may be absent.
 static int heal(const char *hidden_state_path, const char *rumble_state_path, const char *usb_state_path) {
+    release_recorded_target(hidden_state_path);
     restore_from_state_file(hidden_state_path);
     usb_heal_from_state(usb_state_path);
     return vibrate_setting_restore(rumble_state_path) == 0 ? 0 : -1;
@@ -2258,6 +2286,7 @@ int main(int argc, char **argv) {
     memset(&target_id, 0, sizeof(target_id));
     int have_target_id = ioctl(s.target_fd, EVIOCGID, &target_id) == 0;
     const unsigned short hide_vendor = hide_vendor_for_target(have_target_id, target_id.vendor);
+    record_target(target_path, target_id.vendor, target_id.product);
 
     // Read both devices while the source is still ungrabbed: which source axes drive the pointer, and
     // each side's axis travel and resting value. Done unconditionally, even with the virtual mouse
@@ -2515,6 +2544,9 @@ int main(int argc, char **argv) {
     // shutdown is least likely to leave them orphaned. Then drop the state file: a clean exit has
     // nothing left to heal.
     restore_hidden_nodes(hidden, hide_count);
+    // Nothing the mirror held stays held on the handheld's pad once it is gone. Before the record goes:
+    // it is what lets a heal do this.
+    release_target_holds(&s);
     if (hidden_state_path != NULL) {
         // Drop the file only on a restore that actually settled everything. If a node is still
         // hidden, leave the record behind: the supervisor's next heal is the user's only remaining
@@ -2526,8 +2558,6 @@ int main(int argc, char **argv) {
         }
     }
 
-    // Nothing the mirror held stays held on the handheld's pad once it is gone.
-    release_target_holds(&s);
     // Then the pad's outputs, the USB claim, and the vibration setting, in that order.
     shutdown_outputs(&s);
 

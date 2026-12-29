@@ -122,11 +122,12 @@ static int combined_axis_value(const struct mapping_table *table,
         }
     }
 
-    float net = positive - negative;
-    if (net >= 0.0f) {
-        return r->rest + (int)(net * (float)(r->maximum - r->rest) + 0.5f);
+    // In 64 bits: a node may declare a range as wide as an int, and its half does not fit in one.
+    double net = (double)positive - (double)negative;
+    if (net >= 0.0) {
+        return (int)(r->rest + (long long)(net * (double)((long long)r->maximum - r->rest) + 0.5));
     }
-    return r->rest - (int)(-net * (float)(r->rest - r->minimum) + 0.5f);
+    return (int)(r->rest - (long long)(-net * (double)((long long)r->rest - r->minimum) + 0.5));
 }
 
 int mapping_scale_axis(const struct axis_range *from, const struct axis_range *to, int value, int flip) {
@@ -155,7 +156,9 @@ int mapping_scale_axis(const struct axis_range *from, const struct axis_range *t
     if (flip) {
         travelled = source_span - travelled;
     }
-    return (int)((long long)to->minimum + (travelled * target_span) / source_span);
+    // The product of two spans as wide as an int needs more than 63 bits.
+    return (int)((long long)to->minimum +
+                 (long long)((unsigned long long)travelled * (unsigned long long)target_span / (unsigned long long)source_span));
 }
 
 // Whole axis onto whole axis: rescale between two controllers that disagree about their ranges (a

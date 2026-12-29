@@ -116,7 +116,8 @@ enum tap_result tap_combo_feed(struct tap_combo *c, const struct trigger *t, int
     if (ev->type != EV_KEY) {
         return TAP_PASS;
     }
-    if (c->swallowing && trigger_key_matches(c->swallowed_code, ev->code)) {
+    // The very button: a pad may have a second one that counts as the same, whose press the target saw.
+    if (c->swallowing && c->swallowed_code == ev->code) {
         if (ev->value == 1) {
             c->pressed_at_ms = now_ms;
         } else if (ev->value == 0) {

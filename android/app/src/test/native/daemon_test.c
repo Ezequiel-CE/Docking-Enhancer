@@ -33,6 +33,7 @@
 #include "../../main/native/usb_state.c"
 #include "../../main/native/vibrate_setting.c"
 
+#include <limits.h>
 #include <sys/sysmacros.h>
 
 static int failures = 0;
@@ -256,6 +257,31 @@ static void a_new_table_releases_what_the_old_one_held(void) {
     CHECK(out[0].type == EV_KEY && out[0].code == BTN_TR && out[0].value == 0);
     CHECK(s.key_down[BTN_TR] == 0);
     CHECK(s.mapping.count == 0);
+}
+
+// A stick held while its remap changes: where it used to go hears nothing more of it.
+static void a_new_table_lets_go_of_a_held_stick(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    const struct axis_range stick = {.present = 1, .minimum = -100, .maximum = 100, .rest = 0};
+    s.source_axes[ABS_X] = s.source_axes[ABS_Y] = s.target_axes[ABS_X] = s.target_axes[ABS_Y] = stick;
+    struct input_event push = {.type = EV_ABS, .code = ABS_X, .value = 100};
+    process_event(&s, &push);
+
+    struct config next;
+    running_config(&s, &next);
+    next.bindings[0] = (struct binding){BIND_AXIS, ABS_X, 1, BIND_AXIS, ABS_Y, 1};
+    next.binding_count = 1;
+    apply_config(&s, &next);
+    CHECK(s.abs_last[ABS_X] == 0);
+    CHECK(s.abs_last[ABS_Y] == 100);
+
+    // Back while the pointer has the controller: the game must not hear of the stick.
+    s.mouse.mode = 1;
+    next.binding_count = 0;
+    apply_config(&s, &next);
+    CHECK(s.abs_last[ABS_X] == 0);
+    CHECK(s.abs_last[ABS_Y] == 0);
 }
 
 static void the_pointer_tracks_sticks_while_it_is_down(void) {
@@ -643,6 +669,23 @@ static void a_long_home_hold_sends_nothing(void) {
     CHECK(home(&s, 1) == 1);
     CHECK(home(&s, 0) == 1);
     CHECK(commands_run == 1);
+}
+
+static void tell(struct mirror_state *s, unsigned short code, int value) {
+    struct input_event ev = {.type = EV_KEY, .code = code, .value = value};
+    CHECK(process_event(s, &ev) == 0);
+}
+
+// Some pads have two buttons Android takes for Home.
+static void a_second_home_button_keeps_its_own_release(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    tell(&s, BTN_MODE, 1);  // before the setting: the target has it
+    s.home_as_back = 1;
+    tell(&s, KEY_HOMEPAGE, 1);
+    tell(&s, BTN_MODE, 0);
+    tell(&s, KEY_HOMEPAGE, 0);
+    CHECK(s.key_down[BTN_MODE] == 0);
 }
 
 static void home_passes_through_when_the_setting_is_off(void) {
@@ -2854,6 +2897,8 @@ static int kill_script_stops(const char *foreground, const char *home) {
 
 static void the_kill_combo_spares_the_home_app(void) {
     CHECK(kill_script_stops("com.some.game", "com.magneticchen.daijishou/.app.HomeActivity"));
+    // The "Open with" list is an activity of Android itself.
+    CHECK(!kill_script_stops("android", "com.magneticchen.daijishou/.app.HomeActivity"));
     CHECK(!kill_script_stops("com.magneticchen.daijishou", "com.magneticchen.daijishou/.app.HomeActivity"));
     CHECK(!kill_script_stops("com.android.launcher3", "org.es_de.frontend/.MainActivity"));
     CHECK(!kill_script_stops("com.odininputmirror", "org.es_de.frontend/.MainActivity"));
@@ -3035,6 +3080,34 @@ static void a_node_is_recorded_before_it_is_hidden(void) {
     CHECK(access(node, F_OK) != 0);
     unlink(node);
     unlink(record_path);
+}
+
+// Storage full: a node hidden with nothing written down would never come back after a kill.
+static void a_node_that_cannot_be_recorded_is_not_hidden(void) {
+    char node[64];
+    temp_path(node, sizeof(node), "node");
+    CHECK(symlink("/dev/null", node) == 0);
+    struct stat st;
+    CHECK(stat(node, &st) == 0);
+    struct hidden_node nodes[MAX_HIDE_NODES];
+    memset(nodes, 0, sizeof(nodes));
+    struct hidden_record record = {"/nonexistent/hidden", nodes, 1};
+    hide_node(node, &nodes[0], 0x2020, st.st_rdev, 0, &record);
+    CHECK(!nodes[0].active);
+    CHECK(access(node, F_OK) == 0);
+    unlink(node);
+}
+
+// A command can hang for good. If the daemon dies meanwhile, nothing it held may outlive it: a grab kept
+// by a leftover process is a pad no game can read.
+static void a_command_keeps_none_of_the_daemons_files(void) {
+    int fds[2];
+    CHECK(pipe2(fds, O_CLOEXEC) == 0);
+    run_detached("sleep 2");
+    close(fds[1]);
+    struct pollfd held = {.fd = fds[0], .events = POLLIN};
+    CHECK(poll(&held, 1, 1000) == 1);  // the other end is closed everywhere
+    close(fds[0]);
 }
 
 static void a_node_put_back_for_a_pad_that_just_left_does_not_stay(void) {
@@ -4092,6 +4165,88 @@ static void a_click_held_across_the_menu_is_let_go(void) {
     run_command = record_command;
 }
 
+// A step of the wizard takes every release, the pointer's included.
+static void a_capture_lets_go_of_the_pointers_clicks(void) {
+    struct mirror_state s;
+    menu_state(&s);
+    enter_mouse_mode(&s);
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    send_event(&s, EV_KEY, BTN_EAST, 1);
+    run_control(&s, CONTROL_CAPTURE_BUTTON, NULL);
+    send_event(&s, EV_KEY, BTN_SOUTH, 0);
+    send_event(&s, EV_KEY, BTN_EAST, 0);
+    run_control(&s, CONTROL_CAPTURE_OFF, NULL);
+    struct input_event out[128];
+    int n = read_pointer(out, 128);
+    CHECK(find_event(out, n, EV_KEY, BTN_LEFT, 0));
+    CHECK(find_event(out, n, EV_KEY, BTN_RIGHT, 0));
+    leave_mouse_mode(&s);
+    run_command = record_command;
+}
+
+// The kernel lost events and the pad cannot be asked: no click stays down on a guess.
+static void lost_events_leave_no_click_down(void) {
+    struct mirror_state s;
+    menu_state(&s);
+    enter_mouse_mode(&s);
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    int (*previous)(int, const struct axis_range *, unsigned char *, int *) = read_source_state;
+    read_source_state = fake_source_state;
+    fake_state_result = -1;
+    struct input_event lost[2] = {{.type = EV_SYN, .code = SYN_DROPPED}, {.type = EV_SYN, .code = SYN_REPORT}};
+    process_events(&s, lost, 2);
+    read_source_state = previous;
+    CHECK(s.mouse.left_click_down == 0);
+    leave_mouse_mode(&s);
+    run_command = record_command;
+}
+
+// Nor is a stick believed to be where it last was.
+static void lost_events_forget_where_the_sticks_were(void) {
+    struct mirror_state s;
+    fresh_state(&s);
+    const struct axis_range stick = {.present = 1, .minimum = -100, .maximum = 100, .rest = 0};
+    s.source_axes[ABS_X] = s.target_axes[ABS_X] = stick;
+    send_event(&s, EV_ABS, ABS_X, 100);
+    int (*previous)(int, const struct axis_range *, unsigned char *, int *) = read_source_state;
+    read_source_state = fake_source_state;
+    fake_state_result = -1;
+    struct input_event lost[2] = {{.type = EV_SYN, .code = SYN_DROPPED}, {.type = EV_SYN, .code = SYN_REPORT}};
+    process_events(&s, lost, 2);
+    read_source_state = previous;
+    send_axis_positions(&s);
+    CHECK(s.abs_last[ABS_X] == 0);
+}
+
+// A pad may declare any range its descriptor can spell. The checkers this is built with see the overflow.
+static void the_widest_ranges_do_not_overflow(void) {
+    static const struct axis_range wide[] = {{1, INT_MIN, INT_MAX, 0}, {1, INT_MIN, INT_MAX, INT_MIN},
+                                             {1, INT_MIN, INT_MAX, INT_MAX}, {1, INT_MAX - 1, INT_MAX, INT_MAX},
+                                             {1, INT_MIN, 0, 0}};
+    static const int values[] = {INT_MIN, -1, 0, 1, INT_MAX};
+    CHECK(mapping_scale_axis(&wide[0], &wide[0], INT_MAX, 0) == INT_MAX);
+    CHECK(mapping_scale_axis(&wide[0], &wide[0], INT_MIN, 0) == INT_MIN);
+    CHECK(mapping_scale_axis(&wide[0], &wide[0], INT_MAX, 1) == INT_MIN);
+    CHECK(menu_direction(&wide[0], INT_MAX) == 1 && menu_direction(&wide[0], INT_MIN) == -1);
+    CHECK(menu_direction(&wide[1], INT_MAX) == 1 && menu_direction(&wide[1], INT_MIN) == 0);
+    for (size_t i = 0; i < sizeof(wide) / sizeof(wide[0]); i++) {
+        struct mirror_state s;
+        fresh_state(&s);
+        s.source_axes[ABS_X] = s.target_axes[ABS_X] = s.target_axes[ABS_Y] = wide[i];
+        struct binding rows[2] = {{BIND_AXIS, ABS_X, 1, BIND_HALF, ABS_Y, 1}, {BIND_HALF, ABS_X, 1, BIND_HALF, ABS_X, -1}};
+        mapping_load(&s.mapping, rows, 2);
+        mouse_bind_axis_ranges(&s.mouse, s.source_axes);
+        for (size_t v = 0; v < sizeof(values) / sizeof(values[0]); v++) {
+            send_event(&s, EV_ABS, ABS_X, values[v]);
+            for (int code = ABS_X; code <= ABS_Y; code++) {
+                CHECK(s.abs_last[code] >= wide[i].minimum && s.abs_last[code] <= wide[i].maximum);
+            }
+            double pushed = axis_normalised(&s.mouse.left_x);
+            CHECK(pushed >= -1.0 && pushed <= 1.0);
+        }
+    }
+}
+
 // An app that is there says so at once. One that is not must not keep the pad mute for long.
 static void a_menu_no_app_answers_is_over_sooner(void) {
     struct mirror_state s;
@@ -4171,6 +4326,7 @@ int main(void) {
         {"a target axis held at its end is not its rest", a_target_axis_held_at_its_end_is_not_its_rest},
         {"a reload with the same table keeps a held trigger", a_reload_with_the_same_table_keeps_a_held_trigger},
         {"a new table releases what the old one held", a_new_table_releases_what_the_old_one_held},
+        {"a new table lets go of a held stick", a_new_table_lets_go_of_a_held_stick},
         {"the pointer tracks sticks while it is down", the_pointer_tracks_sticks_while_it_is_down},
         {"exit removes only its own files", exit_removes_only_its_own_files},
         {"heal restores only evdev nodes", heal_restores_only_evdev_nodes},
@@ -4186,6 +4342,7 @@ int main(void) {
         {"late hide picks its slot", late_hide_picks_its_slot},
         {"a short home press sends back", a_short_home_press_sends_back},
         {"a long home hold sends nothing", a_long_home_hold_sends_nothing},
+        {"a second home button keeps its own release", a_second_home_button_keeps_its_own_release},
         {"home passes through when the setting is off", home_passes_through_when_the_setting_is_off},
         {"a home press the target saw is released there", a_home_press_the_target_saw_is_released_there},
         {"pick ff node: source has ff", test_pick_ff_node_source_has_ff},
@@ -4288,6 +4445,8 @@ int main(void) {
         {"a capture lets go of what the target holds", a_capture_lets_go_of_what_the_target_holds},
         {"dropped events are caught up", dropped_events_are_caught_up},
         {"a node is recorded before it is hidden", a_node_is_recorded_before_it_is_hidden},
+        {"a node that cannot be recorded is not hidden", a_node_that_cannot_be_recorded_is_not_hidden},
+        {"a command keeps none of the daemons files", a_command_keeps_none_of_the_daemons_files},
         {"the heartbeat tells opening from running", the_heartbeat_tells_opening_from_running},
         {"battery of the pads own hid device", battery_of_the_pads_own_hid_device},
         {"battery is clamped and full counts as charging", battery_is_clamped_and_full_counts_as_charging},
@@ -4330,6 +4489,10 @@ int main(void) {
         {"closing the menu tells the game where the sticks are", closing_the_menu_tells_the_game_where_the_sticks_are},
         {"a button pressed in the menu stays out of the game", a_button_pressed_in_the_menu_stays_out_of_the_game},
         {"a click held across the menu is let go", a_click_held_across_the_menu_is_let_go},
+        {"a capture lets go of the pointers clicks", a_capture_lets_go_of_the_pointers_clicks},
+        {"lost events leave no click down", lost_events_leave_no_click_down},
+        {"lost events forget where the sticks were", lost_events_forget_where_the_sticks_were},
+        {"the widest ranges do not overflow", the_widest_ranges_do_not_overflow},
         {"a menu no app answers is over sooner", a_menu_no_app_answers_is_over_sooner},
         {"the menu combo is off until asked for", the_menu_combo_is_off_until_asked_for},
         {"the menu combo leaves the shade alone in mouse mode", the_menu_combo_leaves_the_shade_alone_in_mouse_mode},

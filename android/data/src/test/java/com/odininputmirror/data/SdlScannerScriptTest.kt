@@ -43,4 +43,19 @@ class SdlScannerScriptTest {
         assertEquals("2", scanner.scan().trim())
         assertEquals("2", scanner.scan().trim())
     }
+
+    // A running mirror's pad keeps its line, whatever its name and serial are made of.
+    @Test
+    fun theHeldPadsLineIsKeptAsItIs() {
+        assumeTrue(runCatching { ProcessBuilder("sh", "-c", "exit 0").start().waitFor() == 0 }.getOrDefault(false))
+        val line = "pad\tsdl:/dev/hidraw0#0\t054c:09cc\tguid\tser\\tial\tps4\t1\t/sys\tA\\nB \\c pad"
+        val daemon = File(temp.root, "daemon").apply { writeText("#!/bin/sh\n"); setExecutable(true) }
+        val beat = File(temp.root, "beat").apply { writeText("$line\n") }
+        // Android's sh reads backslashes in echo; the one here may not.
+        val prelude = "pidof() { printf '1\\n'; }\necho() { printf '%b\\n' \"\$*\"; }\n"
+        val shell = object : MirrorShell by RealShell() {
+            override fun readScript(name: String, script: String) = RealShell().readScript(name, prelude + script)
+        }
+        assertEquals(line, SdlScanner(shell, { daemon }, File(temp.root, "cache"), beat).scan().trim())
+    }
 }

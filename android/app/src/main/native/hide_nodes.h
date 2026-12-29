@@ -60,8 +60,20 @@ int make_input_node(const char *path, dev_t rdev);
 // Recreate the nodes hidden by hide_node so the framework re-enumerates them when the mirror stops.
 void restore_hidden_nodes(struct hidden_node *nodes, int count);
 
+// The device the mirror writes to, as its record names it: a crashed run may have left a button down there.
+struct recorded_target {
+    char path[64];
+    unsigned vendor, product;
+};
+
+// Name it in every record written from here on.
+void record_target(const char *path, unsigned vendor, unsigned product);
+
+// The one a record names. 0, or -1 when it names none.
+int read_recorded_target(const char *state_path, struct recorded_target *out);
+
 // Persist which nodes are hidden (path + device number) so a crashed session can be healed later.
-void write_hidden_state(const char *path, const struct hidden_node *nodes, int count);
+int write_hidden_state(const char *path, const struct hidden_node *nodes, int count);
 
 // Restore nodes recorded by a previous session that never got to clean up, then drop the record.
 void restore_from_state_file(const char *path);
