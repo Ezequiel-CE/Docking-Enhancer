@@ -45,6 +45,7 @@ struct mouse_state {
 
     int left_click_down;  // who holds it: CLICK_BUTTON, CLICK_TOUCHPAD, or both
     int right_click_down;
+    long long released_at_ms;  // when a click was last let go of
 
     struct axis left_x, left_y, right_x, right_y;
 };

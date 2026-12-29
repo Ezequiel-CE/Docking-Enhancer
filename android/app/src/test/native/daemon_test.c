@@ -2155,6 +2155,27 @@ static void battery_of_a_twin_is_found_by_uniq(void) {
     CHECK(b.percent == 45 && b.charging == 1);
 }
 
+// Most twins carry no uniq at all, and then it is the pad of that name made just before the twin.
+static void battery_of_a_twin_with_no_uniq_is_the_pads_before_it(void) {
+    char root[] = "/tmp/batteryXXXXXX";
+    make_hid_sysfs(root);
+    put(root, "devices/hid0/input/input9/name", "PS3 Pad\n");
+    make_supply(root, "devices/hid0", "b", "Device\n", "45\n", "Discharging\n");
+    put(root, "devices/virtual/input30/name", "Another Pad\n");
+    CHECK(battery_read_sysfs(root, "event30").percent == -1);
+    put(root, "devices/virtual/input30/name", "PS3 Pad\n");
+    CHECK(battery_read_sysfs(root, "event30").percent == 45);
+    // A second one of the same name, made after the twin: not its pad, whatever it says.
+    make_dir(root, "devices/hid1");
+    make_dir(root, "devices/hid1/input31");
+    put(root, "devices/hid1/input31/name", "PS3 Pad\n");
+    link_to(root, "devices/hid1/input31/device", "devices/hid1");
+    make_dir(root, "class/input/event31");
+    link_to(root, "class/input/event31/device", "devices/hid1/input31");
+    make_supply(root, "devices/hid1", "b", "Device\n", "12\n", "Discharging\n");
+    CHECK(battery_read_sysfs(root, "event30").percent == 45);
+}
+
 static void battery_is_never_the_consoles(void) {
     char root[] = "/tmp/batteryXXXXXX";
     make_hid_sysfs(root);
@@ -3235,6 +3256,30 @@ static void one_pointer_serves_the_touchpad_and_mouse_mode(void) {
     CHECK(s.mouse.uinput_fd == -1);
 }
 
+static int settled_with_the_release, settles;
+static void watch_settle(void) {
+    struct input_event out[16];
+    settles++;
+    settled_with_the_release = find_event(out, read_pointer(out, 16), EV_KEY, BTN_LEFT, 0);
+}
+
+// Android loses what it has not read yet when the device goes, so the pointer waits for its release to be read.
+static void the_pointer_leaves_after_its_release_is_read(void) {
+    struct mirror_state s;
+    touch_state(&s, 1);
+    void (*real)(void) = pointer_settle;
+    pointer_settle = watch_settle;
+    settles = settled_with_the_release = 0;
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 1);
+    set_touchpad(&s, 0);
+    CHECK(settles == 1 && settled_with_the_release);
+    CHECK(s.mouse.uinput_fd == -1);
+    set_touchpad(&s, 1);
+    set_touchpad(&s, 0);  // nothing was held: nothing to wait for
+    CHECK(settles == 1);
+    pointer_settle = real;
+}
+
 static void turning_the_option_off_lets_go_of_the_click(void) {
     struct mirror_state s;
     touch_state(&s, 1);
@@ -4247,6 +4292,7 @@ int main(void) {
         {"battery of the pads own hid device", battery_of_the_pads_own_hid_device},
         {"battery is clamped and full counts as charging", battery_is_clamped_and_full_counts_as_charging},
         {"battery of a twin is found by uniq", battery_of_a_twin_is_found_by_uniq},
+        {"battery of a twin with no uniq is the pads before it", battery_of_a_twin_with_no_uniq_is_the_pads_before_it},
         {"battery is never the consoles", battery_is_never_the_consoles},
         {"battery not reported yet is unknown", battery_not_reported_yet_is_unknown},
         {"battery is read again soon when it matters", battery_is_read_again_soon_when_it_matters},
@@ -4259,6 +4305,7 @@ int main(void) {
         {"the option off ignores the touchpad", the_option_off_ignores_the_touchpad},
         {"a pad without a touchpad gets no pointer", a_pad_without_a_touchpad_gets_no_pointer},
         {"one pointer serves the touchpad and mouse mode", one_pointer_serves_the_touchpad_and_mouse_mode},
+        {"the pointer leaves after its release is read", the_pointer_leaves_after_its_release_is_read},
         {"turning the option off lets go of the click", turning_the_option_off_lets_go_of_the_click},
         {"a click held two ways ends with the last", a_click_held_two_ways_ends_with_the_last},
         {"the end of the run lets go of the click", the_end_of_the_run_lets_go_of_the_click},

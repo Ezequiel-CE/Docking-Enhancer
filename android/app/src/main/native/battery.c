@@ -84,10 +84,53 @@ static struct battery find_supply(const char *dir, const char *uniq) {
     return found;
 }
 
-struct battery battery_read_sysfs(const char *sysfs_root, const char *event_name) {
+static struct battery own_supply(const char *sysfs_root, const char *event_name) {
     char path[PATH_MAX];
     snprintf(path, sizeof(path), "%s/class/input/%s/device/device/power_supply", sysfs_root, event_name);
-    struct battery own = find_supply(path, NULL);
+    return find_supply(path, NULL);
+}
+
+// The N of the kernel's inputN behind an event node, which only grows, and its name. -1 when it is gone.
+static long numbered_input(const char *sysfs_root, const char *event_name, char *name, size_t size) {
+    char path[PATH_MAX], real[PATH_MAX];
+    if (snprintf(path, sizeof(path), "%s/class/input/%s/device", sysfs_root, event_name) >= (int)sizeof(path) ||
+        realpath(path, real) == NULL) {
+        return -1;
+    }
+    battery_attr(real, "name", name, size);
+    const char *base = strrchr(real, '/');
+    long n = -1;
+    return base != NULL && name[0] != '\0' && sscanf(base, "/input%ld", &n) == 1 ? n : -1;
+}
+
+// The pad a twin was made from: same name, and the last one made before it. The app pairs them the same way.
+static struct battery battery_of_twinned(const char *sysfs_root, const char *event_name) {
+    char name[128], path[PATH_MAX], pad[64] = "";
+    long twin = numbered_input(sysfs_root, event_name, name, sizeof(name)), nearest = -1;
+    snprintf(path, sizeof(path), "%s/class/input", sysfs_root);
+    DIR *d = twin < 0 ? NULL : opendir(path);
+    if (d == NULL) {
+        return unknown;
+    }
+    struct dirent *e;
+    while ((e = readdir(d)) != NULL) {
+        char other[128];
+        if (strncmp(e->d_name, "event", 5) != 0 || strlen(e->d_name) >= sizeof(pad)) {
+            continue;
+        }
+        long n = numbered_input(sysfs_root, e->d_name, other, sizeof(other));
+        if (n > nearest && n < twin && strcmp(other, name) == 0) {
+            nearest = n;
+            strcpy(pad, e->d_name);
+        }
+    }
+    closedir(d);
+    return nearest < 0 ? unknown : own_supply(sysfs_root, pad);
+}
+
+struct battery battery_read_sysfs(const char *sysfs_root, const char *event_name) {
+    char path[PATH_MAX];
+    struct battery own = own_supply(sysfs_root, event_name);
     if (own.percent >= 0) {
         return own;
     }
@@ -95,7 +138,7 @@ struct battery battery_read_sysfs(const char *sysfs_root, const char *event_name
     snprintf(path, sizeof(path), "%s/class/input/%s/device", sysfs_root, event_name);
     battery_attr(path, "uniq", uniq, sizeof(uniq));
     if (strlen(uniq) < BATTERY_UNIQ_MIN) {
-        return unknown;
+        return battery_of_twinned(sysfs_root, event_name);
     }
     snprintf(path, sizeof(path), "%s/class/power_supply", sysfs_root);
     return find_supply(path, uniq);
