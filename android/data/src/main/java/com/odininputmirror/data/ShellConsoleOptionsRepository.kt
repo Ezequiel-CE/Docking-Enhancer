@@ -4,6 +4,11 @@ import android.content.Context
 import android.provider.Settings
 import com.odininputmirror.domain.model.ConsoleOptions
 import com.odininputmirror.domain.repository.ConsoleOptionsRepository
+import kotlin.math.exp
+import kotlin.math.ln
+import kotlin.math.pow
+import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /** What the app remembers about charging separation between runs. */
 internal interface ChargingSeparationStore {
@@ -69,6 +74,13 @@ internal class ShellConsoleOptionsRepository(
             },
         )
     }
+
+    override fun brightness(shown: Int?): Int? {
+        val set = readSetting(BRIGHTNESS)?.toIntOrNull() ?: return null
+        return shown?.takeIf { brightnessSetting(it) == set } ?: brightnessPercent(set)
+    }
+
+    override fun setBrightness(percent: Int) = deliver("settings put system $BRIGHTNESS ${brightnessSetting(percent)}")
 
     @Synchronized
     override fun setScreenOff(enabled: Boolean, docked: Boolean) {
@@ -139,6 +151,7 @@ internal class ShellConsoleOptionsRepository(
     internal companion object {
         const val SCREEN_OFF = "close_screen_when_output_video"
         const val CHARGING_SEPARATION = "is_charging_separation"
+        private const val BRIGHTNESS = "screen_brightness"
         private const val MAX_TRIES = 5
         const val BACKLIGHT = "/sys/class/backlight/panel0-backlight/bl_power"
 
@@ -156,6 +169,25 @@ internal class ShellConsoleOptionsRepository(
             "[ ! -e /sys/class/gpio5_pwm2/en_backlight ]; then echo backlight; fi; " +
             "if [ -e $CHARGE_NOW ]; then echo charging; fi; echo done"
     }
+}
+
+// Android's brightness bar follows the eye and not the setting: half the bar is a twelfth of the light. This
+// is the curve of its BrightnessUtils, over the 1 to 255 of the setting.
+private const val CURVE_R = 0.5
+private const val CURVE_A = 0.17883277
+private const val CURVE_B = 0.28466892
+private const val CURVE_C = 0.55991073
+
+private fun brightnessPercent(setting: Int): Int {
+    val light = (setting.coerceIn(1, 255) - 1) / 254.0 * 12
+    val bar = if (light <= 1) sqrt(light) * CURVE_R else CURVE_A * ln(light - CURVE_B) + CURVE_C
+    return (bar * 100).roundToInt().coerceIn(0, 100)
+}
+
+private fun brightnessSetting(percent: Int): Int {
+    val bar = percent.coerceIn(0, 100) / 100.0
+    val light = if (bar <= CURVE_R) (bar / CURVE_R).pow(2) else exp((bar - CURVE_C) / CURVE_A) + CURVE_B
+    return 1 + (light.coerceAtMost(12.0) / 12 * 254).roundToInt()
 }
 
 /** A system setting, read as the app, or through [shell] on a firmware that keeps it from apps. */

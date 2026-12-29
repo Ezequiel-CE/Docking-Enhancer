@@ -36,6 +36,7 @@ import androidx.compose.ui.platform.ComposeView
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
@@ -72,6 +73,7 @@ class OverlayQuickMenu(private val context: Context, private val family: () -> P
     override fun show(
         menu: StateFlow<QuickMenuState>,
         onAction: (MenuAction) -> Unit,
+        onDrag: (item: MenuItem, percent: Int) -> Unit,
         onSelect: (MenuItem) -> Unit,
     ): Boolean {
         if (shown != null) return true
@@ -88,7 +90,7 @@ class OverlayQuickMenu(private val context: Context, private val family: () -> P
             setViewTreeSavedStateRegistryOwner(owner)
             setContent {
                 val state by menu.collectAsState()
-                DockingEnhancerTheme { QuickMenuPanel(state, pad, onAction, onSelect) }
+                DockingEnhancerTheme { QuickMenuPanel(state, pad, onAction, onDrag, onSelect) }
             }
         }
         val params = WindowManager.LayoutParams(
@@ -151,6 +153,7 @@ private fun QuickMenuPanel(
     state: QuickMenuState,
     family: PadFamily,
     onAction: (MenuAction) -> Unit,
+    onDrag: (item: MenuItem, percent: Int) -> Unit,
     onSelect: (MenuItem) -> Unit,
 ) {
     // The same sheet the app is laid out on, so it reads alike on the handheld and on a TV.
@@ -171,19 +174,13 @@ private fun QuickMenuPanel(
             }
             state.items.forEach { item ->
                 val selected = item == state.selected
+                val level = state.levels[item]
                 val on = state.switches[item]
-                if (on == null) {
-                    Line(selected, Modifier.padding(horizontal = 18.dp, vertical = 10.dp)) {
-                        Row {
-                            Text(item.title, Modifier.weight(1f), fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                            Text("${state.strength}%", fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                        StrengthBar(state.strength) { percent, _ ->
-                            onSelect(item)
-                            onAction(MenuAction.SetStrength(percent))
-                        }
+                if (level != null) {
+                    Line(selected, Modifier.height(48.dp).padding(horizontal = 18.dp)) {
+                        LevelRow(item.title, level) { percent -> onDrag(item, percent) }
                     }
-                } else {
+                } else if (on != null) {
                     Line(
                         selected,
                         Modifier
@@ -192,7 +189,7 @@ private fun QuickMenuPanel(
                                 onAction(MenuAction.Switch(item, !on))
                             }
                             .switchState(on)
-                            .height(52.dp)
+                            .height(48.dp)
                             .padding(start = 18.dp, end = 14.dp),
                     ) {
                         Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
@@ -204,6 +201,26 @@ private fun QuickMenuPanel(
             }
             Box(Modifier.padding(top = 4.dp)) { Hints(family, "Change", "Close") }
         }
+    }
+}
+
+@Composable
+private fun ColumnScope.LevelRow(title: String, level: Level, onDrag: (percent: Int) -> Unit) {
+    val color = if (level.blocked == null) Palette.textPrimary else Palette.textSecondary
+    Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.width(116.dp), color, fontSize = 20.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+        Box(Modifier.weight(1f)) {
+            if (level.blocked == null) StrengthBar(level.percent) { percent, _ -> onDrag(percent) }
+        }
+        Text(
+            level.blocked ?: "${level.percent}%",
+            if (level.blocked == null) Modifier.width(64.dp) else Modifier,
+            color,
+            fontSize = 20.sp,
+            fontWeight = FontWeight.SemiBold,
+            textAlign = TextAlign.End,
+            maxLines = 1,
+        )
     }
 }
 

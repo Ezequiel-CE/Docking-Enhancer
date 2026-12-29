@@ -22,7 +22,7 @@ class ShellConsoleOptionsRepositoryTest {
         override fun exec(command: String): Boolean {
             if (!deliver) return false
             commands += command
-            Regex("settings put system (\\S+) (\\d)").find(command)?.destructured?.let { (k, v) -> settings[k] = v }
+            Regex("settings put system (\\S+) (\\d+)").find(command)?.destructured?.let { (k, v) -> settings[k] = v }
             return true
         }
         override fun read(command: String): String = probe.also { probes++ }
@@ -179,5 +179,34 @@ class ShellConsoleOptionsRepositoryTest {
         console.probe = "charging\ndone\n"
         repository.followDock(true)
         assertEquals(listOf(SEPARATION_ON), console.commands)
+    }
+
+    @Test
+    fun brightnessReadsAsAndroidsOwnBarShowsIt() {
+        val repository = repository()
+        assertEquals(null, repository.brightness())
+        val shown = mapOf("1" to 0, "22" to 50, "154" to 91, "255" to 100).map { (setting, _) ->
+            console.settings["screen_brightness"] = setting
+            repository.brightness()
+        }
+        assertEquals(listOf(0, 50, 91, 100), shown)
+    }
+
+    @Test
+    fun brightnessIsWrittenInTheSettingsOwnRange() {
+        listOf(0, 50, 100).forEach(repository()::setBrightness)
+        assertEquals(listOf(1, 22, 255).map { "settings put system screen_brightness $it" }, console.commands)
+        console.deliver = false
+        assertThrows(IllegalStateException::class.java) { repository().setBrightness(40) }
+    }
+
+    @Test
+    fun aBrightnessTheSettingCannotTellApartKeepsWhatWasAskedFor() {
+        val repository = repository()
+        (0..100).forEach { percent ->
+            repository.setBrightness(percent)
+            assertEquals(percent, repository.brightness(shown = percent))
+        }
+        assertEquals(100, repository.brightness(shown = 30))
     }
 }

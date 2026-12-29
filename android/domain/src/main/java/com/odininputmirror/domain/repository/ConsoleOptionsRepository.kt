@@ -6,6 +6,15 @@ import com.odininputmirror.domain.model.ConsoleOptions
 interface ConsoleOptionsRepository {
     fun options(docked: Boolean): ConsoleOptions
 
+    /**
+     * The panel's brightness in percent, as Android's own bar counts it; null when it cannot be read.
+     * The setting has fewer steps than the bar at the dark end: [shown] comes back when it is what is set.
+     */
+    fun brightness(shown: Int? = null): Int?
+
+    /** Under automatic brightness Android takes it as a correction, as it does from its own bar. */
+    fun setBrightness(percent: Int)
+
     /** The console's own setting, so its own menu shows the change too. */
     fun setScreenOff(enabled: Boolean, docked: Boolean)
 
