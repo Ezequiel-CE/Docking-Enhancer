@@ -10,8 +10,8 @@ class BatteryWatchTest {
     private var now = 1_000_000L
 
     /** Holds a level for well past the confirmation time, a tick at a time; every warning it caused. */
-    private fun hold(percent: Int, charging: Boolean = false, pad: String? = "pad-a"): List<Int> =
-        (0..10).mapNotNull {
+    private fun hold(percent: Int, charging: Boolean = false, pad: String? = "pad-a", ticks: Int = 11): List<Int> =
+        (1..ticks).mapNotNull {
             now += 2_500L
             watch.next(now, running = true, padId = pad, battery = PadBattery(percent, charging))
         }
@@ -45,6 +45,50 @@ class BatteryWatchTest {
         assertEquals(listOf(20), hold(20))
         hold(25)
         assertEquals(emptyList<Int>(), hold(19))
+    }
+
+    // Five minutes at each level: long enough to have been read more than once.
+    @Test
+    fun `a pad charged while playing warns again when it runs down again`() {
+        assertEquals(listOf(20), hold(20))
+        assertEquals(listOf(10), hold(10))
+        assertEquals(emptyList<Int>(), hold(15, charging = true, ticks = 120))
+        assertEquals(emptyList<Int>(), hold(80, charging = true, ticks = 120))
+        assertEquals(emptyList<Int>(), hold(60, ticks = 120))
+        assertEquals(listOf(20), hold(20, ticks = 120))
+        assertEquals(listOf(10), hold(10, ticks = 120))
+    }
+
+    @Test
+    fun `plugging in for a moment is not a recharge`() {
+        assertEquals(listOf(10), hold(10))
+        assertEquals(emptyList<Int>(), hold(12, charging = true, ticks = 120))
+        assertEquals(emptyList<Int>(), hold(10, ticks = 120))
+    }
+
+    @Test
+    fun `going back and forth at the limit is not a recharge`() {
+        assertEquals(listOf(20), hold(20))
+        repeat(5) {
+            assertEquals(emptyList<Int>(), hold(25, ticks = 120))
+            assertEquals(emptyList<Int>(), hold(20, ticks = 120))
+        }
+    }
+
+    // The daemon reads once a minute, so a wrong reading stays that long.
+    @Test
+    fun `a wrong high reading is not a recharge`() {
+        assertEquals(listOf(8), hold(8))
+        assertEquals(emptyList<Int>(), hold(100, ticks = 26))
+        assertEquals(emptyList<Int>(), hold(8))
+    }
+
+    @Test
+    fun `charged under one of its names, it warns once under the other`() {
+        assertEquals(listOf(8), hold(8, pad = "uniq/aa:bb:cc:00:11:22"))
+        hold(90, charging = true, pad = "054c:09cc/sn/AA-BB-CC-00-11-22", ticks = 120)
+        assertEquals(listOf(8), hold(8, pad = "uniq/aa:bb:cc:00:11:22"))
+        assertEquals(emptyList<Int>(), hold(8, pad = "054c:09cc/sn/AA-BB-CC-00-11-22"))
     }
 
     @Test

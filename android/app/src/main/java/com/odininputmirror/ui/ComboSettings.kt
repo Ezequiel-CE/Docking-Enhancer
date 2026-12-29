@@ -26,9 +26,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.odininputmirror.domain.model.ButtonNames
 import com.odininputmirror.domain.model.ComboAction
+import com.odininputmirror.domain.model.ComboTrigger
 import com.odininputmirror.domain.model.ComboTriggers
 import com.odininputmirror.domain.model.TriggerCheck
 import com.odininputmirror.domain.model.describe
+import com.odininputmirror.domain.model.savable
+import com.odininputmirror.ui.profile.title
 import com.odininputmirror.ui.theme.Palette
 
 internal val ComboAction.title: String
@@ -110,10 +113,10 @@ internal fun ChangeButtonsScreen(
             )
             Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                 val check = (state as? ComboCaptureState.Captured)?.check
-                val savable = check == TriggerCheck.Ok || check == TriggerCheck.SwallowsButton
+                val savable = check?.savable == true
                 if (savable) {
                     AppButton(
-                        if (check == TriggerCheck.SwallowsButton) "Use it anyway" else "Save",
+                        if (check == TriggerCheck.Ok) "Save" else "Use it anyway",
                         onSave,
                         Modifier.focusRequester(focus),
                     )
@@ -157,14 +160,22 @@ private fun detail(state: ComboCaptureState, action: ComboAction): String = when
     }
     is ComboCaptureState.Captured -> when (val check = state.check) {
         TriggerCheck.Ok -> "${action.gesture} to ${action.does}."
-        TriggerCheck.SwallowsButton ->
-            "Games stop receiving ${state.trigger.describe()} while Back is on."
+        TriggerCheck.SwallowsButton -> swallows(state.trigger)
+        is TriggerCheck.SharedWith ->
+            "${ButtonNames.label(check.code)} is already used by ${check.action.title}. Both can run." +
+                if (state.trigger.codes.size == 1) " ${swallows(state.trigger)}" else ""
+        // The shortcut takes the press, and Back is the only one that waits for it to come through.
+        is TriggerCheck.HasShortcut ->
+            "${ButtonNames.label(check.code)} is already a shortcut for ${check.shortcut.title}" +
+                if (action == ComboAction.BACK) ", so Back won't work." else ". Both can run."
         TriggerCheck.NeedsTwoButtons -> "${action.title} needs two buttons."
         is TriggerCheck.UsedBy -> "${check.action.title} already uses them. Choose others."
     }
     is ComboCaptureState.Failed -> state.reason
     is ComboCaptureState.Idle -> ""
 }
+
+private fun swallows(trigger: ComboTrigger) = "Games stop receiving ${trigger.describe()} while Back is on."
 
 @Composable
 private fun BigKeys(names: List<String>, count: Int) {

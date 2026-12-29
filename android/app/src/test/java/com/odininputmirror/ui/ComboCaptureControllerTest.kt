@@ -13,6 +13,7 @@ import com.odininputmirror.domain.model.ControllerMapping
 import com.odininputmirror.domain.model.MirrorSettings
 import com.odininputmirror.domain.model.MirrorStartRequest
 import com.odininputmirror.domain.model.TriggerCheck
+import com.odininputmirror.domain.profile.Shortcut
 import com.odininputmirror.domain.repository.MirrorProcessRepository
 import com.odininputmirror.domain.repository.MirrorSettingsRepository
 import com.odininputmirror.ui.ComboCaptureState.Captured
@@ -34,9 +35,10 @@ class ComboCaptureControllerTest {
     private val process = FakeProcess()
     private val settings = FakeSettings()
     @Volatile private var saves = 0
+    @Volatile private var shortcuts = emptyMap<Int, Shortcut>()
 
     private fun controller(timeoutMs: Long = 5_000L) =
-        ComboCaptureController(process, settings, scope, { saves++ }, stepTimeoutMs = timeoutMs, settleMs = 1L)
+        ComboCaptureController(process, settings, scope, { saves++ }, { shortcuts }, stepTimeoutMs = timeoutMs, settleMs = 1L)
 
     private val ComboCaptureController.listening get() = state.value as? Listening
 
@@ -106,6 +108,18 @@ class ComboCaptureControllerTest {
         assertEquals(ComboTriggers.DEFAULT, settings.state.comboTriggers)
         controller.save()
         awaitUntil { settings.state.comboTriggers.back.codes == listOf(304) }
+    }
+
+    @Test
+    fun aButtonWithAShortcutWarnsAndCanBeSaved() {
+        shortcuts = mapOf(710 to Shortcut.QUICK_MENU)
+        val controller = controller()
+        controller.start(MOUSE)
+        process.press(314, 710)
+        awaitUntil { (controller.state.value as? Captured)?.check == TriggerCheck.HasShortcut(710, Shortcut.QUICK_MENU) }
+        assertEquals(ComboTriggers.DEFAULT, settings.state.comboTriggers)
+        controller.save()
+        awaitUntil { settings.state.comboTriggers.mouse.codes == listOf(314, 710) }
     }
 
     @Test

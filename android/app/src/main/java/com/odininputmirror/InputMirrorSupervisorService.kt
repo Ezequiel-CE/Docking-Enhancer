@@ -303,13 +303,7 @@ class InputMirrorSupervisorService : Service() {
                         graph.processRepository.isRunningBinaryCurrent(),
                 )
 
-                logDecision(
-                    when (decision) {
-                        // Only these carry anything; the rest are objects whose toString is a hash.
-                        is AutoMirrorDecision.Start, is AutoMirrorDecision.Restart -> decision.toString()
-                        else -> decision.javaClass.simpleName
-                    },
-                )
+                logDecision(decision.toString())
 
                 when (decision) {
                     AutoMirrorDecision.StopForDock -> {

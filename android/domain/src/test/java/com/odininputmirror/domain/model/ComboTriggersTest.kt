@@ -3,6 +3,7 @@ package com.odininputmirror.domain.model
 import com.odininputmirror.domain.model.ComboAction.BACK
 import com.odininputmirror.domain.model.ComboAction.KILL_APP
 import com.odininputmirror.domain.model.ComboAction.MOUSE
+import com.odininputmirror.domain.profile.Shortcut
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -51,6 +52,36 @@ class ComboTriggersTest {
         assertEquals(TriggerCheck.Ok, check(BACK, 316))
         assertEquals(TriggerCheck.Ok, check(BACK, 172))
         assertEquals(TriggerCheck.Ok, check(BACK, 314, 304))
+    }
+
+    @Test
+    fun theDefaultsWarnOfNothing() {
+        ComboAction.entries.forEach { assertEquals(it.name, TriggerCheck.Ok, checkTrigger(it, default.of(it), default)) }
+    }
+
+    // Select is in three of the defaults: a button two pairs share fires neither by itself.
+    @Test
+    fun aButtonSharedByTwoPairsIsNormal() = assertEquals(TriggerCheck.Ok, check(MOUSE, 314, 310))
+
+    @Test
+    fun backOnAButtonOfAnotherComboSaysWhich() {
+        assertEquals(TriggerCheck.SharedWith(318, MOUSE), check(BACK, 318))
+        val back = default.with(BACK, ComboTrigger(listOf(318)))
+        assertEquals(TriggerCheck.SharedWith(318, BACK), checkTrigger(KILL_APP, ComboTrigger(listOf(310, 318)), back))
+        // Home by either of its codes.
+        assertEquals(TriggerCheck.SharedWith(172, BACK), check(KILL_APP, 310, 172))
+    }
+
+    @Test
+    fun aButtonWithAShortcutOfItsOwnSaysWhich() {
+        val shortcuts = mapOf(710 to Shortcut.QUICK_MENU)
+        fun check(action: ComboAction, vararg codes: Int) =
+            checkTrigger(action, ComboTrigger(codes.toList()), default, shortcuts)
+        assertEquals(TriggerCheck.HasShortcut(710, Shortcut.QUICK_MENU), check(KILL_APP, 314, 710))
+        assertEquals(TriggerCheck.HasShortcut(710, Shortcut.QUICK_MENU), check(BACK, 710))
+        assertEquals(TriggerCheck.Ok, check(KILL_APP, 314, 708))
+        // What cannot be saved is said first.
+        assertEquals(TriggerCheck.NeedsTwoButtons, check(KILL_APP, 710))
     }
 
     @Test
