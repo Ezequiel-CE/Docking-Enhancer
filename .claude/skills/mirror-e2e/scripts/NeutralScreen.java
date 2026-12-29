@@ -37,6 +37,7 @@ import java.util.List;
  */
 public class NeutralScreen {
     static final long BEAT_MS = 100, LEAVE_MS = 500;
+    static final String DAEMON_TOUCH = "Wireless Controller Touchpad";
     static String guard, keyLog;
     static List<String> allowed;
     static WindowManager windows;
@@ -76,7 +77,9 @@ public class NeutralScreen {
         @Override public boolean dispatchGenericMotionEvent(MotionEvent e) { return true; }
 
         @Override public boolean dispatchTouchEvent(MotionEvent e) {
-            if (e.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) stop("somebody touched the screen");
+            String by = e.getDevice() == null ? "?" : e.getDevice().getName();
+            // The daemon hides the pointer with a touch of its own when mouse mode ends (mouse.c).
+            if (e.isFromSource(InputDevice.SOURCE_TOUCHSCREEN) && !by.equals(DAEMON_TOUCH)) stop("somebody touched the screen (" + by + ")");
             return true;
         }
     }

@@ -46,6 +46,18 @@ class TouchCheck(ExtrasCheck):
             self.pointer_watch = Watch(self.sh, f"/dev/input/{node}")
         return node
 
+    def away_from_the_edges(self):
+        """A click on the status bar opens Android's own panel: take the pointer to a corner, then well inside."""
+        for _ in range(4):
+            self.pad.slide([(1700, 800)], [(200, 100)], 250)
+        self.during(lambda: None)
+        x = y = 0
+        for _ in range(12):
+            if x >= 300 and y >= 250:  # Android stretches this up to about three times
+                break
+            got, _ = self.during(lambda: self.pad.slide([(400, 300)], [(550 if x < 300 else 400, 420 if y < 250 else 300)], 250))
+            x, y = x + self.rel(got, REL_X), y + self.rel(got, REL_Y)
+
     def one(self, mode):
         print("==", mode, flush=True)
         if not self.begin(mode):
@@ -69,6 +81,7 @@ class TouchCheck(ExtrasCheck):
         got, game = self.during(lambda: self.pad.state(touch=[(900, 400)]) and self.pad.state())
         self.ok(f"{mode}: resting a finger moves nothing", got == [], got)
 
+        self.away_from_the_edges()
         got, game = self.during(lambda: self.click(True))
         self.ok(f"{mode}: the click presses the left button", (1, BTN_LEFT, 1) in got and game == [], (got, game))
         got, game = self.during(lambda: self.click(False))

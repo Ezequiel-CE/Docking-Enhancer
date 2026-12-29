@@ -105,6 +105,9 @@
 - A dozen controls changing in one report crash `com.odin.mapping` (a stack buffer in `librsinput.so`),
   mirror or no mirror. Every twin and the built-in pad's node go with it. After one crash, replugging the
   same pad brought no twin back; another kind of pad did. Scripts should stagger such changes.
+  It also crashed (2026-12-29) with only three buttons and a stick held, two seconds into some 130 reports a second
+  of random jumps from a PS4 pad; an Xbox 360 one took 6720 such reports. So the rate counts, not just how many
+  change at once. The service came back by itself with the built-in pad's node.
 - The Odin's built-in pad is called "Xbox Wireless Controller", as is every Xbox pad over Bluetooth, and so
   is that pad's twin. Tell the built-in one by its id (2020:0112), never by name alone.
 - Bluetooth pads sleep on their own mid-session. A mirror that "stopped working" is usually that.
