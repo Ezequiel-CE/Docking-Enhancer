@@ -78,7 +78,6 @@ internal fun DesignCanvas(content: @Composable () -> Unit) {
 internal fun FocusScreen(
     key: Any?,
     anchor: (attempt: Int) -> Unit,
-    scroll: ((Float) -> Unit)? = null,
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -86,7 +85,6 @@ internal fun FocusScreen(
     // Bumped when the window gains focus, which is the earliest a request can take at launch.
     var windowTurn by remember { mutableStateOf(0) }
     val currentAnchor by rememberUpdatedState(anchor)
-    val currentScroll by rememberUpdatedState(scroll)
     val inputMode = LocalInputModeManager.current
     val focusManager = LocalFocusManager.current
     val context = LocalContext.current
@@ -94,10 +92,8 @@ internal fun FocusScreen(
     DisposableEffect(context) {
         val activity = context.findMainActivity()
         activity?.onWindowFocused = { windowTurn++ }
-        activity?.scrollConsumer = { delta -> currentScroll?.invoke(delta) }
         onDispose {
             activity?.onWindowFocused = null
-            activity?.scrollConsumer = null
         }
     }
 

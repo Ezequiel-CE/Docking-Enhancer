@@ -69,7 +69,7 @@ internal fun Context.findMainActivity(): MainActivity? {
 private enum class Page { MAIN, SETTINGS, CHOOSE_PAD, CHOOSE_CONSOLE }
 
 /** What on the main screen opened another one, and gets the focus back when that one closes. */
-private enum class Door { GEAR, MAPPING, PAD, CONSOLE }
+internal enum class Door { GEAR, MAPPING, PAD, CONSOLE }
 
 /** The app: the main screen, or whichever whole screen was opened from it. */
 @Composable
@@ -183,7 +183,7 @@ fun MirrorScreen(viewModel: MirrorViewModel) {
 
 @OptIn(ExperimentalComposeUiApi::class) // FocusRequester.Cancel
 @Composable
-private fun HomeScreen(
+internal fun HomeScreen(
     state: MirrorUiState,
     viewModel: MirrorViewModel,
     cameFrom: Door?,
@@ -595,7 +595,7 @@ private fun Tile(
 
 /** A dead end: nothing in this app can work here, so there is nothing to focus or dismiss. */
 @Composable
-private fun UnsupportedScreen(serviceUnresponsive: Boolean) {
+internal fun UnsupportedScreen(serviceUnresponsive: Boolean) {
     Column(
         modifier = Modifier.fillMaxSize().padding(horizontal = 48.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),

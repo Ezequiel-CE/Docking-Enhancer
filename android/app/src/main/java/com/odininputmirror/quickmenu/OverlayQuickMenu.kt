@@ -149,7 +149,7 @@ class OverlayQuickMenu(private val context: Context, private val family: () -> P
 }
 
 @Composable
-private fun QuickMenuPanel(
+internal fun QuickMenuPanel(
     state: QuickMenuState,
     family: PadFamily,
     onAction: (MenuAction) -> Unit,

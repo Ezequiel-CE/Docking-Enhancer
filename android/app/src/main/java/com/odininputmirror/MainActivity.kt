@@ -22,25 +22,12 @@ import com.odininputmirror.ui.theme.DockingEnhancerTheme
 import kotlin.math.abs
 
 class MainActivity : ComponentActivity() {
-    // The Compose screen registers how to scroll itself; the right stick feeds it pixel deltas.
-    var scrollConsumer: ((Float) -> Unit)? = null
-
     // The Compose screen registers how to anchor gamepad focus. We invoke it once the window gains
     // focus because FocusRequester.requestFocus() silently no-ops while the window is unfocused —
     // which is why focus never landed on launch until a button press handed it out by default.
     var onWindowFocused: (() -> Unit)? = null
 
     private val handler = Handler(Looper.getMainLooper())
-
-    private var stickY = 0f
-    private val scrollRunnable = object : Runnable {
-        override fun run() {
-            if (abs(stickY) >= STICK_DEADZONE) {
-                scrollConsumer?.invoke(stickY * SCROLL_SPEED_PX)
-                handler.postDelayed(this, SCROLL_FRAME_MS)
-            }
-        }
-    }
 
     private var hatDirection = 0
     private val hatRepeat = object : Runnable {
@@ -83,31 +70,16 @@ class MainActivity : ComponentActivity() {
 
     // Make the app fully gamepad-drivable, the way a handheld user expects:
     //  - The LEFT analog stick moves focus between the interactive controls (push it in any of the
-    //    four directions to walk through the cards, switches, and button). Compose auto-scrolls the
-    //    focused control into view, so focus navigation also handles most of the scrolling.
+    //    four directions to walk through the cards, switches, and button).
     //  - The D-pad (reported as hat axes by most controllers) does the same thing, so either input
     //    works. Both are translated into D-pad key events that Compose's focus system understands.
-    //  - The RIGHT analog stick free-scrolls the page. This keeps non-focusable areas — the header
-    //    and status text — reachable, and keeps the page scrollable even while the mirror locks
-    //    every control except the primary button (when focus navigation has nowhere to go).
+    // The right stick does nothing: every screen fits, so there is nothing to scroll.
     override fun onGenericMotionEvent(event: MotionEvent): Boolean {
         if (event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.action == MotionEvent.ACTION_MOVE) {
-            handleStickScroll(event.getAxisValue(MotionEvent.AXIS_RZ))
             handleFocusNav(event)
             return true
         }
         return super.onGenericMotionEvent(event)
-    }
-
-    private fun handleStickScroll(y: Float) {
-        val wasActive = abs(stickY) >= STICK_DEADZONE
-        stickY = y
-        val isActive = abs(y) >= STICK_DEADZONE
-        if (isActive && !wasActive) {
-            handler.post(scrollRunnable)
-        } else if (!isActive && wasActive) {
-            handler.removeCallbacks(scrollRunnable)
-        }
     }
 
     // Drive focus from whichever directional input is engaged — the D-pad hat or the left stick
@@ -171,19 +143,13 @@ class MainActivity : ComponentActivity() {
 
     override fun onPause() {
         super.onPause()
-        handler.removeCallbacks(scrollRunnable)
         handler.removeCallbacks(hatRepeat)
-        stickY = 0f
         hatDirection = 0
     }
 
     companion object {
-        private const val STICK_DEADZONE = 0.25f
-        // Focus navigation needs a firmer push than scrolling so a resting/drifting stick can't
-        // skip focus between controls; the scroll deadzone stays loose for smooth scrolling.
+        // A firm push, so a resting or drifting stick can't skip focus between controls.
         private const val STICK_FOCUS_THRESHOLD = 0.6f
-        private const val SCROLL_SPEED_PX = 34f
-        private const val SCROLL_FRAME_MS = 16L
         private const val HAT_INITIAL_MS = 350L
         private const val HAT_REPEAT_MS = 140L
     }
