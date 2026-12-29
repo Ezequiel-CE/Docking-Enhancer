@@ -20,10 +20,8 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -33,6 +31,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.focus.FocusRequester
@@ -46,6 +45,7 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -73,6 +73,7 @@ import com.odininputmirror.ui.CardShape
 import com.odininputmirror.ui.ControllerDrawing
 import com.odininputmirror.ui.ExtraLook
 import com.odininputmirror.ui.ExtraSpot
+import com.odininputmirror.ui.FitGrid
 import com.odininputmirror.ui.FocusBox
 import com.odininputmirror.ui.FocusScreen
 import com.odininputmirror.ui.FootNote
@@ -447,15 +448,14 @@ private fun PickScreen(
     val anchored = if (current is Shortcut) Choice(current) else cards.firstOrNull { it.use == current } ?: cards.firstOrNull()
     var looking by remember { mutableStateOf(anchored) }
     val focus = remember { FocusRequester() }
-    val scroll = rememberScrollState()
     val columns = if (extras == null) 4 else 5
 
-    FocusScreen(key = name, anchor = { focus.requestFocus() }, scroll = { scroll.dispatchRawDelta(it) }) {
+    FocusScreen(key = name, anchor = { focus.requestFocus() }) {
         ScreenTitle("What should $name do?") {
             AppButton("Cancel", onCancel, quiet = true)
         }
         Row(
-            modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 24.dp, bottom = 20.dp),
+            modifier = Modifier.fillMaxWidth().weight(1f),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(52.dp),
         ) {
@@ -481,18 +481,17 @@ private fun PickScreen(
                 }
             }
             Column(
-                Modifier.weight(1f).fillMaxHeight().verticalScroll(scroll),
-                verticalArrangement = Arrangement.spacedBy(if (extras == null) 12.dp else 10.dp),
+                Modifier.weight(1f),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 cards.chunked(columns).forEach { line ->
-                    Row(horizontalArrangement = Arrangement.spacedBy(if (extras == null) 12.dp else 10.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         line.forEach { choice ->
                             ChoiceCard(
                                 choice = choice,
                                 own = own,
                                 family = family,
                                 chosen = choice.use == current && choice.use != own,
-                                small = extras != null,
                                 modifier = Modifier
                                     .weight(1f)
                                     .then(if (choice == anchored) Modifier.focusRequester(focus) else Modifier),
@@ -561,26 +560,25 @@ private fun ChoiceCard(
     own: RoleTarget?,
     family: PadFamily,
     chosen: Boolean,
-    small: Boolean,
     modifier: Modifier,
     onFocus: () -> Unit,
     onClick: () -> Unit,
 ) {
     FocusBox(
         onClick = onClick,
-        shape = CardShape,
-        modifier = modifier.height(if (small) 84.dp else 112.dp),
+        shape = RoundedCornerShape(16.dp),
+        modifier = modifier.height(80.dp),
         background = Palette.surface,
         edge = if (chosen) BorderStroke(3.dp, Palette.custom) else BorderStroke(0.dp, Palette.surface),
         onFocus = onFocus,
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(if (small) 2.dp else 6.dp),
+            verticalArrangement = Arrangement.spacedBy(3.dp),
         ) {
             when {
                 choice.use is SideButton -> SideGlyph(choice.use, 34.dp)
-                choice.icon != null -> ControlGlyph(choice.icon, if (small) 38.dp else 50.dp, family)
+                choice.icon != null -> ControlGlyph(choice.icon, 38.dp, family)
             }
             Text(
                 when {
@@ -629,7 +627,6 @@ private fun ExtrasScreen(
 ) {
     BackHandler(onBack = onClose)
     val focus = remember { FocusRequester() }
-    val scroll = rememberScrollState()
     if (extras.rows.isEmpty()) {
         FocusScreen(key = Unit, anchor = { focus.requestFocus() }) {
             ScreenTitle("Extra buttons")
@@ -650,45 +647,57 @@ private fun ExtrasScreen(
     // Hiding one leaves the selection on what took its place.
     var selected by remember { mutableStateOf<Int?>(extras.rows.first()) }
     LaunchedEffect(extras.rows) { if (selected != null && selected !in extras.rows) selected = extras.rows.first() }
-    FocusScreen(key = extras.rows, anchor = { focus.requestFocus() }, scroll = { scroll.dispatchRawDelta(it) }) {
+    FocusScreen(key = extras.rows, anchor = { focus.requestFocus() }) {
         ScreenTitle("Extra buttons") {
             AppButton("Find a button", { actions.onFindButton(null) }, onFocus = { selected = null })
         }
         Row(
-            modifier = Modifier.fillMaxWidth().weight(1f).padding(top = 24.dp, bottom = 20.dp),
+            modifier = Modifier.fillMaxWidth().weight(1f).padding(vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(56.dp),
         ) {
             ControllerDrawing(family, emptySet(), Modifier.width(551.dp), extras = extras.drawn(selected))
             Column(
-                Modifier.weight(1f).verticalScroll(scroll),
+                Modifier.weight(1f),
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
-                extras.rows.forEachIndexed { index, code ->
+                FitGrid(extras.rows, tallest = 80.dp, roomy = 52.dp, tight = 48.dp, modifier = Modifier.weight(1f, fill = false)) { code, shape, place ->
                     ExtraRow(
                         name = extras.nameOf(code),
                         use = extras.extras.targetOf(code),
                         confirmed = extras.isConfirmed(code),
                         slots = slots,
                         family = family,
-                        modifier = if (index == 0) Modifier.focusRequester(focus) else Modifier,
+                        narrow = shape.columns > 1,
+                        modifier = place.height(shape.rowHeight)
+                            .then(if (code == extras.rows.first()) Modifier.focusRequester(focus) else Modifier),
                         onFocus = { selected = code },
                         onClick = {
                             if (extras.isConfirmed(code)) actions.onPickExtraRow(code) else actions.onFindButton(code)
                         },
                     )
                 }
-                val unsure = selected?.takeIf { !extras.isConfirmed(it) }?.let(extras::nameOf)
-                listOfNotNull(
-                    unsure?.let { "Select $it and press it once, to check that this controller has it." },
-                    LOST.takeIf { extras.lost },
-                    TOUCHPAD_IS_MOUSE.takeIf { extras.hasTouchpad },
-                ).forEach { Text(it, color = Palette.textSecondary, fontSize = 18.sp, lineHeight = 25.sp) }
+                // Its place is kept while it has nothing to say, or the rows would move under the focus.
+                extras.rows.filterNot(extras::isConfirmed).let { unsure ->
+                    val asked = unsure.firstOrNull { it == selected }
+                    (asked ?: unsure.firstOrNull())?.let {
+                        SmallPrint(
+                            "Select ${extras.nameOf(it)} and press it once, to check that this controller has it.",
+                            if (asked == null) Modifier.alpha(0f).clearAndSetSemantics {} else Modifier,
+                        )
+                    }
+                }
+                if (extras.lost) SmallPrint(LOST)
+                if (extras.hasTouchpad) SmallPrint(TOUCHPAD_IS_MOUSE)
             }
         }
         Hints(family, "Select")
     }
 }
+
+@Composable
+private fun SmallPrint(text: String, modifier: Modifier = Modifier) =
+    Text(text, modifier, color = Palette.textSecondary, fontSize = 18.sp, lineHeight = 25.sp)
 
 @Composable
 private fun ExtraRow(
@@ -697,6 +706,8 @@ private fun ExtraRow(
     confirmed: Boolean,
     slots: List<MappingSlot>,
     family: PadFamily,
+    /** One of several columns. */
+    narrow: Boolean,
     modifier: Modifier,
     onFocus: () -> Unit,
     onClick: () -> Unit,
@@ -704,19 +715,19 @@ private fun ExtraRow(
     FocusBox(
         onClick = onClick,
         shape = CardShape,
-        modifier = modifier.fillMaxWidth().height(80.dp),
+        modifier = modifier,
         background = Palette.surface,
         edge = if (use != null) BorderStroke(3.dp, Palette.custom) else BorderStroke(0.dp, Palette.surface),
         contentAlignment = Alignment.CenterStart,
         onFocus = onFocus,
     ) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = if (narrow) 14.dp else 24.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(name, Modifier.weight(1f), fontSize = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
-            if (!confirmed) NotConfirmed()
+            Text(name, Modifier.weight(1f), fontSize = if (narrow) 20.sp else 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
+            if (!confirmed) NotConfirmed(narrow)
             when (use) {
                 null -> if (confirmed) {
                     Text("Nothing", color = Palette.textSecondary, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
@@ -733,7 +744,7 @@ private fun ExtraRow(
 }
 
 @Composable
-private fun NotConfirmed() {
+private fun NotConfirmed(narrow: Boolean) {
     val edge = Palette.borderStrong
     Box(
         Modifier
@@ -745,7 +756,7 @@ private fun NotConfirmed() {
                     style = Stroke(2.dp.toPx(), pathEffect = PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 5.dp.toPx()))),
                 )
             }
-            .padding(horizontal = 16.dp),
+            .padding(horizontal = if (narrow) 10.dp else 16.dp),
         contentAlignment = Alignment.Center,
     ) {
         Text("Not confirmed", color = Palette.textSecondary, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)

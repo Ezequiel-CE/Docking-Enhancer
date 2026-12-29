@@ -10,9 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
@@ -108,33 +106,27 @@ private fun ChooseScreen(
     BackHandler(onBack = onClose)
     val current = remember { FocusRequester() }
     val here = Modifier.focusRequester(current)
-    val scroll = rememberScrollState()
-    FocusScreen(key = title, anchor = { current.requestFocus() }, scroll = { scroll.dispatchRawDelta(it) }) {
+    val options = buildList {
+        add(Choosable("Automatic", automatic, selected = !anyPicked) { onChoose(null) })
+        devices.forEach { device ->
+            add(
+                Choosable(device.name, device.connectionName, selected = device == picked, custom = customized(device)) {
+                    // One without a guid cannot be saved as a pick.
+                    if (device.guid.isNotEmpty()) onChoose(device)
+                },
+            )
+        }
+        // The pick stays in force while it is away, so the list has to keep showing it.
+        if (anyPicked && picked == null) add(Choosable(awayName ?: "Your last choice", "Not connected", selected = true, onClick = onClose))
+    }
+    FocusScreen(key = title, anchor = { current.requestFocus() }) {
         ScreenTitle(title)
         Column(
-            modifier = Modifier.weight(1f).padding(vertical = 28.dp).verticalScroll(scroll),
+            modifier = Modifier.weight(1f).padding(top = 28.dp, bottom = 12.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
-            Option(
-                name = "Automatic",
-                detail = automatic,
-                selected = !anyPicked,
-                custom = false,
-                modifier = if (anyPicked) Modifier else here,
-            ) { onChoose(null) }
-            devices.forEach { device ->
-                Option(
-                    name = device.name,
-                    detail = device.connectionName,
-                    selected = device == picked,
-                    custom = customized(device),
-                    modifier = if (device == picked) here else Modifier,
-                    // One without a guid cannot be saved as a pick.
-                ) { if (device.guid.isNotEmpty()) onChoose(device) }
-            }
-            // The pick stays in force while it is away, so the list has to keep showing it.
-            if (anyPicked && picked == null) {
-                Option(awayName ?: "Your last choice", "Not connected", selected = true, custom = false, modifier = here, onClick = onClose)
+            FitGrid(options, tallest = 88.dp, roomy = 80.dp, tight = 56.dp, modifier = Modifier.weight(1f, fill = false)) { option, shape, place ->
+                Option(option, place.height(shape.rowHeight).then(if (option.selected) here else Modifier))
             }
             if (note != null) Text(note, color = Palette.textSecondary, fontSize = 18.sp)
         }
@@ -142,19 +134,20 @@ private fun ChooseScreen(
     }
 }
 
+private class Choosable(
+    val name: String,
+    val detail: String,
+    val selected: Boolean,
+    val custom: Boolean = false,
+    val onClick: () -> Unit,
+)
+
 @Composable
-private fun Option(
-    name: String,
-    detail: String,
-    selected: Boolean,
-    custom: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
+private fun Option(option: Choosable, modifier: Modifier) {
     FocusBox(
-        onClick = onClick,
+        onClick = option.onClick,
         shape = CardShape,
-        modifier = modifier.fillMaxWidth().height(88.dp).semantics { this.selected = selected },
+        modifier = modifier.semantics { selected = option.selected },
         background = Palette.surface,
         role = Role.RadioButton,
     ) {
@@ -166,13 +159,13 @@ private fun Option(
             Box(
                 Modifier
                     .size(26.dp)
-                    .border(if (selected) 8.dp else 2.dp, if (selected) Palette.accent else Palette.borderStrong, CircleShape),
+                    .border(if (option.selected) 8.dp else 2.dp, if (option.selected) Palette.accent else Palette.borderStrong, CircleShape),
             )
             Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(name, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(detail, color = Palette.textSecondary, fontSize = 18.sp, maxLines = 1)
+                Text(option.name, fontSize = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(option.detail, color = Palette.textSecondary, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (custom) CustomMappingTag()
+            if (option.custom) CustomMappingTag()
         }
     }
 }

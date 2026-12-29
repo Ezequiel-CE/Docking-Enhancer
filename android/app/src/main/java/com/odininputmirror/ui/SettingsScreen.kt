@@ -31,9 +31,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -62,6 +60,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -146,17 +145,15 @@ internal fun SettingsPage(
     onSave: () -> Unit = {},
     onClearLogs: () -> Unit = {},
 ) {
-    val scroll = rememberScrollState()
     val focus = remember { FocusRequester() }
     // By distance alone, the D-pad goes from the last shortcut to Test or back past Restore defaults.
     val lastChange = remember { FocusRequester() }
     val restore = remember { FocusRequester() }
     val test = remember { FocusRequester() }
-    FocusScreen(key = Unit, anchor = { focus.requestFocus() }, scroll = { scroll.dispatchRawDelta(it) }) {
+    FocusScreen(key = Unit, anchor = { focus.requestFocus() }) {
         ScreenTitle("Settings")
         Row(
-            // Everything fits (SettingsPageTest). The scroll is for a message longer than any known.
-            modifier = Modifier.weight(1f).padding(top = 28.dp).verticalScroll(scroll),
+            modifier = Modifier.weight(1f).padding(top = 28.dp),
             horizontalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             // Groups, so that up and down stay in their column and only left and right change it.
@@ -275,6 +272,9 @@ private fun Report(state: SettingsUiState, onShare: () -> Unit, onSave: () -> Un
             fontSize = 18.sp,
             lineHeight = 25.sp,
             minLines = 2,
+            // An error can carry any text; past three lines it would push the buttons off the screen.
+            maxLines = 3,
+            overflow = TextOverflow.Ellipsis,
         )
         Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             AppButton("Share", onShare)
