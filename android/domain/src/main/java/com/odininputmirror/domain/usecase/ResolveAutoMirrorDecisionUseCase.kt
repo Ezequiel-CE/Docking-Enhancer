@@ -107,21 +107,22 @@ class ResolveAutoMirrorDecisionUseCase {
     }
 }
 
+/** Logged by toString, so each is a data class or object: that keeps its name in a release build. */
 sealed class AutoMirrorDecision {
-    object StopForDock : AutoMirrorDecision()
-    object WaitingForInternalController : AutoMirrorDecision()
-    object WaitingForExternalController : AutoMirrorDecision()
+    data object StopForDock : AutoMirrorDecision()
+    data object WaitingForInternalController : AutoMirrorDecision()
+    data object WaitingForExternalController : AutoMirrorDecision()
 
     /** A mirror is running, but the manually picked external controller is not present. */
-    object StopForSourceChange : AutoMirrorDecision()
-    object WaitingForRestartThrottle : AutoMirrorDecision()
-    object Running : AutoMirrorDecision()
+    data object StopForSourceChange : AutoMirrorDecision()
+    data object WaitingForRestartThrottle : AutoMirrorDecision()
+    data object Running : AutoMirrorDecision()
 
     /**
      * The right mirror is running, but with options the user has since changed. Hand it the new
      * config instead of restarting it.
      */
-    object ApplyLiveSettings : AutoMirrorDecision()
+    data object ApplyLiveSettings : AutoMirrorDecision()
 
     /** The right mirror is running, and these nodes of its pad appeared after it started. */
     data class HideNodes(val nodes: List<String>) : AutoMirrorDecision()
