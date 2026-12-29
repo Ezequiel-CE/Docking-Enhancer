@@ -57,7 +57,7 @@ button you pick already does something else.
 
 <div align="center">
 
-<img src="docs/images/quick-menu.png" alt="Quick menu: brightness, volume and rumble sliders, and switches for the dock options, the button swap and the touchpad" width="360">
+<img src="docs/images/quick-menu.png" alt="Quick menu open over a game, Friday Night Funkin': brightness, volume and rumble sliders, and switches for the dock options, the button swap and the touchpad" width="820">
 
 </div>
 
