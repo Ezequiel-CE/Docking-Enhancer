@@ -17,6 +17,7 @@ import com.odininputmirror.data.InputMirrorGraph
 import com.odininputmirror.domain.model.RumbleHints
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -70,9 +71,11 @@ class SettingsViewModel(private val appContext: Context) : ViewModel() {
 
     private var strengthWrite: Job? = null
 
-    init {
-        viewModelScope.launch {
-            val saved = withContext(Dispatchers.IO) { graph.settingsRepository.getSettings() }
+    private val saved = SavedOptions(
+        scope = viewModelScope,
+        changes = MirrorStateStore.snapshot,
+        read = { withContext(Dispatchers.IO) { graph.settingsRepository.getSettings() } },
+        show = { saved ->
             _state.update {
                 it.copy(
                     rumbleStrength = saved.rumbleStrength,
@@ -80,8 +83,8 @@ class SettingsViewModel(private val appContext: Context) : ViewModel() {
                     popupMessages = saved.popupMessages,
                 )
             }
-        }
-    }
+        },
+    )
 
     /**
      * Show [percent] now, and save it once the user stops: the controller shakes at every strength
@@ -90,12 +93,15 @@ class SettingsViewModel(private val appContext: Context) : ViewModel() {
     fun setRumbleStrength(percent: Int, done: Boolean) {
         _state.update { it.copy(rumbleStrength = percent, rumbleTestProblem = null) }
         strengthWrite?.cancel()
-        if (!done) return
         strengthWrite = viewModelScope.launch {
-            delay(STRENGTH_SETTLE_MS)
-            withContext(Dispatchers.IO) {
-                AppLog.i(TAG, "User: rumble strength $percent%")
-                graph.setRumbleStrength(percent)
+            saved.changing {
+                // Still under the finger, which always ends in another call.
+                if (!done) awaitCancellation()
+                delay(STRENGTH_SETTLE_MS)
+                withContext(Dispatchers.IO) {
+                    AppLog.i(TAG, "User: rumble strength $percent%")
+                    graph.setRumbleStrength(percent)
+                }
             }
             MirrorStateStore.wake()
         }
@@ -104,9 +110,11 @@ class SettingsViewModel(private val appContext: Context) : ViewModel() {
     fun setTouchpadMouse(enabled: Boolean) {
         _state.update { it.copy(touchpadMouse = enabled) }
         viewModelScope.launch {
-            withContext(Dispatchers.IO) {
-                AppLog.i(TAG, "User: touchpad as mouse $enabled")
-                graph.setTouchpadMouseEnabled(enabled)
+            saved.changing {
+                withContext(Dispatchers.IO) {
+                    AppLog.i(TAG, "User: touchpad as mouse $enabled")
+                    graph.setTouchpadMouseEnabled(enabled)
+                }
             }
             MirrorStateStore.wake()
         }
@@ -114,9 +122,13 @@ class SettingsViewModel(private val appContext: Context) : ViewModel() {
 
     fun setPopupMessages(enabled: Boolean) {
         _state.update { it.copy(popupMessages = enabled) }
-        viewModelScope.launch(Dispatchers.IO) {
-            AppLog.i(TAG, "User: pop-up messages $enabled")
-            graph.settingsRepository.setPopupMessagesEnabled(enabled)
+        viewModelScope.launch {
+            saved.changing {
+                withContext(Dispatchers.IO) {
+                    AppLog.i(TAG, "User: pop-up messages $enabled")
+                    graph.settingsRepository.setPopupMessagesEnabled(enabled)
+                }
+            }
         }
     }
 
