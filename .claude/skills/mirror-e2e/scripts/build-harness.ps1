@@ -48,6 +48,24 @@ if ($LASTEXITCODE -ne 0) {
     throw "hidrec build failed with exit code $LASTEXITCODE"
 }
 
+# The screen the tests press into: a jar for app_process, so nothing is installed.
+$Sdk = Join-Path $env:LOCALAPPDATA "Android\Sdk"
+$BuildTools = Get-ChildItem "$Sdk\build-tools" -Directory | Where-Object { $_.Name -as [version] } |
+    Sort-Object { [version]$_.Name } -Descending | Select-Object -First 1
+$AndroidJar = Join-Path $Sdk "platforms/android-35/android.jar"
+$Classes = Join-Path $OutDir "neutral-classes"
+$Javac = if ($env:JAVA_HOME) { Join-Path $env:JAVA_HOME "bin/javac" } else { "javac" }
+New-Item -ItemType Directory -Force -Path $Classes | Out-Null
+Get-ChildItem $Classes -Filter *.class | Remove-Item
+& $Javac -nowarn --release 11 -classpath $AndroidJar -d $Classes (Join-Path $Scripts "NeutralScreen.java")
+if ($LASTEXITCODE -ne 0) {
+    throw "NeutralScreen build failed with exit code $LASTEXITCODE"
+}
+& (Join-Path $BuildTools.FullName "d8.bat") --min-api 28 --lib $AndroidJar --output (Join-Path $OutDir "neutral.jar") (Get-ChildItem $Classes -Filter *.class).FullName
+if ($LASTEXITCODE -ne 0) {
+    throw "NeutralScreen dex failed with exit code $LASTEXITCODE"
+}
+
 # adb reports progress on stderr even when it succeeds. With $ErrorActionPreference = "Stop",
 # Windows PowerShell 5.1 turns that stderr into a terminating error whenever it is captured (any
 # host but a plain console), so the first push "failed" and the rest never ran. Judge adb by its
@@ -75,6 +93,8 @@ Invoke-Adb push (Join-Path $OutDir "hidrec") /data/local/tmp/hidrec
 Invoke-Adb push (Join-Path $SkillRoot "scripts/pads.sh") /data/local/tmp/pads.sh
 Invoke-Adb push (Join-Path $SkillRoot "scripts/app.sh") /data/local/tmp/app.sh
 Invoke-Adb push (Join-Path $SkillRoot "scripts/vhid-lib.sh") /data/local/tmp/vhid-lib.sh
+Invoke-Adb push (Join-Path $SkillRoot "scripts/guard-lib.sh") /data/local/tmp/guard-lib.sh
+Invoke-Adb push (Join-Path $OutDir "neutral.jar") /data/local/tmp/neutral.jar
 Invoke-Adb shell rm -rf /data/local/tmp/e2e-profiles
 Invoke-Adb push (Join-Path $SkillRoot "profiles") /data/local/tmp/e2e-profiles
 Invoke-Adb shell chmod 755 /data/local/tmp/vgamepad /data/local/tmp/vhid /data/local/tmp/hidrec /data/local/tmp/pads.sh /data/local/tmp/app.sh /data/local/tmp/e2e.sh /data/local/tmp/latency.sh

@@ -16,3 +16,4 @@ build mode_test
 build command_test pad_command.c
 python3 test/pad_test.py
 python3 test/extras_test.py
+python3 test/guard_test.py

@@ -27,6 +27,7 @@ TMP=$P/e2e-app
 VHID=$P/vhid
 PROFILES=$P/e2e-profiles
 . $P/vhid-lib.sh
+. $P/guard-lib.sh
 
 PKG=com.odininputmirror
 APPDIR=/data/data/$PKG
@@ -130,8 +131,9 @@ fi
 root "rm -rf $TMP"; mkdir -p $TMP
 am force-stop $PKG
 if ! root "cp $PREFS $BACKUP"; then echo "  ABORT: no pude copiar los ajustes"; exit 1; fi
-trap 'unplug 5; unplug 6; restore_prefs; open_app' EXIT
+trap 'unplug 5; unplug 6; restore_prefs; guard_stop; open_app' EXIT
 trap 'exit 1' INT TERM HUP
+guard_start
 echo "  ajustes guardados en $BACKUP"
 clean_prefs
 

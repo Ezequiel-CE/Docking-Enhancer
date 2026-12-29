@@ -33,11 +33,12 @@ class AppCheck(Check):
         self.sh(f"am force-stop com.odininputmirror; cat {PREFS} > {BACKUP}; sed -i '/name=\"auto_mirror_enabled\"/d; "
                 f"/name=\"manual_external_/d; s#</map>#<boolean name=\"auto_mirror_enabled\" value=\"true\" /></map>#' {PREFS}")
         self.sh("am start -n com.odininputmirror/.MainActivity > /dev/null 2>&1")
+        self.pad.watch(self.serial)
         time.sleep(6)
 
     def teardown(self):
-        self.pad.order("plug")
-        self.restore()
+        self.restore()  # first: a stopped run raises on the next order
+        self.pad.done()
         self.sh("am start -n com.odininputmirror/.MainActivity > /dev/null 2>&1")
 
     def beat(self, name):

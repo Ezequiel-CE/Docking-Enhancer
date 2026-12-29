@@ -39,6 +39,7 @@ VPAD=$P/vgamepad
 VHID=$P/vhid
 PROFILES=$P/e2e-profiles
 . $P/vhid-lib.sh
+. $P/guard-lib.sh
 
 PASS=0
 FAIL=0
@@ -151,6 +152,7 @@ cleanup() {
     su -c "rm -rf /dev/e2e-pads"
     exec 4>&- 5>&-
     sleep 0.3
+    guard_stop
     cp $TMP/mirror.log $P/e2e-pads-mirror.log 2>/dev/null
     su -c "rm -rf $TMP"
 }
@@ -161,6 +163,7 @@ trap 'exit 1' INT TERM HUP
 
 echo "=== setup ==="
 am force-stop com.odininputmirror 2>/dev/null
+guard_start
 su -c "rm -rf $TMP"; mkdir -p $TMP
 if ! su -c "cp /data/data/com.odininputmirror/files/bin/input_mirror $MIRROR && chmod 755 $MIRROR"; then
     echo "  ABORT: no pude copiar el binario del daemon (esta instalada la app?)"

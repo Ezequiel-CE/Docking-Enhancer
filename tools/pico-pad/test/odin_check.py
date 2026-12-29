@@ -19,7 +19,8 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-from pad import BUTTONS, EXTRAS, Pad  # noqa: E402
+from guard import GuardedPad  # noqa: E402
+from pad import BUTTONS, EXTRAS  # noqa: E402
 
 TMP = "/data/local/tmp/pico-check"
 APP = "/data/data/com.odininputmirror/files"
@@ -94,7 +95,7 @@ class Watch:
 
 class Check:
     def __init__(self, serial):
-        self.sh, self.pad = Shell(serial), Pad()
+        self.sh, self.pad, self.serial = Shell(serial), GuardedPad(), serial
         self.passed, self.failed = 0, []
 
     def ok(self, what, good, seen=""):
@@ -116,6 +117,7 @@ class Check:
 
     def setup(self):
         self.sh("am force-stop com.odininputmirror; for p in $(pidof input_mirror); do kill $p; done; sleep 0.5")
+        self.pad.watch(self.serial)
         self.sh(f"rm -rf {TMP}; mkdir -p {TMP}; cp {APP}/bin/input_mirror {TMP}/pico_mirror; chmod 755 {TMP}/pico_mirror; mkfifo {TMP}/dst.fifo {TMP}/ctl")
         self.sh(f"echo '{{ \"generation\": 1, \"home_as_back\": false, \"rumble\": true, \"rumble_strength\": 100, \"activation_buzz\": false, \"mapping\": {{ \"bindings\": [] }} }}' > {TMP}/config.json")
         self.sh(f"/data/local/tmp/vgamepad --name 'Pico Check Target' --vendor 0x2020 --product 0x0112 --layout odin --path-file {TMP}/dst.path < {TMP}/dst.fifo > /dev/null 2>&1 & exec 4> {TMP}/dst.fifo")
@@ -125,6 +127,7 @@ class Check:
 
     def teardown(self):
         self.stop()
+        self.pad.done()
         self.sh("exec 4>&-; sleep 0.3")
         self.sh(f"rm -rf {TMP}")
 
