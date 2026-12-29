@@ -876,7 +876,17 @@ static int deliver_owed_releases(struct mirror_state *s);
  *
  * Turning a flag ON needs no such care — every feature here starts from an idle state.
  */
+static int process_event(struct mirror_state *s, struct input_event *event);
+
 static void apply_config(struct mirror_state *s, const struct config *next) {
+    // The touchpad's click is about to be the pointer's, and so is its release: let go of a press now,
+    // while it still means what it did, or whatever it was holding stays held.
+    if (next->touchpad_mouse && !s->mouse.touch_on && s->has_touchpad && s->source_down[SDLM_CODE_TOUCHPAD]) {
+        struct input_event release = {.type = EV_KEY, .code = SDLM_CODE_TOUCHPAD, .value = 0};
+        struct input_event end = {.type = EV_SYN, .code = SYN_REPORT, .value = 0};
+        process_event(s, &release);
+        process_event(s, &end);
+    }
     // A press waiting for a menu that is now off, or on other buttons, is an ordinary one.
     if (s->quick_menu != next->quick_menu || !trigger_same(&s->menu_trigger, &next->menu_trigger)) {
         deliver_withheld_press(s);

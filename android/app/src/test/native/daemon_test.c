@@ -3096,6 +3096,9 @@ static void set_touchpad(struct mirror_state *s, int on) {
     struct config next;
     running_config(s, &next);
     next.touchpad_mouse = on;
+    // The app sends the whole table with every change.
+    next.binding_count = s->mapping.count;
+    memcpy(next.bindings, s->mapping.entries, sizeof(next.bindings[0]) * (size_t)s->mapping.count);
     apply_config(s, &next);
 }
 
@@ -3911,6 +3914,30 @@ static void a_short_menu_combo_still_opens_the_shade_in_mouse_mode(void) {
     run_command = record_command;
 }
 
+// The click goes over to the pointer, and its release with it: whoever had the press must be told first.
+static void the_touchpad_becoming_the_mouse_lets_go_of_its_click(void) {
+    struct mirror_state s;
+    struct input_event out[16];
+    touch_state(&s, 0);
+    struct binding click_to_a = {BIND_KEY, SDLM_CODE_TOUCHPAD, 0, BIND_KEY, BTN_SOUTH, 0};
+    mapping_load(&s.mapping, &click_to_a, 1);
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 1);
+    CHECK(find_event(out, read_target(out, 16), EV_KEY, BTN_SOUTH, 1));
+    set_touchpad(&s, 1);
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 0);
+    CHECK(find_event(out, read_target(out, 16), EV_KEY, BTN_SOUTH, 0));
+
+    shortcut_state(&s, SHORTCUT_CLOSE_APP);
+    struct binding row = row_of(SDLM_CODE_TOUCHPAD, SHORTCUT_CLOSE_APP);
+    mapping_load(&s.mapping, &row, 1);
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 1);
+    CHECK(s.close_armed_at_ms != 0);
+    set_touchpad(&s, 1);
+    send_event(&s, EV_KEY, SDLM_CODE_TOUCHPAD, 0);
+    CHECK(s.close_armed_at_ms == 0 && !s.shortcut_down[SDLM_CODE_TOUCHPAD]);
+    run_command = record_command;
+}
+
 static void the_menu_combo_is_off_until_asked_for(void) {
     struct mirror_state s;
     menu_state(&s);
@@ -4174,6 +4201,7 @@ int main(void) {
         {"a capture forgets a shortcut held into it", a_capture_forgets_a_shortcut_held_into_it},
         {"the open menu takes the controller", the_open_menu_takes_the_controller},
         {"what opened the menu closes it", what_opened_the_menu_closes_it},
+        {"the touchpad becoming the mouse lets go of its click", the_touchpad_becoming_the_mouse_lets_go_of_its_click},
         {"the menu combo is off until asked for", the_menu_combo_is_off_until_asked_for},
         {"the menu combo leaves the shade alone in mouse mode", the_menu_combo_leaves_the_shade_alone_in_mouse_mode},
         {"the menu combo opens without the game hearing it", the_menu_combo_opens_without_the_game_hearing_it},
