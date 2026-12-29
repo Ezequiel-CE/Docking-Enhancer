@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/ioctl.h>
 #include <sys/poll.h>
 #include <sys/stat.h>
@@ -2051,16 +2052,43 @@ static void run_control(struct mirror_state *s, enum control_command command, co
     }
 }
 
+/*
+ * A mirror holds a lock on its target for as long as it lives, and the kernel drops it however it dies. So a
+ * heal can tell a dead mirror's leftovers from the next one's: it holds the same lock while it works.
+ * 0 when it is ours, or when this kernel will not lock a device at all; -1 when somebody else has it.
+ */
+static int lock_target(int fd, int patience_ms) {
+    while (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+        if (errno == EINTR) {
+            continue;
+        }
+        if (errno != EWOULDBLOCK) {
+            return 0;
+        }
+        if (patience_ms <= 0) {
+            return -1;
+        }
+        usleep(10000);
+        patience_ms -= 10;
+    }
+    return 0;
+}
+
 // Let go of what a killed mirror was holding on the handheld's own pad: the kernel keeps the last value
 // written to it, so without this a game goes on seeing the button down until the next mirror starts.
-static void release_recorded_target(const char *state_path) {
+// -1 when a live mirror has that pad: then the records are its own, and nothing is to be put back.
+static int release_recorded_target(const char *state_path) {
     struct recorded_target was;
     if (read_recorded_target(state_path, &was) != 0) {
-        return;
+        return 0;
     }
     static struct mirror_state s;
     init_state(&s);
     s.target_fd = open(was.path, O_RDWR | O_CLOEXEC);
+    if (s.target_fd >= 0 && lock_target(s.target_fd, 0) != 0) {
+        close(s.target_fd);
+        return -1;
+    }
     struct input_id id;
     // Numbers move after a reboot: only the same pad.
     if (s.target_fd >= 0 && ioctl(s.target_fd, EVIOCGID, &id) == 0 && id.vendor == was.vendor && id.product == was.product) {
@@ -2068,16 +2096,18 @@ static void release_recorded_target(const char *state_path) {
         settle_target_rest(s.target_axes);
         reset_target(&s);
     }
-    if (s.target_fd >= 0) {
-        close(s.target_fd);
-    }
+    // Left open: the lock lasts until the heal is done.
+    return 0;
 }
 
 // Put back what a crashed session left behind: hidden nodes first (a pad missing from every game is
 // the worse loss), then a USB pad it took from its kernel driver, then the vibration setting. Any of
 // the files may be absent.
 static int heal(const char *hidden_state_path, const char *rumble_state_path, const char *usb_state_path) {
-    release_recorded_target(hidden_state_path);
+    if (release_recorded_target(hidden_state_path) != 0) {
+        fprintf(stderr, "heal: a mirror is running, nothing to put back\n");
+        return 0;
+    }
     restore_from_state_file(hidden_state_path);
     usb_heal_from_state(usb_state_path);
     return vibrate_setting_restore(rumble_state_path) == 0 ? 0 : -1;
@@ -2256,6 +2286,16 @@ int main(int argc, char **argv) {
     write_pid_file(pid_file_path);
     write_heartbeat(&s);
 
+    s.target_fd = open(target_path, O_RDWR | O_CLOEXEC);
+    if (s.target_fd < 0) {
+        fprintf(stderr, "Failed to open target %s: %s\n", target_path, strerror(errno));
+        remove_run_files(&s, pid_file_path);
+        return EXIT_FAILURE;
+    }
+    // Before anything of the pad's is touched: a heal of the last mirror may still be putting it back. Not for
+    // ever, though: two mirrors is what the app sees to.
+    lock_target(s.target_fd, 2000);
+
     if (strncmp(source_path, "sdl:", 4) == 0) {
         // An sdl: source holds every node of its pad, found by name now: a node a crashed session
         // left hidden must be back first, or it is missed and left for Android to read.
@@ -2273,14 +2313,6 @@ int main(int argc, char **argv) {
     }
     // The node to grab and hide as our own source: the evdev source, or the node SDL's pad keeps.
     const int grab_target = s.sdl_active ? s.grab_fd : s.source_fd;
-
-    s.target_fd = open(target_path, O_RDWR | O_CLOEXEC);
-    if (s.target_fd < 0) {
-        fprintf(stderr, "Failed to open target %s: %s\n", target_path, strerror(errno));
-        close_source(&s);
-        remove_run_files(&s, pid_file_path);
-        return EXIT_FAILURE;
-    }
 
     struct input_id target_id;
     memset(&target_id, 0, sizeof(target_id));

@@ -92,7 +92,12 @@ internal class RootMirrorProcessRepository(
         // after the group's own, so it wins for the daemon alone.
         val invocation =
             "nice -n -20 ${binary.absolutePath.shellQuote()} ${request.source.shellQuote()} ${request.target.shellQuote()}$homeAsBackArg$comboHoldKillAppArg$virtualMouseArg$nintendoLayoutArg$hideNodeArgs$hiddenStateArg$configArg$controlFifoArg$captureArg$menuArg$pidFileArg$heartbeatFileArg"
-        val launch = "{ $invocation >>${files.daemonLogFile.absolutePath.shellQuote()} 2>&1; }"
+        //
+        // A mirror that dies by a signal leaves its buttons down on the handheld's own pad. The app would
+        // only notice seconds later, so the script heals it at once; the daemon's own lock keeps that
+        // from a mirror that has taken its place.
+        val log = ">>${files.daemonLogFile.absolutePath.shellQuote()} 2>&1"
+        val launch = "{ $invocation $log; [ \$? -gt 128 ] && ${healCommand(binary)} $log; }"
         files.prepareDaemonLog(
             "=== ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(nowMillis()))} " +
                 "start ${request.source} -> ${request.target}" +
@@ -158,12 +163,14 @@ internal class RootMirrorProcessRepository(
         // the very node it still has hidden and hand the framework a duplicate pad mid-session. The
         // daemon restores its own nodes on exit, so a live one is never the orphan we are after.
         shell.exec(
-            "pidof input_mirror >/dev/null 2>&1 && exit 0; " +
-                "${binary.absolutePath.shellQuote()} --heal --hidden-state-file ${stateFile.absolutePath.shellQuote()}" +
-                " --rumble-state-file ${rumbleFile.absolutePath.shellQuote()}" +
-                " --usb-state-file ${usbFile.absolutePath.shellQuote()}"
+            "pidof input_mirror >/dev/null 2>&1 && exit 0; ${healCommand(binary)}"
         )
     }
+
+    private fun healCommand(binary: File) =
+        "${binary.absolutePath.shellQuote()} --heal --hidden-state-file ${files.hiddenStateFile.absolutePath.shellQuote()}" +
+            " --rumble-state-file ${files.rumbleStateFile.absolutePath.shellQuote()}" +
+            " --usb-state-file ${files.usbStateFile.absolutePath.shellQuote()}"
 
     override fun stop() {
         if (!shell.exec(STOP_MIRROR_COMMAND)) {
