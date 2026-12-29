@@ -30,8 +30,14 @@ internal class RootMirrorProcessRepository(
     private val sendCommand: (File, String) -> Boolean = ::writeControlCommand,
 ) : MirrorProcessRepository {
 
-    override fun isRunningBinaryCurrent(): Boolean =
-        runCatching { files.isInstalledBinaryCurrent() }.getOrDefault(true)
+    override fun isRunningBinaryCurrent(): Boolean {
+        // Launched by this process and not up yet: the script has not got to recording it.
+        if (launchedAt != 0L && !answeredSinceLaunch()) return true
+        return runCatching {
+            // No record: launched by a version that kept none.
+            files.launchedBinaryFile.takeIf { it.exists() }?.readText()?.trim() == files.bundledBinaryId
+        }.getOrDefault(true)
+    }
 
     override fun start(request: MirrorStartRequest) {
         launchedAt = nowMillis()
@@ -59,6 +65,8 @@ internal class RootMirrorProcessRepository(
             ),
         )
         files.ensureControlFifo()
+        // Ours before the script, which runs as root, writes it: a file of root's could not be read back.
+        if (!files.launchedBinaryFile.exists()) files.launchedBinaryFile.writeText("")
 
         val configArg = " --config-file ${files.configFile.absolutePath.shellQuote()}"
         val controlFifoArg = " --control-fifo ${files.controlFifo.absolutePath.shellQuote()}"
@@ -121,6 +129,7 @@ internal class RootMirrorProcessRepository(
             // the guard decides to keep — and that daemon reads a missing heartbeat as its owner
             // telling it to leave, so the "kept" mirror shut itself down five seconds later.
             append("rm -f ${files.pidFile.absolutePath.shellQuote()} ${files.heartbeatFile.absolutePath.shellQuote()}; ")
+            append("echo ${files.bundledBinaryId} > ${files.launchedBinaryFile.absolutePath.shellQuote()}; ")
             append(launch)
         }
         if (!shell.launchDaemon(command)) {

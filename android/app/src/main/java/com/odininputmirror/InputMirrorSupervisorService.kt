@@ -549,6 +549,7 @@ class InputMirrorSupervisorService : Service() {
                 favoriteExternalName = settings.favoriteExternalName,
                 rumble = settings.rumble,
                 rumbleStrength = settings.rumbleStrength,
+                touchpadMouse = settings.touchpadMouse,
                 quickMenu = settings.quickMenu,
                 comboTriggers = settings.comboTriggers,
                 console = consoleOptions,

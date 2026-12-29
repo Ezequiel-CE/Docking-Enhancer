@@ -20,6 +20,7 @@ data class MirrorStatus(
     val favoriteExternalName: String? = null,
     val rumble: Boolean = true,
     val rumbleStrength: Int = 100,
+    val touchpadMouse: Boolean = false,
     val quickMenu: Boolean = false,
     val comboTriggers: ComboTriggers = ComboTriggers.DEFAULT,
     // What the running daemon reports about rumble; null when it is not running or did not say.
