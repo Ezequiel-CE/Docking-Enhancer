@@ -64,6 +64,19 @@ class PServerShellTest {
         assertTrue(fake.commands.single().startsWith("timeout -s KILL 15 sh '${file.absolutePath}' > "))
     }
 
+    // Storage full, or gone: every caller already copes with a command that did not run.
+    @Test
+    fun aCommandThatCannotBeWrittenFailsInsteadOfThrowing() {
+        val fake = FakeTransactor { "x" }
+        val shell = PServerShell(File(temp.root, "missing"), fake)
+
+        assertEquals("", shell.read("a"))
+        assertEquals("", shell.readScript("scan.sh", "a"))
+        assertEquals(false, shell.exec("a"))
+        assertEquals(false, shell.launchDaemon("a"))
+        assertTrue(fake.commands.isEmpty())
+    }
+
     // One command that never ends (a toybox tr spinning on a dead process's /proc entry did) held
     // the service, and every command queued behind it, forever: the UI sat on "Processing..." and the
     // supervisor stopped ticking. Every command the service runs to completion is now bounded.

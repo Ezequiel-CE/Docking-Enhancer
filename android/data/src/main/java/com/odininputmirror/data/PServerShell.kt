@@ -34,15 +34,15 @@ internal class PServerShell(
 
     override fun exec(command: String): Boolean = staged(command) { script ->
         transact("${bounded(script)} </dev/null >/dev/null 2>&1")
-    }
+    } ?: false
 
-    override fun read(command: String): String = staged(command) { script -> readFrom(script) }
+    override fun read(command: String): String = staged(command) { script -> readFrom(script) }.orEmpty()
 
     override fun readScript(name: String, script: String): String {
         // Same write-then-rename as the launcher: a concurrent reader of the old file keeps its inode.
         val file = File(filesDir, name)
         val staging = File(filesDir, "$name.tmp")
-        staging.writeText(script + "\n")
+        if (!write(staging, script + "\n")) return ""
         staging.setReadable(true, false)
         if (!staging.renameTo(file)) {
             staging.delete()
@@ -71,12 +71,12 @@ internal class PServerShell(
     }
 
     // The command goes in a script of its own rather than into the transacted line, so it can be run
-    // under `timeout` without a second layer of quoting.
-    private fun <T> staged(command: String, run: (File) -> T): T {
+    // under `timeout` without a second layer of quoting. Null when it could not be written.
+    private fun <T> staged(command: String, run: (File) -> T): T? {
         val script = File(filesDir, "pserver_cmd_${seq.incrementAndGet()}.sh")
-        script.writeText(command + "\n")
-        script.setReadable(true, false)
         return try {
+            if (!write(script, command + "\n")) return null
+            script.setReadable(true, false)
             run(script)
         } finally {
             script.delete()
@@ -101,19 +101,24 @@ internal class PServerShell(
         // inode while any old reader keeps its own.
         val launcher = File(filesDir, DAEMON_SCRIPT)
         val staging = File(filesDir, "$DAEMON_SCRIPT.tmp")
-        staging.writeText("$command >/dev/null 2>&1\n")
+        if (!write(staging, "$command >/dev/null 2>&1\n")) return false
         staging.setReadable(true, false)
         staging.setExecutable(true, false)
         if (!staging.renameTo(launcher)) {
             // Same-directory rename should never fail; if it somehow does, fall back to the direct
             // write rather than not launching at all.
-            launcher.writeText("$command >/dev/null 2>&1\n")
+            if (!write(launcher, "$command >/dev/null 2>&1\n")) return false
             launcher.setReadable(true, false)
             launcher.setExecutable(true, false)
             staging.delete()
         }
         return transact("sh ${launcher.absolutePath.shellQuote()} </dev/null >/dev/null 2>&1 &")
     }
+
+    // Full storage must cost the command, not the app: no caller expects an exception from here.
+    private fun write(file: File, text: String): Boolean = runCatching { file.writeText(text) }
+        .onFailure { AppLog.w(TAG, "Could not write ${file.name}", it) }
+        .isSuccess
 
     // True when the transact reached the service (delivery only — PServer exposes no exit code).
     private fun transact(command: String): Boolean = lock.withLock {
