@@ -2,6 +2,7 @@
 #include <fcntl.h>
 #include <linux/input.h>
 #include <signal.h>
+#include <paths.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -134,9 +135,11 @@ static void run_detached(const char *command) {
         return;
     }
     if (pid == 0) {
-        // Restore default SIGCHLD so system()'s internal waitpid works in the child.
+        // Straight into the shell: a copy of the daemon waiting for it would keep the grabbed pad for as
+        // long as the command hangs, even with the daemon gone. The shell needs SIGCHLD back to wait.
         signal(SIGCHLD, SIG_DFL);
-        _exit(system(command) == -1 ? EXIT_FAILURE : EXIT_SUCCESS);
+        execl(_PATH_BSHELL, "sh", "-c", command, (char *)NULL);
+        _exit(127);
     }
     // Parent: with SIGCHLD ignored (set in main) the child is auto-reaped; never wait on it.
 }

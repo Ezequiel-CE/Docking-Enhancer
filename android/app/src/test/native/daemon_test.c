@@ -3096,6 +3096,18 @@ static void a_node_that_cannot_be_recorded_is_not_hidden(void) {
     unlink(node);
 }
 
+// A command can hang for good. If the daemon dies meanwhile, nothing it held may outlive it: a grab kept
+// by a leftover process is a pad no game can read.
+static void a_command_keeps_none_of_the_daemons_files(void) {
+    int fds[2];
+    CHECK(pipe2(fds, O_CLOEXEC) == 0);
+    run_detached("sleep 2");
+    close(fds[1]);
+    struct pollfd held = {.fd = fds[0], .events = POLLIN};
+    CHECK(poll(&held, 1, 1000) == 1);  // the other end is closed everywhere
+    close(fds[0]);
+}
+
 static void a_node_put_back_for_a_pad_that_just_left_does_not_stay(void) {
     char staged[64];
     struct hidden_node node;
@@ -4432,6 +4444,7 @@ int main(void) {
         {"dropped events are caught up", dropped_events_are_caught_up},
         {"a node is recorded before it is hidden", a_node_is_recorded_before_it_is_hidden},
         {"a node that cannot be recorded is not hidden", a_node_that_cannot_be_recorded_is_not_hidden},
+        {"a command keeps none of the daemons files", a_command_keeps_none_of_the_daemons_files},
         {"the heartbeat tells opening from running", the_heartbeat_tells_opening_from_running},
         {"battery of the pads own hid device", battery_of_the_pads_own_hid_device},
         {"battery is clamped and full counts as charging", battery_is_clamped_and_full_counts_as_charging},
