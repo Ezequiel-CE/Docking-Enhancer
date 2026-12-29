@@ -42,6 +42,19 @@ after itself. **Relaunch the app afterwards** if you want the mirror back.
 From Git Bash, invoke adb through PowerShell — Git Bash mangles `/data/local/tmp/...` into a Windows
 path.
 
+## Nothing is pressed outside the tests' own screen
+
+A virtual pad is a pad: Android sends its buttons to whatever is in front, and once that opened a game. So
+every run first puts up `NeutralScreen` (`scripts/NeutralScreen.java`, run by `app_process`; nothing is
+installed), a window that holds the focus and eats every key. If it loses the focus, an app other than this
+one or the home screen comes to the front, or somebody touches the screen, the virtual pads (`guard.h`) and
+the Pico (`tools/pico-pad/test/guard.py`) let go of everything and leave, and the run ends with `ABORT` or
+`STOPPED`. A run that cannot put the screen in front does not start. New scripts must go through
+`guard-lib.sh` or `guard.py`; the host tests are `tests/guard_test.sh` (root, uinput) and
+`tools/pico-pad/test/guard_test.py`.
+
+`E2E_DAEMON=<file on the handheld>` tests that daemon binary instead of the installed app's.
+
 ## What each test proves
 
 | Test | Failure it would catch |

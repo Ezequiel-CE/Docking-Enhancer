@@ -17,7 +17,7 @@ import json
 import sys
 import time
 
-from odin_check import KEYS, TMP, WANT, Check, Watch
+from odin_check import KEYS, STICK, TMP, WANT, Check, Watch
 from pad import parse_buttons
 
 # The codes each pad's extras have in the daemon: SDL's paddles, or the kernel's own for the 8BitDo.
@@ -96,6 +96,29 @@ class ExtrasCheck(Check):
         """What the daemon told the app's panel since the menu opened."""
         lines = self.sh(f"cat {TMP}/menu 2>/dev/null").split("\n")
         return ["open" if l.startswith("open ") else l for l in lines if l]
+
+    def keep_menu(self):
+        """The app's panel is up: without this the daemon ends the menu after 1.5 s."""
+        self.order("menu keep")
+
+    def across_the_menu(self):
+        """Left stick pushed and b pressed with the menu open, both still held as l4 closes it: where the
+        game then has the stick (-1..1), and what it heard of b."""
+        full = 32767
+        self.hold("l4")
+        self.keep_menu()
+        self.hold()
+        self.watch.take()
+        self.pad.state(parse_buttons("b"), lx=full)
+        time.sleep(SETTLE)
+        inside = self.watch.take()
+        self.pad.state(parse_buttons("b+l4"), lx=full)
+        time.sleep(SETTLE)
+        after = self.watch.take()
+        x = next((v for t, code, v in reversed(after) if (t, code) == (3, STICK["lx"])), 0)
+        self.pad.state()
+        time.sleep(SETTLE)
+        return round(x / full, 2), [e for e in inside if e[0] == 3], [e for e in after + self.watch.take() if e[:2] == (1, KEYS["b"])]
 
     def pointer(self):
         return self.sh("grep -c 'Docking Enhancer Mouse' /proc/bus/input/devices") != "0"
@@ -195,12 +218,18 @@ class ExtrasCheck(Check):
         self.bind([row("l4", MENU)])
         self.hold("a")
         self.same(f"{mode}: the menu opening lets go of a", self.hold("a+l4"), up("a"))
+        self.keep_menu()
         self.hold()
         self.same(f"{mode}: with the menu open the game gets nothing", self.hold("b") + self.hold("x") + self.hold(), [])
         self.ok(f"{mode}: the menu gets it", self.menu()[:1] == ["open"] and self.menu()[-2:] == ["b 1", "b 0"], self.menu())
         self.same(f"{mode}: l4 again, nothing", self.hold("l4") + self.hold(), [])
         self.ok(f"{mode}: and the menu closes", self.menu()[-1:] == ["close"], self.menu())
         self.same(f"{mode}: the game has the pad back", self.hold("b") + self.hold(), sorted(down("b") + up("b")))
+
+        x, inside, b = self.across_the_menu()
+        self.same(f"{mode}: a stick moved in the menu stays out of the game", inside, [])
+        self.ok(f"{mode}: the menu closing tells the game where the stick is", x >= 0.97, x)
+        self.same(f"{mode}: a b held out of the menu stays out of the game", b, [])
 
         self.hold("l4")
         self.hold("", 6)
@@ -211,6 +240,7 @@ class ExtrasCheck(Check):
             self.sh(f": > {TMP}/menu")
             self.bind([], quick_menu=on, triggers=dict(menu=[KEYS["back"], KEYS["rb"]]))
             self.hold("back+rb", 0.5)
+            self.keep_menu()
             self.hold()
             opened = self.menu()[:1] == ["open"]
             self.ok(f"{mode}: select + r1 {'opens' if on else 'does not open'} the menu", opened == on, self.menu())

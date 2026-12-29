@@ -11,6 +11,7 @@ The ones ending in bt must have been paired with the handheld by hand, once each
 It force-stops the app (its supervisor would take the pad); open it again afterwards. Needs su on the
 handheld and .claude/skills/mirror-e2e's vgamepad already pushed.
 """
+import os
 import re
 import subprocess
 import sys
@@ -24,6 +25,7 @@ from pad import BUTTONS, EXTRAS  # noqa: E402
 
 TMP = "/data/local/tmp/pico-check"
 APP = "/data/data/com.odininputmirror/files"
+DAEMON = os.environ.get("E2E_DAEMON", f"{APP}/bin/input_mirror")  # a file on the handheld, to test a build not installed
 LOW, HIGH = -32768, 32767
 # The driver each one should be read with, and the name the scan should list (None: SDL has no driver
 # for it, or for the PS3 one it is off on Linux, where the kernel's does everything).
@@ -118,7 +120,8 @@ class Check:
     def setup(self):
         self.sh("am force-stop com.odininputmirror; for p in $(pidof input_mirror); do kill $p; done; sleep 0.5")
         self.pad.watch(self.serial)
-        self.sh(f"rm -rf {TMP}; mkdir -p {TMP}; cp {APP}/bin/input_mirror {TMP}/pico_mirror; chmod 755 {TMP}/pico_mirror; mkfifo {TMP}/dst.fifo {TMP}/ctl")
+        self.pad.order("plug")
+        self.sh(f"rm -rf {TMP}; mkdir -p {TMP}; cp {DAEMON} {TMP}/pico_mirror; chmod 755 {TMP}/pico_mirror; mkfifo {TMP}/dst.fifo {TMP}/ctl")
         self.sh(f"echo '{{ \"generation\": 1, \"home_as_back\": false, \"rumble\": true, \"rumble_strength\": 100, \"activation_buzz\": false, \"mapping\": {{ \"bindings\": [] }} }}' > {TMP}/config.json")
         self.sh(f"/data/local/tmp/vgamepad --name 'Pico Check Target' --vendor 0x2020 --product 0x0112 --layout odin --path-file {TMP}/dst.path < {TMP}/dst.fifo > /dev/null 2>&1 & exec 4> {TMP}/dst.fifo")
         self.until(lambda: self.sh(f"cat {TMP}/dst.path 2>/dev/null"), 3)

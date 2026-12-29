@@ -257,6 +257,7 @@ unplug 5
 unplug 6
 trap - EXIT
 restore_prefs
+guard_stop
 open_app
 root "rm -rf $TMP"
 

@@ -39,6 +39,12 @@ class StandIn(ExtrasCheck):
     def pointer(self):
         return self.mouse
 
+    def keep_menu(self):
+        pass
+
+    def across_the_menu(self):
+        return 0 if self.fault == "stick lost" else 1.0, [], []
+
     def toggle_menu(self):
         self.menu_open = not self.menu_open
         self.lines = ["open"] if self.menu_open else self.lines + ["close"]
@@ -117,7 +123,7 @@ class ExtrasTest(unittest.TestCase):
 
     def test_each_fault_is_noticed(self):
         for fault in ("swapped", "leaks", "repeats", "early release", "find leaks", "unplug", "stop", "shortcut leaks",
-                      "no mouse", "menu leaks", "menu stays", "combo always"):
+                      "no mouse", "menu leaks", "menu stays", "combo always", "stick lost"):
             for mode in extras_check.EXTRA_CODES:
                 self.assertNotEqual(failures(mode, fault), [], f"{fault} on {mode}")
         self.assertNotEqual(failures("ps5edge", "silent"), [])

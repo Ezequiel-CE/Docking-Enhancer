@@ -19,7 +19,8 @@
 # option is on, and its touchpad's click does nothing until it is given something to do.
 #
 # Run from the host: adb shell sh /data/local/tmp/pads.sh [profile...]
-# Without arguments, every profile in /data/local/tmp/e2e-profiles runs.
+# Without arguments, every profile in /data/local/tmp/e2e-profiles runs. E2E_DAEMON=<file> tests that
+# binary, not the installed one.
 #
 # The daemon runs under its own name (pad_mirror), so the app's own daemon is never touched; the app
 # is parked anyway, since its supervisor would see the virtual pads come and go.
@@ -165,7 +166,7 @@ echo "=== setup ==="
 am force-stop com.odininputmirror 2>/dev/null
 guard_start
 su -c "rm -rf $TMP"; mkdir -p $TMP
-if ! su -c "cp /data/data/com.odininputmirror/files/bin/input_mirror $MIRROR && chmod 755 $MIRROR"; then
+if ! su -c "cp ${E2E_DAEMON:-/data/data/com.odininputmirror/files/bin/input_mirror} $MIRROR && chmod 755 $MIRROR"; then
     echo "  ABORT: no pude copiar el binario del daemon (esta instalada la app?)"
     exit 1
 fi

@@ -90,7 +90,7 @@ rm -rf $TMP
 mkdir -p $TMP
 
 # Test the binary the app actually ships, not a rebuild that might drift from it.
-if ! su -c "cp /data/data/com.odininputmirror/files/bin/input_mirror $MIRROR && chmod 755 $MIRROR" 2>/dev/null; then
+if ! su -c "cp ${E2E_DAEMON:-/data/data/com.odininputmirror/files/bin/input_mirror} $MIRROR && chmod 755 $MIRROR" 2>/dev/null; then
     echo "  ABORT: no pude copiar el binario del daemon (esta instalada la app?)"
     exit 1
 fi
