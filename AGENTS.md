@@ -21,6 +21,7 @@
 - Unit tests: from `android/`, run `./gradlew :domain:test :data:testDebugUnitTest :app:testDebugUnitTest`.
   `:domain` is a plain JVM module, so its task is `test` — `:domain:testDebugUnitTest` does not exist.
 - Daemon host tests (Linux/WSL, no NDK, no device): `sh android/app/src/test/native/run.sh`.
+  It ends with random runs (`fuzz_test.c`); a failure prints its number, and `fuzz_test play <number> 1` replays it.
 - Check the committed binary matches its sources: `powershell -File scripts/check-input-mirror-sync.ps1`.
 - Compile without packaging (fastest sanity check): `./gradlew :app:compileDebugKotlin`
 - Build native mirror binary: `powershell -ExecutionPolicy Bypass -File scripts/build-input-mirror.ps1`
