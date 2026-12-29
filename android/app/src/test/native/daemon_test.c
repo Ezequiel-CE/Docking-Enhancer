@@ -4117,6 +4117,42 @@ static void a_click_held_across_the_menu_is_let_go(void) {
     run_command = record_command;
 }
 
+// A step of the wizard takes every release, the pointer's included.
+static void a_capture_lets_go_of_the_pointers_clicks(void) {
+    struct mirror_state s;
+    menu_state(&s);
+    enter_mouse_mode(&s);
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    send_event(&s, EV_KEY, BTN_EAST, 1);
+    run_control(&s, CONTROL_CAPTURE_BUTTON, NULL);
+    send_event(&s, EV_KEY, BTN_SOUTH, 0);
+    send_event(&s, EV_KEY, BTN_EAST, 0);
+    run_control(&s, CONTROL_CAPTURE_OFF, NULL);
+    struct input_event out[128];
+    int n = read_pointer(out, 128);
+    CHECK(find_event(out, n, EV_KEY, BTN_LEFT, 0));
+    CHECK(find_event(out, n, EV_KEY, BTN_RIGHT, 0));
+    leave_mouse_mode(&s);
+    run_command = record_command;
+}
+
+// The kernel lost events and the pad cannot be asked: no click stays down on a guess.
+static void lost_events_leave_no_click_down(void) {
+    struct mirror_state s;
+    menu_state(&s);
+    enter_mouse_mode(&s);
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    int (*previous)(int, const struct axis_range *, unsigned char *, int *) = read_source_state;
+    read_source_state = fake_source_state;
+    fake_state_result = -1;
+    struct input_event lost[2] = {{.type = EV_SYN, .code = SYN_DROPPED}, {.type = EV_SYN, .code = SYN_REPORT}};
+    process_events(&s, lost, 2);
+    read_source_state = previous;
+    CHECK(s.mouse.left_click_down == 0);
+    leave_mouse_mode(&s);
+    run_command = record_command;
+}
+
 // An app that is there says so at once. One that is not must not keep the pad mute for long.
 static void a_menu_no_app_answers_is_over_sooner(void) {
     struct mirror_state s;
@@ -4356,6 +4392,8 @@ int main(void) {
         {"closing the menu tells the game where the sticks are", closing_the_menu_tells_the_game_where_the_sticks_are},
         {"a button pressed in the menu stays out of the game", a_button_pressed_in_the_menu_stays_out_of_the_game},
         {"a click held across the menu is let go", a_click_held_across_the_menu_is_let_go},
+        {"a capture lets go of the pointers clicks", a_capture_lets_go_of_the_pointers_clicks},
+        {"lost events leave no click down", lost_events_leave_no_click_down},
         {"a menu no app answers is over sooner", a_menu_no_app_answers_is_over_sooner},
         {"the menu combo is off until asked for", the_menu_combo_is_off_until_asked_for},
         {"the menu combo leaves the shade alone in mouse mode", the_menu_combo_leaves_the_shade_alone_in_mouse_mode},

@@ -124,6 +124,9 @@ void mouse_set_touchpad(struct mouse_state *m, int on);
  */
 int mouse_touch_event(struct mouse_state *m, const struct input_event *ev, unsigned short click_code);
 
+/** Let go of every click: what would have released it is not coming. */
+void mouse_release_clicks(struct mouse_state *m);
+
 /** Release held clicks, destroy the pointer unless the touchpad drives it, and flush the touch helper so the cursor hides at once. */
 void mouse_leave(struct mouse_state *m);
 

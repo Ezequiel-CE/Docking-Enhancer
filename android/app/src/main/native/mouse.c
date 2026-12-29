@@ -311,6 +311,11 @@ int mouse_enter(struct mouse_state *m) {
     return 0;
 }
 
+void mouse_release_clicks(struct mouse_state *m) {
+    left_click(m, CLICK_BUTTON | CLICK_TOUCHPAD, 0);
+    right_click(m, 0);
+}
+
 void mouse_leave(struct mouse_state *m) {
     m->mode = 0;
     left_click(m, CLICK_BUTTON, 0);
@@ -431,8 +436,7 @@ enum mouse_action mouse_handle_event(struct mouse_state *m, const struct input_e
 }
 
 void mouse_destroy(struct mouse_state *m) {
-    left_click(m, CLICK_BUTTON | CLICK_TOUCHPAD, 0);
-    right_click(m, 0);
+    mouse_release_clicks(m);
     destroy_pointer(m);
     if (m->touch_fd >= 0) {
         ioctl(m->touch_fd, UI_DEV_DESTROY);

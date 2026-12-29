@@ -1394,15 +1394,16 @@ static int hold_back_for_menu(struct mirror_state *s, const struct input_event *
 // Shared by the evdev and usbfs sources. Returns -1 when the target can no longer be written, which
 // ends the run.
 static int process_event(struct mirror_state *s, struct input_event *event) {
+    if (event->type == EV_KEY && event->code < KEY_CNT) {
+        s->source_down[event->code] = event->value != 0;
+    }
+
     // The touchpad first: with the option on it is a mouse of its own, while everything else plays on.
     // Its touches are never anyone else's; its click is, with the option off.
     if (mouse_touch_event(&s->mouse, event, SDLM_CODE_TOUCHPAD)) {
         return 0;
     }
 
-    if (event->type == EV_KEY && event->code < KEY_CNT) {
-        s->source_down[event->code] = event->value != 0;
-    }
     if (event->type == EV_ABS && event->code < ABS_CNT) {
         s->source_values[event->code] = event->value;
         s->source_moved[event->code] = 1;
@@ -1494,6 +1495,7 @@ static int resync_source(struct mirror_state *s) {
     fprintf(stderr, "source: events dropped; reading the pad's state again\n");
     if (read_source_state(s->source_fd, s->source_axes, down, values) != 0) {
         release_target_holds(s);
+        mouse_release_clicks(&s->mouse);
         memset(s->source_down, 0, sizeof(s->source_down));
         return 0;
     }
@@ -1991,6 +1993,7 @@ static void begin_capture(struct mirror_state *s, enum capture_want want) {
     // The step swallows every release, so whatever is held now would stay held in the game behind it.
     quick_menu_close(&s->menu, 1);
     release_target_holds(s);
+    mouse_release_clicks(&s->mouse);
     capture_begin(&s->capture, want, now_ms());
     reset_combos(s);
 }
