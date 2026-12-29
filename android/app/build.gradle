@@ -38,10 +38,11 @@ android {
     }
 
     testOptions {
-        // The classes under test here are the supervisor's shared state and the editor's state
-        // machine, both plain Kotlin. Stubbing the framework calls they never make keeps them
-        // testable on the JVM without pulling in Robolectric. Same setting as :data.
+        // Most classes under test here are plain Kotlin; stubbing the framework calls they never
+        // make is enough. Same setting as :data. Only the tests that lay a screen out use
+        // Robolectric, and they need the resources (the font).
         unitTests.returnDefaultValues = true
+        unitTests.includeAndroidResources = true
     }
 
     signingConfigs {
@@ -97,4 +98,8 @@ dependencies {
 
     testImplementation libs.junit
     testImplementation libs.kotlinx.coroutines.test
+    testImplementation platform(libs.androidx.compose.bom)
+    testImplementation libs.robolectric
+    testImplementation libs.androidx.ui.test.junit4
+    debugImplementation libs.androidx.ui.test.manifest
 }

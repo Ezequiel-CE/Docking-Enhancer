@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.input.key.Key
@@ -61,6 +62,7 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.NotificationManagerCompat
@@ -73,6 +75,7 @@ import com.odininputmirror.BuildConfig
 import com.odininputmirror.InputMirrorSupervisorService
 import com.odininputmirror.domain.model.ButtonNames
 import com.odininputmirror.domain.model.ComboAction
+import com.odininputmirror.domain.model.ComboTriggers
 import com.odininputmirror.domain.model.PadFamily
 import com.odininputmirror.ui.theme.Palette
 import kotlin.math.roundToInt
@@ -104,47 +107,102 @@ internal fun SettingsScreen(viewModel: SettingsViewModel, family: PadFamily, onC
         return
     }
 
+    val context = LocalContext.current
+    SettingsPage(
+        state = state,
+        triggers = triggers,
+        family = family,
+        changing = changing,
+        onChange = { action ->
+            changing = action
+            viewModel.combos.start(action)
+        },
+        onRestoreDefaults = viewModel.combos::restoreDefaults,
+        onStrength = viewModel::setRumbleStrength,
+        onTestRumble = viewModel::testRumble,
+        onTouchpadMouse = viewModel::setTouchpadMouse,
+        onPopups = viewModel::setPopupMessages,
+        onShare = { viewModel.prepareShare { uri -> shareReport(context, uri) } },
+        onSave = viewModel::saveToDownloads,
+        onClearLogs = viewModel::clearLogs,
+    )
+}
+
+/** Everything the screen shows, away from what it runs on. */
+@Composable
+internal fun SettingsPage(
+    state: SettingsUiState,
+    triggers: ComboTriggers,
+    family: PadFamily,
+    /** The shortcut whose button takes the focus on entry. */
+    changing: ComboAction = COMBOS.first(),
+    onChange: (ComboAction) -> Unit = {},
+    onRestoreDefaults: () -> Unit = {},
+    onStrength: (percent: Int, done: Boolean) -> Unit = { _, _ -> },
+    onTestRumble: () -> Unit = {},
+    onTouchpadMouse: (Boolean) -> Unit = {},
+    onPopups: (Boolean) -> Unit = {},
+    onShare: () -> Unit = {},
+    onSave: () -> Unit = {},
+    onClearLogs: () -> Unit = {},
+) {
     val scroll = rememberScrollState()
     val focus = remember { FocusRequester() }
+    // By distance alone, the D-pad goes from the last shortcut to Test or back past Restore defaults.
+    val lastChange = remember { FocusRequester() }
+    val restore = remember { FocusRequester() }
+    val test = remember { FocusRequester() }
     FocusScreen(key = Unit, anchor = { focus.requestFocus() }, scroll = { scroll.dispatchRawDelta(it) }) {
         ScreenTitle("Settings")
         Row(
-            modifier = Modifier.weight(1f).padding(top = 24.dp, bottom = 20.dp).verticalScroll(scroll),
+            // Everything fits (SettingsPageTest). The scroll is for a message longer than any known.
+            modifier = Modifier.weight(1f).padding(top = 28.dp).verticalScroll(scroll),
             horizontalArrangement = Arrangement.spacedBy(20.dp),
         ) {
             // Groups, so that up and down stay in their column and only left and right change it.
-            Column(Modifier.weight(1f).focusGroup(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                Section("Combos") {
+            Column(Modifier.weight(1f).focusGroup(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Section("Combos", padding = 16.dp, spacing = 6.dp) {
                     COMBOS.forEach { action ->
-                        SettingLine(action.title, action.gesture) {
+                        SettingLine(action.title, action.gesture, height = 54.dp) {
                             KeyCaps(triggers.of(action).codes.map(ButtonNames::label))
                             AppButton(
                                 "Change",
-                                {
-                                    changing = action
-                                    viewModel.combos.start(action)
-                                },
-                                if (action == changing) Modifier.focusRequester(focus) else Modifier,
+                                { onChange(action) },
+                                Modifier
+                                    .then(if (action == changing) Modifier.focusRequester(focus) else Modifier)
+                                    .then(
+                                        if (action != COMBOS.last()) Modifier
+                                        else Modifier.focusRequester(lastChange).focusProperties { down = restore },
+                                    ),
                             )
                         }
                     }
-                    AppButton("Restore defaults", viewModel.combos::restoreDefaults, Modifier.padding(top = 10.dp), quiet = true)
+                    AppButton(
+                        "Restore defaults",
+                        onRestoreDefaults,
+                        Modifier.padding(top = 6.dp).focusRequester(restore).focusProperties {
+                            up = lastChange
+                            down = test
+                        },
+                        quiet = true,
+                    )
                 }
                 RumbleStrength(
                     percent = state.rumbleStrength,
                     problem = state.rumbleTestProblem,
-                    onChange = viewModel::setRumbleStrength,
-                    onTest = viewModel::testRumble,
+                    onChange = onStrength,
+                    onTest = onTestRumble,
+                    testModifier = Modifier.focusRequester(test).focusProperties { up = restore },
                 )
-                SwitchRow(
-                    "Touchpad as mouse",
-                    "PlayStation pads: one finger points, two scroll",
-                    state.touchpadMouse,
-                ) { viewModel.setTouchpadMouse(!state.touchpadMouse) }
             }
-            Column(Modifier.weight(1f).focusGroup(), verticalArrangement = Arrangement.spacedBy(20.dp)) {
-                Notifications(state.popupMessages) { viewModel.setPopupMessages(!state.popupMessages) }
-                Report(viewModel, state)
+            Column(Modifier.weight(1f).focusGroup(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                Card(Modifier.heightIn(min = 88.dp)) {
+                    SettingLine("Touchpad as mouse", "PlayStation pads: one finger points, two scroll") {
+                        SwitchButton("Touchpad as mouse", state.touchpadMouse) { onTouchpadMouse(!state.touchpadMouse) }
+                    }
+                }
+                Notifications(state.popupMessages) { onPopups(!state.popupMessages) }
+                Report(state, onShare, onSave, onClearLogs)
                 Text(
                     "Docking Enhancer ${BuildConfig.VERSION_NAME}",
                     modifier = Modifier.padding(horizontal = 24.dp),
@@ -204,8 +262,7 @@ private fun Notifications(popups: Boolean, onTogglePopups: () -> Unit) {
 }
 
 @Composable
-private fun Report(viewModel: SettingsViewModel, state: SettingsUiState) {
-    val context = LocalContext.current
+private fun Report(state: SettingsUiState, onShare: () -> Unit, onSave: () -> Unit, onClearLogs: () -> Unit) {
     Section("Report a problem") {
         // The result takes the place of the explanation, so nothing moves and nothing is out of sight.
         Text(
@@ -220,30 +277,42 @@ private fun Report(viewModel: SettingsViewModel, state: SettingsUiState) {
             minLines = 2,
         )
         Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            AppButton("Share", { viewModel.prepareShare { uri -> shareReport(context, uri) } })
+            AppButton("Share", onShare)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                AppButton("Save to Downloads", viewModel::saveToDownloads)
+                AppButton("Save to Downloads", onSave)
             }
-            AppButton("Clear logs", viewModel::clearLogs, quiet = true)
+            AppButton("Clear logs", onClearLogs, quiet = true)
         }
     }
 }
 
 @Composable
-private fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+private fun Card(
+    modifier: Modifier = Modifier,
+    padding: Dp = 14.dp,
+    spacing: Dp = 2.dp,
+    content: @Composable ColumnScope.() -> Unit,
+) {
     Column(
-        modifier = Modifier.fillMaxWidth().clip(CardShape).background(Palette.surface).padding(horizontal = 24.dp, vertical = 18.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
+        modifier = modifier.fillMaxWidth().clip(CardShape).background(Palette.surface)
+            .padding(horizontal = 24.dp, vertical = padding),
+        verticalArrangement = Arrangement.spacedBy(spacing, Alignment.CenterVertically),
+        content = content,
+    )
+}
+
+@Composable
+private fun Section(title: String, padding: Dp = 14.dp, spacing: Dp = 2.dp, content: @Composable ColumnScope.() -> Unit) {
+    Card(padding = padding, spacing = spacing) {
         Text(title, modifier = Modifier.padding(bottom = 4.dp), fontSize = 26.sp, fontWeight = FontWeight.Bold)
         content()
     }
 }
 
 @Composable
-private fun SettingLine(name: String, detail: String, trailing: @Composable RowScope.() -> Unit) {
+private fun SettingLine(name: String, detail: String, height: Dp = 62.dp, trailing: @Composable RowScope.() -> Unit) {
     Row(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 68.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = height),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(14.dp),
     ) {
@@ -262,16 +331,17 @@ private fun RumbleStrength(
     problem: String?,
     onChange: (percent: Int, done: Boolean) -> Unit,
     onTest: () -> Unit,
+    testModifier: Modifier,
 ) {
-    Column(Modifier.fillMaxWidth().clip(CardShape).background(Palette.surface).padding(horizontal = 12.dp, vertical = 14.dp)) {
+    Column(Modifier.fillMaxWidth().clip(CardShape).background(Palette.surface).padding(12.dp)) {
         Row(
-            modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp),
+            modifier = Modifier.padding(start = 12.dp, end = 12.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text("Rumble strength", Modifier.weight(1f), fontSize = 26.sp, fontWeight = FontWeight.Bold)
             Text("$percent%", fontSize = 22.sp, fontWeight = FontWeight.SemiBold)
-            AppButton("Test", onTest)
+            AppButton("Test", onTest, testModifier)
         }
         StrengthSlider(percent, onChange)
         if (problem != null) {
