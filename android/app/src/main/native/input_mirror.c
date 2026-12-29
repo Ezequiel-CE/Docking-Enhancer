@@ -2051,10 +2051,33 @@ static void run_control(struct mirror_state *s, enum control_command command, co
     }
 }
 
+// Let go of what a killed mirror was holding on the handheld's own pad: the kernel keeps the last value
+// written to it, so without this a game goes on seeing the button down until the next mirror starts.
+static void release_recorded_target(const char *state_path) {
+    struct recorded_target was;
+    if (read_recorded_target(state_path, &was) != 0) {
+        return;
+    }
+    static struct mirror_state s;
+    init_state(&s);
+    s.target_fd = open(was.path, O_RDWR | O_CLOEXEC);
+    struct input_id id;
+    // Numbers move after a reboot: only the same pad.
+    if (s.target_fd >= 0 && ioctl(s.target_fd, EVIOCGID, &id) == 0 && id.vendor == was.vendor && id.product == was.product) {
+        query_axis_ranges(s.target_fd, s.target_axes);
+        settle_target_rest(s.target_axes);
+        reset_target(&s);
+    }
+    if (s.target_fd >= 0) {
+        close(s.target_fd);
+    }
+}
+
 // Put back what a crashed session left behind: hidden nodes first (a pad missing from every game is
 // the worse loss), then a USB pad it took from its kernel driver, then the vibration setting. Any of
 // the files may be absent.
 static int heal(const char *hidden_state_path, const char *rumble_state_path, const char *usb_state_path) {
+    release_recorded_target(hidden_state_path);
     restore_from_state_file(hidden_state_path);
     usb_heal_from_state(usb_state_path);
     return vibrate_setting_restore(rumble_state_path) == 0 ? 0 : -1;
@@ -2263,6 +2286,7 @@ int main(int argc, char **argv) {
     memset(&target_id, 0, sizeof(target_id));
     int have_target_id = ioctl(s.target_fd, EVIOCGID, &target_id) == 0;
     const unsigned short hide_vendor = hide_vendor_for_target(have_target_id, target_id.vendor);
+    record_target(target_path, target_id.vendor, target_id.product);
 
     // Read both devices while the source is still ungrabbed: which source axes drive the pointer, and
     // each side's axis travel and resting value. Done unconditionally, even with the virtual mouse
@@ -2520,6 +2544,9 @@ int main(int argc, char **argv) {
     // shutdown is least likely to leave them orphaned. Then drop the state file: a clean exit has
     // nothing left to heal.
     restore_hidden_nodes(hidden, hide_count);
+    // Nothing the mirror held stays held on the handheld's pad once it is gone. Before the record goes:
+    // it is what lets a heal do this.
+    release_target_holds(&s);
     if (hidden_state_path != NULL) {
         // Drop the file only on a restore that actually settled everything. If a node is still
         // hidden, leave the record behind: the supervisor's next heal is the user's only remaining
@@ -2531,8 +2558,6 @@ int main(int argc, char **argv) {
         }
     }
 
-    // Nothing the mirror held stays held on the handheld's pad once it is gone.
-    release_target_holds(&s);
     // Then the pad's outputs, the USB claim, and the vibration setting, in that order.
     shutdown_outputs(&s);
 

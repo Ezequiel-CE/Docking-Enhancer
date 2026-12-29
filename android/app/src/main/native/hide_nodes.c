@@ -293,6 +293,32 @@ void restore_hidden_nodes(struct hidden_node *nodes, int count) {
     }
 }
 
+static struct recorded_target target_on_record;
+
+void record_target(const char *path, unsigned vendor, unsigned product) {
+    if ((size_t)snprintf(target_on_record.path, sizeof(target_on_record.path), "%s", path) >= sizeof(target_on_record.path)) {
+        target_on_record.path[0] = '\0';
+    }
+    target_on_record.vendor = vendor;
+    target_on_record.product = product;
+}
+
+int read_recorded_target(const char *state_path, struct recorded_target *out) {
+    FILE *f = state_path != NULL ? fopen(state_path, "r") : NULL;
+    if (f == NULL) {
+        return -1;
+    }
+    char line[320];
+    int found = -1;
+    while (found != 0 && fgets(line, sizeof(line), f) != NULL) {
+        if (sscanf(line, "target %63s %x %x", out->path, &out->vendor, &out->product) == 3) {
+            found = 0;
+        }
+    }
+    fclose(f);
+    return found;
+}
+
 // Persist which nodes we have hidden (path, device number and twin vendor, one per line) so a crashed or KILL'd
 // session — which never runs restore_hidden_nodes — can be healed later. Rewritten each time the
 // hidden set changes; cleared on clean exit. 0 when it is written, or nobody asked for a record.
@@ -310,6 +336,10 @@ int write_hidden_state(const char *path, const struct hidden_node *nodes, int co
     if (f == NULL) {
         fprintf(stderr, "hide: cannot write %s: %s\n", tmp, strerror(errno));
         return -1;
+    }
+    // A line a daemon that does not know it reads as no node at all.
+    if (target_on_record.path[0] != '\0') {
+        fprintf(f, "target %s %x %x\n", target_on_record.path, target_on_record.vendor, target_on_record.product);
     }
     for (int i = 0; i < count; i++) {
         if (nodes[i].active) {
