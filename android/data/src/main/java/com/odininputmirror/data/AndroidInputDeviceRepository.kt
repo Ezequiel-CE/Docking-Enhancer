@@ -687,7 +687,12 @@ internal class AndroidInputDeviceRepository(
         val identityMatch = Regex("I: Bus=([0-9A-Fa-f]+) Vendor=([0-9A-Fa-f]+) Product=([0-9A-Fa-f]+)(?: Version=([0-9A-Fa-f]+))?")
             .find(block)
             ?: return null
-        val name = Regex("N: Name=\"([^\"]+)\"").find(block)?.groupValues?.getOrNull(1) ?: return null
+        // Too long for a number is no device of the kernel's: a pad's name may hold a line break, and what
+        // follows it reads as a block. It must not cost the user the real ones.
+        val bus = identityMatch.groupValues[1].toIntOrNull(16) ?: return null
+        val vendorId = identityMatch.groupValues[2].toIntOrNull(16) ?: return null
+        val productId = identityMatch.groupValues[3].toIntOrNull(16) ?: return null
+        val name = Regex("N: Name=\"(.+)\"").find(block)?.groupValues?.getOrNull(1) ?: return null
         val handlersLine = Regex("H: Handlers=(.+)").find(block)?.groupValues?.getOrNull(1) ?: return null
         val eventName = Regex("\\bevent\\d+\\b").find(handlersLine)?.value ?: return null
         // `[^\n]*`, not `.+`: an empty value is the normal case, and `\s*` would run on into the
@@ -703,9 +708,9 @@ internal class AndroidInputDeviceRepository(
             handlers = handlersLine.split(Regex("\\s+")).filter { it.isNotBlank() },
             path = "/dev/input/$eventName",
             eventName = eventName,
-            bus = identityMatch.groupValues[1].toInt(16),
-            vendorId = identityMatch.groupValues[2].toInt(16),
-            productId = identityMatch.groupValues[3].toInt(16),
+            bus = bus,
+            vendorId = vendorId,
+            productId = productId,
             version = identityMatch.groupValues[4].toIntOrNull(16) ?: 0,
             keyBits = capabilityBits(block, "KEY"),
             absBits = capabilityBits(block, "ABS"),

@@ -57,6 +57,21 @@ class AndroidInputDeviceRepositoryTest {
         assertNull(repository.parseProcInputBlock(block))
     }
 
+    // A pad's name may hold a line break, so what follows it can look like an entry of its own.
+    @Test
+    fun anImpossibleIdentityCostsOnlyItsOwnEntry() {
+        val block = "I: Bus=ffffffffff Vendor=ffffffffff Product=1\nN: Name=\"x\"\nH: Handlers=event3"
+
+        assertNull(repository.parseProcInputBlock(block))
+    }
+
+    @Test
+    fun aNameMayHoldQuotes() {
+        val block = "I: Bus=0003 Vendor=045e Product=028e\nN: Name=\"The \"Pro\" pad\"\nH: Handlers=event3"
+
+        assertEquals("The \"Pro\" pad", repository.parseProcInputBlock(block)?.name)
+    }
+
     @Test
     fun parseProcInputBlockReturnsNullWhenNoEventHandler() {
         val block = """
