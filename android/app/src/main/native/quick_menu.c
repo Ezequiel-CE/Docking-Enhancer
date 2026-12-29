@@ -59,11 +59,12 @@ void quick_menu_close(struct quick_menu *m, int tell) {
 void quick_menu_keep(struct quick_menu *m, long long now_ms) {
     if (m->open) {
         m->alive_ms = now_ms;
+        m->answered = 1;
     }
 }
 
 int quick_menu_expired(const struct quick_menu *m, long long now_ms) {
-    return m->open && now_ms - m->alive_ms > QUICK_MENU_ALIVE_MS;
+    return m->open && now_ms - m->alive_ms > (m->answered ? QUICK_MENU_ALIVE_MS : QUICK_MENU_ANSWER_MS);
 }
 
 // Which way an axis is pushed, past half of its travel.

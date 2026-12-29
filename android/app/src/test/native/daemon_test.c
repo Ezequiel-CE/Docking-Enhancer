@@ -3982,6 +3982,84 @@ static void a_menu_nobody_shows_gives_the_controller_back(void) {
     run_command = record_command;
 }
 
+// A stick held still sends nothing: the game would believe it at rest until it moves again.
+static void closing_the_menu_tells_the_game_where_the_sticks_are(void) {
+    for (int by = 0; by < 2; by++) {
+        struct mirror_state s;
+        struct input_event out[32];
+        menu_state(&s);
+        s.source_axes[ABS_GAS] = s.target_axes[ABS_GAS] = (struct axis_range){.present = 1, .minimum = 0, .maximum = 255, .rest = 0};
+        tap_shortcut(&s);
+        send_event(&s, EV_ABS, ABS_X, 20000);
+        send_event(&s, EV_ABS, ABS_X, 30000);
+        send_event(&s, EV_ABS, ABS_GAS, 200);
+        // The d-pad is buttons, whatever it is sent as.
+        send_event(&s, EV_ABS, ABS_HAT0Y, 1);
+        CHECK(read_target(out, 32) == 1);  // the report that let go of everything
+        if (by == 0) {
+            run_control(&s, parse_control("menu close"), NULL);
+        } else {
+            tap_shortcut(&s);
+        }
+        CHECK(!s.menu.open);
+        int n = read_target(out, 32);
+        CHECK(find_event(out, n, EV_ABS, ABS_X, 30000));
+        CHECK(find_event(out, n, EV_ABS, ABS_GAS, 200));
+        CHECK(!find_event(out, n, EV_ABS, ABS_HAT0Y, 1));
+        CHECK(n > 0 && out[n - 1].type == EV_SYN);
+    }
+    run_command = record_command;
+}
+
+static void a_button_pressed_in_the_menu_stays_out_of_the_game(void) {
+    struct mirror_state s;
+    struct input_event out[32];
+    menu_state(&s);
+    // A stick direction given to a button is a button too.
+    struct binding rows[2] = {row_of(BTN_TRIGGER_HAPPY7, SHORTCUT_QUICK_MENU), {BIND_AXIS, ABS_X, 1, BIND_KEY, BTN_NORTH, 0}};
+    mapping_load(&s.mapping, rows, 2);
+    tap_shortcut(&s);
+    send_event(&s, EV_KEY, BTN_EAST, 1);
+    send_event(&s, EV_ABS, ABS_X, 32767);
+    read_target(out, 32);
+    run_control(&s, parse_control("menu close"), NULL);
+    CHECK(!find_event(out, read_target(out, 32), EV_KEY, BTN_NORTH, 1));
+    send_event(&s, EV_KEY, BTN_EAST, 2);  // held on
+    send_event(&s, EV_KEY, BTN_EAST, 0);
+    CHECK(read_target(out, 32) == 0);
+    send_event(&s, EV_KEY, BTN_EAST, 1);
+    CHECK(find_event(out, read_target(out, 32), EV_KEY, BTN_EAST, 1));
+    run_command = record_command;
+}
+
+// The click began before the menu, so its release is still the pointer's.
+static void a_click_held_across_the_menu_is_let_go(void) {
+    struct mirror_state s;
+    menu_state(&s);
+    enter_mouse_mode(&s);
+    send_event(&s, EV_KEY, BTN_SOUTH, 1);
+    CHECK(s.mouse.left_click_down != 0);
+    tap_shortcut(&s);
+    run_control(&s, parse_control("menu close"), NULL);
+    send_event(&s, EV_KEY, BTN_SOUTH, 0);
+    CHECK(s.mouse.left_click_down == 0);
+    leave_mouse_mode(&s);
+    run_command = record_command;
+}
+
+// An app that is there says so at once. One that is not must not keep the pad mute for long.
+static void a_menu_no_app_answers_is_over_sooner(void) {
+    struct mirror_state s;
+    menu_state(&s);
+    tap_shortcut(&s);
+    s.menu.alive_ms -= 1600;
+    CHECK(quick_menu_expired(&s.menu, now_ms()));
+    run_control(&s, parse_control("menu keep"), NULL);
+    s.menu.alive_ms -= 1600;
+    CHECK(!quick_menu_expired(&s.menu, now_ms()));
+    run_command = record_command;
+}
+
 static void nothing_else_fires_under_the_menu(void) {
     struct mirror_state s;
     menu_state(&s);
@@ -4202,6 +4280,10 @@ int main(void) {
         {"the open menu takes the controller", the_open_menu_takes_the_controller},
         {"what opened the menu closes it", what_opened_the_menu_closes_it},
         {"the touchpad becoming the mouse lets go of its click", the_touchpad_becoming_the_mouse_lets_go_of_its_click},
+        {"closing the menu tells the game where the sticks are", closing_the_menu_tells_the_game_where_the_sticks_are},
+        {"a button pressed in the menu stays out of the game", a_button_pressed_in_the_menu_stays_out_of_the_game},
+        {"a click held across the menu is let go", a_click_held_across_the_menu_is_let_go},
+        {"a menu no app answers is over sooner", a_menu_no_app_answers_is_over_sooner},
         {"the menu combo is off until asked for", the_menu_combo_is_off_until_asked_for},
         {"the menu combo leaves the shade alone in mouse mode", the_menu_combo_leaves_the_shade_alone_in_mouse_mode},
         {"the menu combo opens without the game hearing it", the_menu_combo_opens_without_the_game_hearing_it},

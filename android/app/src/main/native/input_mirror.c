@@ -426,6 +426,13 @@ struct mirror_state {
     unsigned char source_down[KEY_CNT];
     int source_dropped;
 
+    // Where each source axis was last reported, and whether it was, to tell the game after a menu.
+    int source_values[ABS_CNT];
+    unsigned char source_moved[ABS_CNT];
+
+    // Source buttons that were down when the menu closed: not the game's until they are let go.
+    unsigned char menu_held[KEY_CNT];
+
     // Each SOURCE axis's resting value, sampled before the grab. The capture step measures
     // deflection from here; it is the source's own rest, never the target's.
     int abs_neutral[ABS_CNT];
@@ -1136,9 +1143,41 @@ static void open_menu(struct mirror_state *s) {
     quick_menu_open(&s->menu, &s->mapping, now_ms());
 }
 
+static int translate_event(const struct mirror_state *s, struct mapping_table *table, const struct input_event *ev,
+                           struct input_event *mapped, int *rows);
+
+// The sticks and triggers as they are now: one held still through the menu sends nothing more. Only what
+// reaches the game as an axis; a direction that acts as a button waits to be let go, as buttons do.
+static void send_axis_positions(struct mirror_state *s) {
+    for (int code = 0; code < ABS_CNT; code++) {
+        if (!s->source_moved[code] || !s->source_axes[code].present || (code >= ABS_HAT0X && code <= ABS_HAT3Y)) {
+            continue;
+        }
+        struct input_event at = {.type = EV_ABS, .code = (unsigned short)code, .value = s->source_values[code]};
+        struct input_event mapped[MAX_MAPPED_EVENTS];
+        int rows[MAX_MAPPED_EVENTS];
+        int count = translate_event(s, &s->mapping, &at, mapped, rows);
+        for (int i = 0; i < count; i++) {
+            if (mapped[i].type == EV_ABS && mapped[i].code < ABS_CNT) {
+                s->abs_last[mapped[i].code] = mapped[i].value;
+                emit_event(s->target_fd, EV_ABS, mapped[i].code, mapped[i].value);
+            }
+        }
+    }
+    emit_event(s->target_fd, EV_SYN, SYN_REPORT, 0);
+}
+
 // Back to the game. `tell`: the app does not know yet.
 static void close_menu(struct mirror_state *s, int tell) {
+    if (!s->menu.open) {
+        return;
+    }
     quick_menu_close(&s->menu, tell);
+    // The pointer has followed the sticks meanwhile, and a click it holds must still end.
+    if (!s->mouse.mode) {
+        memcpy(s->menu_held, s->source_down, sizeof(s->menu_held));
+        send_axis_positions(s);
+    }
 }
 
 static void toggle_menu(struct mirror_state *s) {
@@ -1366,6 +1405,10 @@ static int process_event(struct mirror_state *s, struct input_event *event) {
     if (event->type == EV_KEY && event->code < KEY_CNT) {
         s->source_down[event->code] = event->value != 0;
     }
+    if (event->type == EV_ABS && event->code < ABS_CNT) {
+        s->source_values[event->code] = event->value;
+        s->source_moved[event->code] = 1;
+    }
 
     // The pointer keeps its own view of the sticks current in every mode. Tracked only while
     // it was up, a stick still deflected when it went down (R3 is half of the toggle combo,
@@ -1400,6 +1443,14 @@ static int process_event(struct mirror_state *s, struct input_event *event) {
             mouse_handle_event(&s->mouse, event);
         }
         return 0;
+    }
+
+    if (event->type == EV_KEY && event->code < KEY_CNT && s->menu_held[event->code]) {
+        if (event->value != 1) {
+            s->menu_held[event->code] = event->value != 0;
+            return 0;
+        }
+        s->menu_held[event->code] = 0;  // its release was not told to anyone
     }
 
     if (handle_back(s, event)) {
@@ -1940,7 +1991,7 @@ static int run_scan(int argc, char **argv) {
 
 static void begin_capture(struct mirror_state *s, enum capture_want want) {
     // The step swallows every release, so whatever is held now would stay held in the game behind it.
-    close_menu(s, 1);
+    quick_menu_close(&s->menu, 1);
     release_target_holds(s);
     capture_begin(&s->capture, want, now_ms());
     reset_combos(s);
