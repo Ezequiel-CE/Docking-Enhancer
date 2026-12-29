@@ -74,20 +74,20 @@ fun List<ControllerDevice>.selectExternalController(
  * reports "8C-41-…". Without one, the model and USB port are compared: the kernel's list saved
  * "vendor:product/usb/<port>", SDL's saves "vendor:product/port/<port>:<interface>[#slot]".
  */
-fun ControllerDevice.isFavorite(favoriteId: String?): Boolean {
-    val id = stableId
-    if (favoriteId.isNullOrBlank() || id.isNullOrBlank()) {
-        return false
-    }
-    if (id == favoriteId) {
+fun ControllerDevice.isFavorite(favoriteId: String?): Boolean =
+    !favoriteId.isNullOrBlank() && !stableId.isNullOrBlank() && isSamePad(stableId, favoriteId)
+
+/** Whether two [ControllerDevice.stableId]s name one pad, compared as [isFavorite] says. */
+fun isSamePad(id: String, other: String): Boolean {
+    if (id == other) {
         return true
     }
     val serial = serialOf(id)
-    if (serial != null || serialOf(favoriteId) != null) {
-        return serial != null && serial == serialOf(favoriteId)
+    if (serial != null || serialOf(other) != null) {
+        return serial != null && serial == serialOf(other)
     }
     val port = portOf(id)
-    return port != null && id.substringBefore('/') == favoriteId.substringBefore('/') && port == portOf(favoriteId)
+    return port != null && id.substringBefore('/') == other.substringBefore('/') && port == portOf(other)
 }
 
 /**
