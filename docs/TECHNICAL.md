@@ -111,6 +111,10 @@ starts a fresh one. A newer change starts the count over.
 
 The one thing that still restarts the daemon is changing **which devices** are mirrored.
 
+An app update also restarts it, once: the previous version's daemon outlives the update. The launch
+script writes the SHA-256 of the binary it launches to `input_mirror.launched`, and a running daemon whose
+record is missing or differs from the bundled binary is replaced on the next docked tick.
+
 ## App ↔ daemon protocol
 
 Everything the app and the daemon exchange, in one place. All files live in the app's `filesDir`;

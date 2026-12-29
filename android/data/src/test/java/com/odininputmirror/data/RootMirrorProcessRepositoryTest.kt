@@ -495,6 +495,50 @@ class RootMirrorProcessRepositoryTest {
         assertTrue(command.contains("--usb-state-file '${files.usbStateFile.absolutePath}'"))
     }
 
+    // A mirror busy for a few seconds reads as gone. What is done meanwhile must not make the previous
+    // version's daemon, still alive, pass for this one's: nothing would ever replace it.
+    @Test
+    fun aHealPutsNoNewVersionOnARunningMirror() {
+        previousVersionLeftItsDaemon()
+        files.hiddenStateFile.writeText("/dev/input/event10 13 74\n")
+
+        repository.healOrphanedHideNodes()
+
+        assertFalse(repository.isRunningBinaryCurrent())
+    }
+
+    @Test
+    fun aStartThatKeptThePreviousVersionsMirrorIsNotAnUpdate() {
+        previousVersionLeftItsDaemon()
+
+        // The launch script finds that daemon on the same nodes and leaves it there, beating again.
+        repository.start(MirrorStartRequest(source = "/dev/input/event9", target = "/dev/input/event2", homeAsBack = false, comboHoldKillApp = false))
+        writeHeartbeat(ageMs = 0L)
+
+        assertFalse(repository.isRunningBinaryCurrent())
+    }
+
+    @Test
+    fun onlyAMirrorReallyLaunchedCountsAsThisVersion() {
+        repository.start(MirrorStartRequest(source = "/dev/input/event9", target = "/dev/input/event2", homeAsBack = false, comboHoldKillApp = false))
+
+        val command = shell.launchedDaemons.single()
+        val record = Regex("echo (\\w{64}) > '([^']+)'").find(command)!!
+        assertTrue("recorded for a daemon that was kept: $command", command.indexOf("exit 0") < record.range.first)
+        assertTrue("recorded after the launch: $command", record.range.first < command.indexOf("nice -n -20"))
+        // Until the script gets there the new mirror is still on its way, not outdated.
+        assertTrue(repository.isRunningBinaryCurrent())
+        writeHeartbeat(ageMs = 0L)
+        assertFalse(repository.isRunningBinaryCurrent())
+        File(record.groupValues[2]).writeText(record.groupValues[1] + "\n")
+        assertTrue(repository.isRunningBinaryCurrent())
+    }
+
+    private fun previousVersionLeftItsDaemon() {
+        files.installedBinary.parentFile!!.mkdirs()
+        files.installedBinary.writeText("previous version")
+    }
+
     @Test
     fun healIsNoOpWhenNoHiddenStateFile() {
         repository.healOrphanedHideNodes()

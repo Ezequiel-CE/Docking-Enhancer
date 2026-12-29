@@ -105,6 +105,25 @@ internal class InputMirrorFiles(
         }
     }
 
+    // Where ensureBinaryInstalled puts the daemon.
+    val installedBinary: File
+        get() = File(File(filesDir, "bin"), "input_mirror")
+
+    /**
+     * The [bundledBinaryId] of the daemon last launched, written by the launch script when it really
+     * launches one.
+     *
+     * After an app update the process restarts but the daemon, a root process of its own, keeps
+     * running: this is what tells the supervisor that the mirror on screen is still the previous
+     * version's. The installed copy cannot: healing, or a start that found that daemon alive, replaces
+     * it while the old one runs on.
+     */
+    val launchedBinaryFile: File
+        get() = File(filesDir, "input_mirror.launched")
+
+    val bundledBinaryId: String
+        get() = assetSha.joinToString("") { "%02x".format(it) }
+
     // The bundled asset cannot change while the app runs (an update restarts the process), so it is
     // hashed once. The installed copy is re-hashed only when its size or mtime moved.
     private val assetSha: ByteArray by lazy { openBinaryAsset().use { it.sha256() } }
@@ -113,15 +132,8 @@ internal class InputMirrorFiles(
     /**
      * Whether the installed daemon is the one this build bundles.
      *
-     * Only a mirror START rewrites the installed copy, so it is also the binary the running daemon was
-     * launched from. After an app update the process restarts but the daemon, a root process of its
-     * own, keeps running: this is what tells the supervisor that the mirror on screen is still the
-     * previous version's, and has to be restarted to pick up the fix that update shipped.
+     * It says nothing of the daemon that runs, which can be older than the copy: see [launchedBinaryFile].
      */
-    // Where ensureBinaryInstalled puts the daemon.
-    val installedBinary: File
-        get() = File(File(filesDir, "bin"), "input_mirror")
-
     @Synchronized
     fun isInstalledBinaryCurrent(): Boolean {
         val target = installedBinary
