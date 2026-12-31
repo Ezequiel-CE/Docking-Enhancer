@@ -232,7 +232,13 @@ class InputMirrorSupervisorService : Service() {
                 // list for setup). Undocked with the UI hidden, this is the one privileged PServer
                 // call per tick that nobody reads — skip it so a pocketed handheld isn't spawning a
                 // subprocess every idle tick. The undocked decision uses an empty list regardless.
-                val (allDevices, mirrorRunning) = readWithMirrorState(graph.processRepository::isRunning) {
+                val (allDevices, mirrorRunning) = readWithMirrorState(
+                    isRunning = graph.processRepository::isRunning,
+                    healOrphans = {
+                        runCatching { graph.processRepository.healOrphanedHideNodes() }
+                            .onFailure { AppLog.w(TAG, "Could not recover mirror state", it) }
+                    },
+                ) {
                     if (dockActive || MirrorStateStore.uiVisible) {
                         graph.inputDeviceRepository.getConnectedControllers()
                     } else {
@@ -248,12 +254,6 @@ class InputMirrorSupervisorService : Service() {
                         consoleOptions = graph.consoleOptionsRepository.options(reallyDocked)
                     }
                 }.onFailure { AppLog.w(TAG, "Could not update the console options", it) }
-                // While nothing is running, heal any node a crashed daemon left hidden so a stuck,
-                // invisible external controller can recover on its own (no-op unless there's a
-                // hidden-state record to restore).
-                if (!mirrorRunning) {
-                    runCatching { graph.processRepository.healOrphanedHideNodes() }
-                }
                 publishSnapshot(settings, dockActive, allDevices, mirrorRunning)
                 logChanges(dockActive, allDevices, dockActive || MirrorStateStore.uiVisible)
                 if (dockActive) {
