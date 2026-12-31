@@ -139,7 +139,7 @@ class RootMirrorProcessRepositoryTest {
 
     // Killed, it left the buttons down until the app noticed, 5 to 8 s later on the Odin.
     @Test
-    fun aMirrorKilledIsHealedByItsLaunchScript() {
+    fun launchScriptHealsSignalDeathsAndPendingRumbleRestores() {
         assumeTrue(runCatching { ProcessBuilder("sh", "-c", "exit 0").start().waitFor() == 0 }.getOrDefault(false))
         fun healsAfter(ending: String): Boolean {
             shell.launchedDaemons.clear()
@@ -156,6 +156,15 @@ class RootMirrorProcessRepositoryTest {
         assertTrue(healsAfter("kill -6 \$\$"))
         assertFalse(healsAfter("exit 0"))
         assertFalse(healsAfter("exit 1"))
+
+        // A failed restore leaves the original setting on disk even on an orderly exit.
+        for (original in listOf("0", "1", "null")) {
+            files.rumbleStateFile.writeText("$original\n")
+            assertTrue(healsAfter("exit 0"))
+            assertTrue(healsAfter("exit 1"))
+        }
+        files.rumbleStateFile.delete()
+        assertFalse(healsAfter("exit 0"))
     }
 
     @Test

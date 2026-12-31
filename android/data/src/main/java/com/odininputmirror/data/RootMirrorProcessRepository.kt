@@ -97,7 +97,10 @@ internal class RootMirrorProcessRepository(
         // only notice seconds later, so the script heals it at once; the daemon's own lock keeps that
         // from a mirror that has taken its place.
         val log = ">>${files.daemonLogFile.absolutePath.shellQuote()} 2>&1"
-        val launch = "{ $invocation $log; [ \$? -gt 128 ] && ${healCommand(binary)} $log; }"
+        // Even a normal exit can leave a failed rumble restore behind. Retry while the
+        // launcher is still alive, independently of the app and its next supervisor tick.
+        val pendingRumble = files.rumbleStateFile.absolutePath.shellQuote()
+        val launch = "{ $invocation $log; { [ \$? -gt 128 ] || [ -s $pendingRumble ]; } && ${healCommand(binary)} $log; }"
         files.prepareDaemonLog(
             "=== ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(nowMillis()))} " +
                 "start ${request.source} -> ${request.target}" +

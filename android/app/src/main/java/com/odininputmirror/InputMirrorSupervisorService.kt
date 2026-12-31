@@ -182,28 +182,26 @@ class InputMirrorSupervisorService : Service() {
         }
     }
 
-    /**
-     * Whether the device can be driven, asked a few times before taking no for an answer: started at
-     * boot, this can run before the firmware has its service up.
-     */
-    private fun awaitSupportedDevice(): Boolean {
-        repeat(SUPPORT_TRIES) { attempt ->
-            if (graph.isSupportedDevice) return true
-            if (!running) return false
-            if (attempt < SUPPORT_TRIES - 1) Thread.sleep(SUPPORT_RETRY_MS)
-        }
-        return false
-    }
-
     private fun superviseUntilStopped() {
         // Without the PServerBinder service there is nothing to drive. Established HERE, on the
         // worker, because the probe blocks on a binder transact — the startup paths used to ask on
         // the main thread before starting us at all.
-        if (!awaitSupportedDevice()) {
+        val supported = awaitMirrorService(
+            available = { graph.isSupportedDevice },
+            pendingRumble = { graph.hasPendingRumbleRestore },
+            running = { running },
+        )
+        if (!supported) {
+            if (!running) return
+            if (graph.hasPendingRumbleRestore) {
+                AppLog.w(TAG, "PServerBinder unavailable, vibration recovery still pending")
+                showToast(getString(R.string.rumble_recovery_pending), Toast.LENGTH_LONG, allowAfterStop = true)
+            } else {
+                AppLog.i(TAG, "PServerBinder is unavailable; the supervisor has nothing to drive")
+            }
             // Stand down completely rather than idling. A stopped worker behind a live foreground
             // service would pin an ongoing notification the user cannot swipe away, saying only that
             // their device will never work. The screen surfaces that verdict on its own.
-            AppLog.i(TAG, "PServerBinder is unavailable; the supervisor has nothing to drive")
             stopSelf()
             return
         }
@@ -232,7 +230,13 @@ class InputMirrorSupervisorService : Service() {
                 // list for setup). Undocked with the UI hidden, this is the one privileged PServer
                 // call per tick that nobody reads — skip it so a pocketed handheld isn't spawning a
                 // subprocess every idle tick. The undocked decision uses an empty list regardless.
-                val (allDevices, mirrorRunning) = readWithMirrorState(graph.processRepository::isRunning) {
+                val (allDevices, mirrorRunning) = readWithMirrorState(
+                    isRunning = graph.processRepository::isRunning,
+                    healOrphans = {
+                        runCatching { graph.processRepository.healOrphanedHideNodes() }
+                            .onFailure { AppLog.w(TAG, "Could not recover mirror state", it) }
+                    },
+                ) {
                     if (dockActive || MirrorStateStore.uiVisible) {
                         graph.inputDeviceRepository.getConnectedControllers()
                     } else {
@@ -248,12 +252,6 @@ class InputMirrorSupervisorService : Service() {
                         consoleOptions = graph.consoleOptionsRepository.options(reallyDocked)
                     }
                 }.onFailure { AppLog.w(TAG, "Could not update the console options", it) }
-                // While nothing is running, heal any node a crashed daemon left hidden so a stuck,
-                // invisible external controller can recover on its own (no-op unless there's a
-                // hidden-state record to restore).
-                if (!mirrorRunning) {
-                    runCatching { graph.processRepository.healOrphanedHideNodes() }
-                }
                 publishSnapshot(settings, dockActive, allDevices, mirrorRunning)
                 logChanges(dockActive, allDevices, dockActive || MirrorStateStore.uiVisible)
                 if (dockActive) {
@@ -622,12 +620,12 @@ class InputMirrorSupervisorService : Service() {
         showToast(getString(R.string.pad_battery_notice, percent), Toast.LENGTH_LONG)
     }
 
-    private fun showToast(text: String, length: Int) {
+    private fun showToast(text: String, length: Int, allowAfterStop: Boolean = false) {
         if (!graph.settingsRepository.getSettings().popupMessages) {
             return
         }
         eventHandler.post {
-            if (running) {
+            if (running || allowAfterStop) {
                 runCatching {
                     shownToast?.cancel()
                     shownToast = Toast.makeText(applicationContext, text, length)
@@ -704,9 +702,6 @@ class InputMirrorSupervisorService : Service() {
         private const val TAG = "InputMirrorSupervisor"
         private const val NOTIFICATION_ID = 1001
         const val NOTIFICATION_CHANNEL_ID = "input_mirror_supervisor"
-        // Longer than a no is remembered (PServerExec), so that each try really asks.
-        private const val SUPPORT_RETRY_MS = 6000L
-        private const val SUPPORT_TRIES = 5
         private const val SUPERVISOR_INTERVAL_MS = 2500L
         private const val SUPERVISOR_IDLE_INTERVAL_MS = 8000L
         private const val SUPERVISOR_WAITING_FOR_DEVICE_INTERVAL_MS = 6000L

@@ -3,5 +3,6 @@
     <string name="mirror_on_notice">Docking Enhancer activated</string>
     <string name="mirror_off_notice">Docking Enhancer deactivated</string>
     <string name="pad_disconnected_notice">Controller disconnected</string>
+    <string name="rumble_recovery_pending">Vibration recovery pending. Reopen Docking Enhancer to retry.</string>
     <string name="pad_battery_notice">Controller battery: %1$d%%</string>
 </resources>

@@ -56,6 +56,8 @@ class InputMirrorGraph private constructor(context: Context, forceDockMode: Bool
         store = PrefsChargingSeparationStore(appContext),
     )
     private val files = InputMirrorFiles(appContext)
+    val hasPendingRumbleRestore: Boolean get() = files.rumbleStateFile.length() > 0L
+
     val processRepository: MirrorProcessRepository = RootMirrorProcessRepository(
         mirrorSettingsRepository = settingsRepository,
         files = files,
